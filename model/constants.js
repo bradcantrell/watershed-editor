@@ -49,6 +49,19 @@ export const WATER_DT_S = 0.25;                    // s; chosen. Bates et al. 20
 export const WATER_STEPS_PER_FRAME = 16;           // count; chosen default (4 s of water per frame, 240x real time at 60 frames/s)
 export const WATER_MAX_STEPS_PER_FRAME = 64;       // count; chosen
 export const MANNING_N_S_PER_M_1_3 = 0.035;        // s/m^(1/3); natural stream with some stones and weeds (Chow 1959, Open-Channel Hydraulics, table 5-6)
+// Weight of a pipe's own old flow against the same pipe in its two neighbours along the flow
+// (de Almeida, Bates, Freer and Souvignet 2012, Water Resources Research 48, W05528; they used
+// 0.7-1). 1 is plain Bates 2010, which pulsed in surges in steep narrow channels (check 16).
+// Applied here to each one-way pipe outflow rather than to a net face flow (the pipes are
+// one-way, Mei et al. 2007). Chosen 0.6, from measurements (flicker = sd/mean of depth):
+//   striped reach of the generated terrain: theta 1 -> 1.15, 0.9 -> 0.006, 0.7 -> 0.009
+//   steep diagonal test valley (check 16):  theta 1 -> 0.99, 0.8 -> 1.4, 0.7 -> 0.032, 0.6 -> 0.000
+// A smaller time step alone did not help (theta 1, dt 0.05 s -> 0.90). Steady uniform flow is
+// unchanged by theta (sheet flow on a 15 % plane still matches Manning).
+export const WATER_THETA = 0.6;
+// Froude limit on pipe flows; 0 = off. Off: it also stopped the surges, but it made steady sheet
+// flow on 10-20 % planes 35-67 % too deep, because real flow there runs at Froude 1.9-2.6.
+export const WATER_FROUDE_MAX = 0;
 export const WATER_MIN_FLOW_DEPTH_M = 1e-4;        // m; chosen, no flow through a pipe shallower than this
 export const WATER_VELOCITY_MIN_DEPTH_M = 1e-3;    // m; chosen, speed is reported as 0 in shallower water
 export const RAIN_DEFAULT_MM_PER_H = 30;           // mm/h; chosen, a heavy storm

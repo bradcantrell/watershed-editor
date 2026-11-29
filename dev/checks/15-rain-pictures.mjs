@@ -24,16 +24,23 @@ export async function run(page) {
     const readout = await water.readout();
     v.setCursorVisible(false);
     const W_ = 1920, H = 1080, shots = {};
-    const grab = async (mode, overlay, file) => {
+    const grab = async (mode, overlay, file, crop) => {
       w.setView(mode); v.setOverlay(overlay);
       const px = await v.renderToPixels(W_, H);
       const c = document.createElement('canvas'); c.width = W_; c.height = H;
       c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, W_ * H * 4), W_, H), 0, 0);
       shots[file] = c.toDataURL('image/png');
+      if (crop) {
+        // A 3x close-up of the steep channel south of the centre (where stripes showed in part 2).
+        const z = document.createElement('canvas'); z.width = crop.w * 3; z.height = crop.h * 3;
+        const g = z.getContext('2d'); g.imageSmoothingEnabled = false;
+        g.drawImage(c, crop.x, crop.y, crop.w, crop.h, 0, 0, z.width, z.height);
+        shots[crop.file] = z.toDataURL('image/png');
+      }
     };
     await grab('orbit', 'water', 'rain-3d.png');
     await grab('plan', 'water', 'rain-map.png');
-    await grab('plan', 'depth', 'rain-depth-map.png');
+    await grab('plan', 'depth', 'rain-depth-map.png', { x: 860, y: 820, w: 240, h: 240, file: 'rain-depth-crop.png' });
     await grab('plan', 'speed', 'rain-speed-map.png');
     v.setOverlay('water'); w.setView(keep);
     W.restore(w);

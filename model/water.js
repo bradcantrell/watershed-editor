@@ -16,12 +16,13 @@ const MM_PER_H = 1e-3 / 3600;     // m/s per mm/h
 const MM_PER_DAY = 1e-3 / 86400;  // m/s per mm/day
 
 export class Water {
-  constructor(renderer, terrain) {
+  constructor(renderer, terrain, { dt = C.WATER_DT_S } = {}) {
     this.renderer = renderer;
     this.terrain = terrain;
     const n = terrain.cellCount;
     this.depth = instancedArray(n, 'float');
     this.flux = instancedArray(n, 'vec4');
+    this.flux2 = instancedArray(n, 'vec4');      // the step's new flows, before they replace flux
     this.velocity = instancedArray(n, 'vec2');
     this.ledger = instancedArray(n, 'vec4');     // per cell, since the last reset, in m of water: x in (rain + springs), y infiltrated, z evaporated, w out through an edge
     this.rainMap = instancedArray(n, 'float');   // 0..1, where rain falls
@@ -30,7 +31,7 @@ export class Water {
     this.sumDepth = instancedArray(C.SUM_PARTS, 'float');
     this.sumLedger = instancedArray(C.SUM_PARTS, 'vec4');
 
-    this.dt = C.WATER_DT_S;
+    this.dt = dt;                   // s; fixed when the kernels are built
     this.time = 0;                  // s of water time since the last reset
     this.springs = [];              // [{x, z, q}] for the view and saving
     this.u = {
@@ -40,6 +41,8 @@ export class Water {
       fill: uniform(1),
       springQ: uniform(C.SPRING_DEFAULT_M3_PER_S),
       relax: uniform(0),
+      theta: uniform(C.WATER_THETA),
+      froudeMax: uniform(C.WATER_FROUDE_MAX),
     };
     this.settings = { rainOn: false, rainMmPerH: C.RAIN_DEFAULT_MM_PER_H, rainWhere: 'everywhere' };
     this._build();
@@ -65,37 +68,53 @@ export class Water {
 
     this.k = {};
 
-    // 1. New pipe outflows from the difference in water-surface height.
+    // 1. New pipe outflows from the difference in water-surface height, written to F2
+    //    (neighbours' old flows are read from F, so the two must be separate).
+    const F2 = this.flux2;
     this.k.flux = perCell((i, x, y) => {
       const z = B.element(i), d = D.element(i), eta = z.add(d);
       const old = F.element(i);
+      // de Almeida et al. 2012: the old flow through a pipe is a weighted mean of its own
+      // and the same pipe in the two neighbours along the flow (theta = 1 is plain Bates 2010).
+      const th = u.theta, side = float(1).sub(th).mul(0.5);
+      const along = (comp, ox, oy, inLo, inHi) => {
+        const lo = select(inLo, F.element(idx(x.add(-ox), y.add(-oy)))[comp], old[comp]);
+        const hi = select(inHi, F.element(idx(x.add(ox), y.add(oy)))[comp], old[comp]);
+        return old[comp].mul(th).add(lo.add(hi).mul(side));
+      };
+      const inWx = x.greaterThan(0), inEx = x.lessThan(N - 1), inNy = y.greaterThan(0), inSy = y.lessThan(N - 1);
       const pipe = (nx, ny, inside, openFlag, fOld) => {
         const j = idx(nx, ny);
         const zn = select(inside, B.element(j), z);
         const etan = select(inside, zn.add(D.element(j)), z);   // outside an open edge: dry ground at the same height
         const hflow = max(max(eta, etan).sub(max(z, zn)), 0);
+        const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M);
         const pushed = max(fOld.add(hflow.mul(eta.sub(etan)).mul(dt * g)), 0);
-        const friction = float(1).add(fOld.mul(dt * g * n2).div(pow(max(hflow, C.WATER_MIN_FLOW_DEPTH_M), 7 / 3).mul(dx)));
+        const friction = float(1).add(fOld.mul(dt * g * n2).div(pow(hf, 7 / 3).mul(dx)));
+        // Froude limit: no faster than froudeMax times the shallow-water wave speed (off when 0).
+        const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(dx), float(3.4e38));
         const ok = inside.or(openFlag.greaterThan(0.5)).and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
-        return select(ok, pushed.div(friction), float(0));
+        return select(ok, min(pushed.div(friction), fCap), float(0));
       };
-      const fW = pipe(x.sub(1), y, x.greaterThan(0), open.w, old.x);
-      const fE = pipe(x.add(1), y, x.lessThan(N - 1), open.e, old.y);
-      const fN = pipe(x, y.sub(1), y.greaterThan(0), open.n, old.z);
-      const fS = pipe(x, y.add(1), y.lessThan(N - 1), open.s, old.w);
+      const fW = pipe(x.sub(1), y, inWx, open.w, along('x', 1, 0, inWx, inEx));
+      const fE = pipe(x.add(1), y, inEx, open.e, along('y', 1, 0, inWx, inEx));
+      const fN = pipe(x, y.sub(1), inNy, open.n, along('z', 0, 1, inNy, inSy));
+      const fS = pipe(x, y.add(1), inSy, open.s, along('w', 0, 1, inNy, inSy));
       const sum = fW.add(fE).add(fN).add(fS);
       // Never send out more water than the cell holds (Mei et al. 2007).
       const k = select(sum.greaterThan(0), min(float(1), d.mul(area).div(sum.mul(dt))), float(1));
-      F.element(i).assign(vec4(fW, fE, fN, fS).mul(k));
+      F2.element(i).assign(vec4(fW, fE, fN, fS).mul(k));
     });
 
     // 2. Depth from the flows in and out, then rain, springs, infiltration, evaporation.
+    //    Reads the new flows from F2 and, at the end, copies this cell's into F.
     this.k.depth = perCell((i, x, y) => {
-      const own = F.element(i);
-      const inW = select(x.greaterThan(0), F.element(idx(x.sub(1), y)).y, float(0));
-      const inE = select(x.lessThan(N - 1), F.element(idx(x.add(1), y)).x, float(0));
-      const inN = select(y.greaterThan(0), F.element(idx(x, y.sub(1))).w, float(0));
-      const inS = select(y.lessThan(N - 1), F.element(idx(x, y.add(1))).z, float(0));
+      const own = F2.element(i);
+      const inW = select(x.greaterThan(0), F2.element(idx(x.sub(1), y)).y, float(0));
+      const inE = select(x.lessThan(N - 1), F2.element(idx(x.add(1), y)).x, float(0));
+      const inN = select(y.greaterThan(0), F2.element(idx(x, y.sub(1))).w, float(0));
+      const inS = select(y.lessThan(N - 1), F2.element(idx(x, y.add(1))).z, float(0));
+      F.element(i).assign(own);
       const fin = inW.add(inE).add(inN).add(inS);
       const fout = own.x.add(own.y).add(own.z).add(own.w);
       const edgeOut = select(x.equal(0), own.x, float(0)).add(select(x.equal(N - 1), own.y, float(0)))
@@ -117,7 +136,7 @@ export class Water {
     });
 
     this.k.reset = perCell((i) => {
-      D.element(i).assign(0); F.element(i).assign(vec4(0)); V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
+      D.element(i).assign(0); F.element(i).assign(vec4(0)); F2.element(i).assign(vec4(0)); V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
     });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); });
@@ -261,6 +280,6 @@ export class Water {
   }
 
   dispose() {
-    for (const b of [this.depth, this.flux, this.velocity, this.ledger, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
+    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.ledger, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
   }
 }

@@ -4,9 +4,18 @@
 // person did through callbacks and shows the state it is given.
 
 export class Sidebar {
-  constructor(doc, { onChoose, onParam, onAction, keys = {} }) {
+  constructor(doc, { onChoose, onParam, onAction, onFlags, keys = {} }) {
     this.doc = doc;
-    this.onChoose = onChoose; this.onParam = onParam; this.onAction = onAction;
+    this.onChoose = onChoose; this.onParam = onParam; this.onAction = onAction; this.onFlags = onFlags;
+    // Independent on/off buttons: .ctrl-toggles[data-flags] > button[data-value].
+    for (const group of doc.querySelectorAll('.ctrl-toggles[data-flags]')) {
+      group.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-value]');
+        if (!b) return;
+        b.classList.toggle('tg-on');
+        this.onFlags?.(group.dataset.flags, this.flags(group.dataset.flags));
+      });
+    }
     this.keys = keys;
     this.chosen = {};
     this.el = { hud: this._need('hud'), fatal: this._need('fatal') };
@@ -46,6 +55,14 @@ export class Sidebar {
     if (fire) this.onChoose?.(group, value);
   }
   show(group, value) { this.choose(group, value, false); }
+
+  // Which buttons of a flag group are on, and setting them.
+  flags(name) {
+    return Object.fromEntries([...this.doc.querySelectorAll(`.ctrl-toggles[data-flags="${name}"] button`)].map((b) => [b.dataset.value, b.classList.contains('tg-on')]));
+  }
+  showFlags(name, values) {
+    for (const b of this.doc.querySelectorAll(`.ctrl-toggles[data-flags="${name}"] button`)) b.classList.toggle('tg-on', !!values[b.dataset.value]);
+  }
 
   // A slider: clamp to its range, show the value, report it.
   setParam(name, value, fire = true) {

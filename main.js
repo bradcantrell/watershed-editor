@@ -61,6 +61,7 @@ async function start() {
       view.attach(terrain, water);
       view.setBrushRadius(terrain.brush.radius);
     }
+    setWalls({});   // a new landscape starts with every edge open
     if (kind === 'flat') terrain.makeFlat();
     else if (kind === 'generated') await terrain.generate(seed);
     else throw new Error(`unknown landscape "${kind}"`);
@@ -87,6 +88,14 @@ async function start() {
     sidebar.setParam('strength', Math.round(terrain.brush.strength * 100), false);
   }
   function setRain(on) { waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off'); }
+  // Walls on map edges: water cannot leave through a walled edge. (Pits are filled toward the
+  // open edges only when a landscape is made, so walls added later can leave ponds behind them.)
+  function setWalls(walls) {
+    const open = { north: !walls.north, south: !walls.south, west: !walls.west, east: !walls.east };
+    terrain.openEdges = open;
+    water.setOpenEdges(open);
+    sidebar.showFlags('walls', walls);
+  }
   function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); }
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
@@ -113,6 +122,7 @@ async function start() {
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
       else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
     },
+    onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
     onAction: (a) => {
       if (a === 'drain') water.reset();
       else if (a === 'clearSprings') { water.clearSprings(); state.springMarkers = []; view.setSprings([]); }
@@ -218,7 +228,7 @@ async function start() {
     get terrain() { return terrain; },
     get water() { return water; },
     get state() { return state; },
-    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, frame,
+    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, frame,
     pause() { state.running = false; },
     resume() { state.running = true; },
   };
