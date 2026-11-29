@@ -142,3 +142,26 @@ while building inside an approved step and reported afterwards.
 - **Why:** for the 2-year 1-hour storm (NOAA Atlas 14, 36 mm) on Doyles River, 0.6 lowers our peak 8 % against 0.8 (436 against 474 m^3/s) and delays it 9 min, small next to the differences between models. Landlab OverlandFlow (steep_slopes) peaks at 647 m^3/s at 117 min and oscillates strongly; its water balance closes to 1.3 %, but its peak is above the no-loss rational ceiling i A = 552 m^3/s, so at 10 m on Blue Ridge slopes it is a weak flood reference. Rational method with Kirpich (tc 144 min) and NRCS lag (tc 56 min) brackets the peak at 230-552 m^3/s; ours lies inside.
 - **Who:** Claude (hub), delegated by Brad.
 - **Revisit:** `WATER_THETA`; `tools/compare_flood.py`, `tools/flood_sanity.py`.
+
+### 18. Long-term mode: SPACE on the GPU, routed over a filled surface
+- **Date:** 2026-11-29
+- **Decision:** `model/longterm.js` runs SPACE (Shobe et al. 2017) as Landlab's SpaceLargeScaleEroder, with K_br 1.03e-7 and K_sed 1.03e-6 fitted to the 10Be rate through Landlab SPACE on Doyles River; multiple-flow-direction routing (Freeman 1991, p = 1.1) by default, D8 for comparison; water routed over a filled surface restarted each step 5 m above the last (2 sweeps per cell along a side); a soil shortfall is taken from bedrock; discharge and sediment flux by warm-started Jacobi sweeps (1 per cell along a side); soil from the divergence of the converged flux (exact conservation); open edges hold base level; uplift 0 by default; 200-year steps.
+- **Alternatives:** D8 routing (as Landlab's run: cell rank 0.998, but grid-bound channel directions); fewer sweeps (16-256 left stale pits that kept whole rivers' sediment); routing pits to their lowest neighbour (made two-cell loops); a fill warm-started from below (rises only eps per sweep in flat lakes); Landlab's closed-form soil update as written (overflows float32 for steps of centuries; rewritten in an equivalent overflow-free form); an implicit Braun and Willett 2013 solver (stable at any step, but sequential, not GPU-friendly).
+- **Why:** against Landlab SPACE on Doyles over 20 kyr (10.06 m/Myr), MFD gives cell rank 0.94, curve rank 0.85 and 12.2 m/Myr; D8 0.998, 0.92 and 10.0 m/Myr; both inside 3.0-16 m/Myr (Duxbury et al. 2015). Sediment balance residual 2e-6. Steady state under uplift has concavity 0.50 (stream power m/n). Cost: about 75 ms per step at 1024 and 715 ms at 2048 (2,600 years per second at 1024).
+- **Who:** Claude (hub), delegated by Brad (the mode); Claude (build) for the numerical choices.
+- **Revisit:** `LT_*` in `model/constants.js`; checks 27-30; `tools/space_reference.py`.
+
+### 19. Reference fix: Landlab's diffuser must deposit
+- **Date:** 2026-11-29
+- **Decision:** the SPACE reference uses LinearDiffuser(deposit=True).
+- **Alternatives:** deposit=False (the first run): it only removes material, so the reference was not conserved; it made Landlab's lowering K-independent near 8 m/Myr and gave the first fit (K_br 3.8e-8).
+- **Who:** Claude (build), found while comparing.
+- **Revisit:** `tools/space_reference.py`.
+
+### 20. Ageing the generated terrain: available, off by default
+- **Date:** 2026-11-29
+- **Decision:** `newLandscape({ ageYears })` runs the long-term mode on new hills (erosion 10x, 100-year steps), bakes the result and conditions it again; `GEN_AGE_YEARS` = 0.
+- **Alternatives:** on by default with 20,000 years (about 18 s per new landscape; gullies, but the noise's enclosed basins stay as lakes); stronger speed-ups (30x, 100x grew needles where lakes took more sediment than a step holds); shipping a few pre-aged generated scenes made offline over millions of years; a generator with fewer enclosed basins (domain-warped ridged noise, or carving valleys before the fill).
+- **Why:** removing the lake-district look needs millions of years of evolution, minutes of GPU time per landscape; the offline or generator routes are better and are proposed.
+- **Who:** Claude (build), time-boxed as the hub asked.
+- **Revisit:** `GEN_AGE_YEARS`, `GEN_AGE_SPEEDUP`, `GEN_AGE_STEP_YEARS`; `ageTerrain` in `main.js`.

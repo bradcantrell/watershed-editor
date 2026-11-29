@@ -62,9 +62,7 @@ export class LongTerm {
 
     // 0. Filled surface for routing: the fixed point of F = z on open edges and elsewhere
     // F = max(z, min over neighbours of F_j + eps) (the surface Planchon and Darboux 2002, Catena 46,
-    // iterate to), one Jacobi sweep of that equation, warm-started from the last step's F. Iterating
-    // the equation itself (not min(F, ...)) lets F rise where deposition raised the ground as well as
-    // fall. Water crosses pits and lakes to their spill point as with Landlab's
+    // iterate to), one Jacobi sweep of that equation, started from above each step (fillInit). Water crosses pits and lakes to their spill point as with Landlab's
     // DepressionFinderAndRouter; cells under a lake are "flooded".
     const F = [this.fillA, this.fillB];
     const fill = (from, to) => perCell((i, x, y) => {
@@ -77,6 +75,14 @@ export class LongTerm {
       to.element(i).assign(select(onOpenEdge(x, y), z, max(z, m0)));
     });
     this.k.fill = [fill(F[0], F[1]), fill(F[1], F[0])];
+    // Each step the fill restarts from above: falling, it converges about one cell per sweep in from
+    // the edges; rising from below it would gain only eps per sweep inside a flat lake (a lake raised
+    // a few metres by deposition would need tens of thousands of sweeps; stale pits kept whole rivers'
+    // sediment and grew needles hundreds of metres tall).
+    // From above, but not from scratch: the filled surface can rise no more than the ground did in
+    // a step, so the last one plus LT_FILL_RESTART_M is above it (from 3.4e38 every step, 2 sweeps
+    // per cell did not settle the generated hills' nested basins).
+    this.k.fillInit = perCell((i) => { this.fillA.element(i).assign(min(this.fillA.element(i).add(C.LT_FILL_RESTART_M), 3.4e38)); });
 
     // 1. Flow directions on the filled surface, and the steepest descent of the ground itself
     // (0 under a lake). Open-edge cells send nothing on (the water leaves).
@@ -177,9 +183,13 @@ export class LongTerm {
       If(edge.not(), () => {
         const eroBed = ER.element(i).x;
         const dH = qsIn.sub(this.sA.element(i)).add(eroBed.mul((1 - Ff) * A)).mul(u.dt).div((1 - phi) * A);
-        const H = T.element(i);
-        const Hn = max(H.add(dH), 0);
-        Z.element(i).addAssign(Hn.sub(H).sub(eroBed.mul(u.dt)).add(u.uplift.mul(u.dt)));
+        const H = T.element(i).toVar();
+        const Hraw = H.add(dH).toVar();
+        const Hn = max(Hraw, 0);
+        // If the flux takes more soil than there is, the rest comes from bedrock (at its solid
+        // volume, (1 - porosity) per metre of soil), so the balance still holds.
+        const extraBed = min(Hraw, 0).mul(1 - phi);
+        Z.element(i).addAssign(Hn.sub(H).sub(eroBed.mul(u.dt)).add(extraBed).add(u.uplift.mul(u.dt)));
         T.element(i).assign(Hn);
       });
     });
@@ -223,7 +233,7 @@ export class LongTerm {
     this.u.runoff.value = this.erosion.annualRainfallMm * 1e-3;
     const b = [];
     for (let s = 0; s < n; s++) {
-      b.push(...this._sweeps(this.k.fill, s === 0 ? sweeps : warm), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
+      b.push(this.k.fillInit, ...this._sweeps(this.k.fill, C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
     }
     this.renderer.compute(b);
     this.cold = false;

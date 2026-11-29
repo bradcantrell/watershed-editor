@@ -7,6 +7,7 @@ import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
+import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -20,7 +21,7 @@ const READOUT_INTERVAL_MS = 500;   // how often the readout is refreshed; chosen
 async function start() {
   const canvas = document.getElementById('view');
   const state = {
-    tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME,
+    tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false,
   };
 
@@ -72,7 +73,20 @@ async function start() {
     return { meta, heights };
   }
 
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null } = {}) {
+  // Age generated hills with the long-term mode, erosion sped up, then bake the result into the heights.
+  async function ageTerrain(years, speedup = C.GEN_AGE_SPEEDUP) {
+    if (!(years > 0)) return;
+    longTerm.reset(); longTerm.setStepYears(C.GEN_AGE_STEP_YEARS);
+    longTerm.setErodibility({ kBr: C.LT_K_BR * speedup, kSed: C.LT_K_SED * speedup });
+    const steps = Math.ceil(years / C.GEN_AGE_STEP_YEARS);
+    for (let s = 0; s < steps; s += 10) { longTerm.step(Math.min(10, steps - s)); await renderer.backend.device.queue.onSubmittedWorkDone(); }
+    const g = await terrain.readGround();
+    conditionDem(g, terrain.size, terrain.openEdges, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
+    terrain.setHeights(g);
+    longTerm.reset(); longTerm.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); longTerm.setStepYears(C.LT_DT_YEARS);
+  }
+
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
     if (kind === 'scene') {
       loaded = await loadScene(scene);
@@ -94,12 +108,14 @@ async function start() {
     }
     setWalls({});   // a new landscape starts with every edge open
     if (kind === 'flat') terrain.makeFlat();
-    else if (kind === 'generated') await terrain.generate(seed);
+    else if (kind === 'generated') { await terrain.generate(seed); await ageTerrain(ageYears); }
     else if (kind === 'scene') terrain.setHeights(loaded.heights);
     else throw new Error(`unknown landscape "${kind}"`);
     water.reset();
     erosion.reset();
     longTerm.reset();
+    state.groundMode = 'storm';
+    sidebar?.show('groundMode', 'storm');
     erosion.setEnabled(erosionSettings.on);
     erosion.setMorphFactor(erosionSettings.morph);
     erosion.setAnnualRainfall(erosionSettings.annualRainMm);
@@ -134,6 +150,13 @@ async function start() {
     water.setOpenEdges(open);
     sidebar.showFlags('walls', walls);
   }
+  // Storms: the water model with event erosion. Long term: the landscape-evolution step (water paused).
+  function setGroundMode(mode) {
+    if (mode !== 'storm' && mode !== 'longterm') throw new Error(`unknown ground mode "${mode}"`);
+    state.groundMode = mode;
+    if (mode === 'longterm') { water.reset(); longTerm.setAnnualRainfall(erosionSettings.annualRainMm); }
+    sidebar.show('groundMode', mode);
+  }
   function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); }
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
@@ -157,6 +180,7 @@ async function start() {
       else if (group === 'waterRun') state.waterRunning = v === 'run';
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
+      else if (group === 'groundMode') setGroundMode(v);
       else if (group === 'start') newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
     },
     onParam: (name, v) => {
@@ -221,7 +245,10 @@ async function start() {
         else if (state.tool === 'rain') water.paintRain(dt);
       }
     }
-    if (state.waterRunning) water.step(state.waterSteps);
+    if (state.waterRunning) {
+      if (state.groundMode === 'longterm') longTerm.step(1);
+      else water.step(state.waterSteps);
+    }
     view.render();
   }
 
@@ -254,7 +281,9 @@ async function start() {
       `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
-      erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
+      state.groundMode === 'longterm'
+        ? `long term <span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> years of average weather (${erosionSettings.annualRainMm} mm of rain a year), ${C.LT_DT_YEARS} years a step`
+        : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
       ...(erosion.enabled && erosion.timesNature() > 1.5 ? [`erosion <span class="hv">${Math.round(erosion.timesNature()).toLocaleString()}x</span> faster than nature`] : []),
     ];
     if (r) {
@@ -289,7 +318,7 @@ async function start() {
     get erosion() { return erosion; },
     get longTerm() { return longTerm; },
     get state() { return state; },
-    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, frame,
+    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame,
     pause() { state.running = false; },
     resume() { state.running = true; },
   };

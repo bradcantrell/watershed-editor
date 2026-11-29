@@ -167,3 +167,12 @@ export const LT_WARM_SWEEPS_PER_CELL = 1;        // Jacobi sweeps per step once 
 export const LT_COLD_SWEEPS_PER_CELL = 3;        // sweeps per grid cell along a side on a cold start; chosen (flow paths are under 3 x the side)
 export const LT_FILL_EPS_M = 2e-4;               // m per cell step; rise of the filled routing surface across a lake; chosen, above float32 spacing at 1,000 m (6e-5 m)
 export const LT_FLOODED_M = 1e-3;                // m; a cell this far below the filled surface is under a lake; chosen
+export const LT_FILL_SWEEPS_PER_CELL = 2;        // sweeps of the routing fill per step, per grid cell along a side, from above; chosen (flow paths to an edge pass through spill points, up to about 2 x the side)
+// "Age the generated terrain": noise hills, then this many years of long-term mode with erosion sped
+// up, baked in and conditioned again. Off by default: 20,000 years at 10x carves gullies but leaves
+// the noise's enclosed basins (up to ~100 m deep), which need millions of years to fill; at about
+// 90 ms per step that is minutes of GPU time on every new landscape (part 4 B3b; DECISIONS.md 19).
+export const GEN_AGE_YEARS = 0;                  // yr; chosen
+export const GEN_AGE_SPEEDUP = 10;               // x the long-term erodibility; chosen (30x and 100x grew needles where lakes took more sediment than a step can hold)
+export const GEN_AGE_STEP_YEARS = 100;           // yr; chosen
+export const LT_FILL_RESTART_M = 5;              // m; each step the routing fill restarts this far above the last one; chosen, more than any step deposits at the calibrated rates

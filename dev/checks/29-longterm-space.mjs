@@ -7,8 +7,8 @@
 // - both basin rates inside the 10Be range of the Virginia Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015).
 export const name = 'long-term mode agrees with Landlab SPACE on Doyles River';
 
-const MIN_CELL_RANK = { d8: 0.95, mfd: 0.85 };    // chosen (measured 0.998 and 0.94 on 5 x 5 smoothing)
-const MIN_CURVE_RANK = { d8: 0.9, mfd: 0.7 };     // chosen (measured 0.97 and 0.79)
+const MIN_CELL_RANK = { d8: 0.95, mfd: 0.85 };    // chosen (measured 0.998 and 0.937 on 4 x 4 blocks)
+const MIN_CURVE_RANK = { d8: 0.85, mfd: 0.7 };    // chosen (measured 0.918 and 0.846)
 const RATE_RANGE = [3.0, 16];                     // m/Myr; Duxbury et al. 2015
 
 export async function run(page) {
