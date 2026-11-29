@@ -3,9 +3,9 @@
 export const name = 'sculpting with the mouse';
 
 export async function run(page) {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const w = window.watershed;
-    w.newLandscape({ kind: 'flat' });
+    await w.newLandscape({ kind: 'flat' });
     w.setView('plan');
     w.setBrush({ radius: 300, strength: 0.5 });
   });
@@ -35,7 +35,7 @@ export async function run(page) {
     return { centre, corner, changed, far, tool: w.state.tool };
   });
   await page.click('#sidebar button[data-value="look"]');
-  await page.evaluate(() => { const w = window.watershed; w.setView('orbit'); w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); });
+  await page.evaluate(async () => { const w = window.watershed; w.setView('orbit'); await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); });
 
   if (r.tool !== 'raise') throw new Error(`clicking Raise chose "${r.tool}"`);
   if (!(r.centre > 101)) throw new Error(`ground under the pointer rose only to ${r.centre} m`);

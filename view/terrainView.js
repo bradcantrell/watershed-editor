@@ -4,10 +4,10 @@
 
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
-  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE,
+  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, Group, CylinderGeometry,
 } from 'three';
 import {
-  int, float, vec2, vec3, uniform, varying, normalize, dot, max, mix, smoothstep, clamp, abs, select, Fn,
+  int, float, vec3, uniform, varying, normalize, dot, max, mix, smoothstep, clamp, abs, select, Fn, log2,
   vertexIndex,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -19,6 +19,54 @@ const AMBIENT = 0.32;                    // fraction of full light in shadow; ch
 const COLOUR_LOW_M = 0;                  // m; chosen, height of the lowest colour band
 const COLOUR_HIGH_M = 900;               // m; chosen, height of the highest colour band
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
+export const OVERLAYS = ['water', 'depth', 'speed'];
+const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
+const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
+const SPEED_RAMP_MAX_M_PER_S = 3;        // m/s; chosen, top of the speed colours
+const SPRING_MARKER_HEIGHT_M = 120;      // m; chosen, so a spring shows from across the valley
+const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT_M, 16);
+const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: 0x66e0ff });
+
+// Five-stop colour ramp (close to viridis), t in 0..1.
+function ramp(t) {
+  const c = [vec3(0.27, 0.00, 0.33), vec3(0.23, 0.32, 0.55), vec3(0.13, 0.57, 0.55), vec3(0.37, 0.79, 0.38), vec3(0.99, 0.91, 0.14)];
+  const s = clamp(t, 0, 1).mul(4);
+  let col = c[0];
+  for (let k = 1; k < 5; k++) col = mix(col, c[k], clamp(s.sub(k - 1), 0, 1));
+  return col;
+}
+
+// The water surface: the same grid as the terrain, lifted by the water depth.
+function buildWaterMesh(geometry, terrain, water, ex, overlay) {
+  const N = terrain.size, dx = terrain.cellSize;
+  const H = terrain.heightReadOnly();
+  const { depth, velocity } = water.heightNodes();
+  const i = int(vertexIndex);
+  const x = i.mod(N), y = i.div(N);
+  const d = depth.element(i);
+  const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
+  const vDepth = varying(d, 'vWaterDepth');
+  const vSpeed = varying(velocity.element(i).length(), 'vWaterSpeed');
+  const mat = new MeshBasicNodeMaterial();
+  mat.transparent = true;
+  mat.depthWrite = false;
+  mat.polygonOffset = true;           // keep thin water in front of the ground it lies on
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -8;
+  mat.positionNode = vec3(px, H.element(i).add(d).mul(ex), pz);
+  mat.colorNode = Fn(() => {
+    vDepth.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
+    const natural = mix(vec3(0.30, 0.55, 0.70), vec3(0.05, 0.17, 0.36), smoothstep(0, 4, vDepth));
+    const tDepth = log2(max(vDepth, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
+    const tSpeed = vSpeed.div(SPEED_RAMP_MAX_M_PER_S);
+    return select(overlay.equal(0), natural, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+  })();
+  mat.opacityNode = select(overlay.equal(0), smoothstep(0.001, 0.08, vDepth).mul(0.7).add(0.15), float(0.9));
+  const mesh = new Mesh(geometry, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  return mesh;
+}
 
 export class TerrainView {
   constructor(renderer, canvas) {
@@ -29,19 +77,60 @@ export class TerrainView {
     this.exaggeration = uniform(DEFAULT_VERTICAL_EXAGGERATION);
     this.cursorVisible = uniform(1);
     this.brushRadius = uniform(300);
+    this.overlay = uniform(0);
+    this.overlayName = 'water';
+    this.rainMapVisible = uniform(0);
     this.mode = 'orbit';
     this.raycaster = new Raycaster();
     this.mesh = null;
   }
 
-  // (Re)build the mesh and cameras for a terrain model.
-  attach(terrain) {
+  // (Re)build the meshes and cameras for a terrain model and its water.
+  attach(terrain, water = null) {
     this.terrain = terrain;
+    this.water = water;
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+    if (this.waterMesh) { this.scene.remove(this.waterMesh); this.waterMesh.material.dispose(); this.waterMesh = null; }
     this.mesh = this._buildMesh(terrain);
     this.scene.add(this.mesh);
+    if (water) {
+      this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay);
+      this.scene.add(this.waterMesh);
+    }
+    this.setSprings([]);
     this._buildCameras(terrain.extent);
     this.setMode(this.mode);
+  }
+
+  // Water colouring: 'water' (natural), 'depth' or 'speed'.
+  setOverlay(name) {
+    const k = OVERLAYS.indexOf(name);
+    if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
+    this.overlay.value = k;
+    this.overlayName = name;
+  }
+  // Show where painted rain falls (a blue tint on the ground).
+  setRainMapVisible(on) { this.rainMapVisible.value = on ? 1 : 0; }
+
+  // Spring markers: [{x, y, z}] in metres.
+  setSprings(list) {
+    this._springs = list.map((s) => ({ ...s }));
+    if (this.springGroup) { this.scene.remove(this.springGroup); this.springGroup.traverse((o) => o.geometry?.dispose()); }
+    this.springGroup = new Group();
+    for (const s of this._springs) {
+      const m = new Mesh(SPRING_MARKER_GEOMETRY, SPRING_MARKER_MATERIAL);
+      m.userData.spring = s;
+      this.springGroup.add(m);
+    }
+    this._placeSprings();
+    this.scene.add(this.springGroup);
+  }
+  _placeSprings() {
+    const e = this.exaggeration.value;
+    for (const m of this.springGroup?.children ?? []) {
+      const s = m.userData.spring;
+      m.position.set(s.x, s.y * e + SPRING_MARKER_HEIGHT_M / 2, s.z);
+    }
   }
 
   _buildMesh(terrain) {
@@ -75,6 +164,7 @@ export class TerrainView {
     const normalV = vec3(hAt(x.sub(1), y).sub(hAt(x.add(1), y)).mul(k), 1, hAt(x, y.sub(1)).sub(hAt(x, y.add(1))).mul(k));
     const vNormal = varying(normalV, 'vTerrainNormal');
     const vWorld = varying(vec3(px, h, pz), 'vTerrainWorld');   // metres, unexaggerated
+    const vRain = varying(this.water ? this.water.heightNodes().rainMap.element(i) : float(0), 'vTerrainRain');
 
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = vec3(px, h.mul(ex), pz);
@@ -84,7 +174,7 @@ export class TerrainView {
       const t = clamp(vWorld.y.sub(COLOUR_LOW_M).div(COLOUR_HIGH_M - COLOUR_LOW_M), 0, 1);
       const low = vec3(0.33, 0.42, 0.25), mid = vec3(0.60, 0.53, 0.38), high = vec3(0.74, 0.72, 0.69);
       const base = mix(mix(low, mid, smoothstep(0, 0.55, t)), high, smoothstep(0.5, 1, t));
-      const lit = base.mul(light).toVar();
+      const lit = mix(base, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45)).mul(light).toVar();
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
       const r = this.brushRadius;
@@ -154,7 +244,7 @@ export class TerrainView {
       : { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
   }
 
-  setExaggeration(x) { this.exaggeration.value = x; }
+  setExaggeration(x) { this.exaggeration.value = x; this._placeSprings(); }
   setBrushRadius(r) { this.brushRadius.value = r; }
   setCursorVisible(on) { this.cursorVisible.value = on ? 1 : 0; }
 

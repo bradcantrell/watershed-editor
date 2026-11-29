@@ -1,19 +1,26 @@
-// Wires the three layers together: model (terrain on the GPU), view
-// (drawing it) and interface (sidebar, keys, pointer). Also exposes
+// Wires the three layers together: model (terrain and water on the GPU),
+// view (drawing them) and interface (sidebar, keys, pointer). Also exposes
 // window.watershed for the headless checks in dev/checks/.
 
 import { WebGPURenderer } from 'three';
 import { Terrain } from './model/terrain.js';
+import { Water } from './model/water.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
 
-const BRUSH_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
+const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
+const STROKE_TOOLS = new Set([...SCULPT_TOOLS, 'rain']);
+const CURSOR_TOOLS = new Set([...STROKE_TOOLS, 'spring']);
+const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'rain', 'spring'];
+const READOUT_INTERVAL_MS = 500;   // how often the readout is refreshed; chosen
 
 async function start() {
   const canvas = document.getElementById('view');
-  let sidebar;
-  const state = { tool: 'look', running: true, last: performance.now(), frameMs: 0 };
+  const state = {
+    tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME,
+    last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false,
+  };
 
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
@@ -27,59 +34,134 @@ async function start() {
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
 
   const view = new TerrainView(renderer, canvas);
-  let terrain = null;
+  let terrain = null, water = null, sidebar = null;
 
-  function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE } = {}) {
+  // Water settings survive a new landscape.
+  const waterSettings = {
+    rainOn: false, rainMmPerH: C.RAIN_DEFAULT_MM_PER_H, rainWhere: 'everywhere',
+    infiltration: C.INFILTRATION_DEFAULT_MM_PER_H, evaporation: C.EVAPORATION_DEFAULT_MM_PER_DAY, springQ: C.SPRING_DEFAULT_M3_PER_S,
+  };
+  function applyWaterSettings() {
+    water.setRain({ on: waterSettings.rainOn, mmPerH: waterSettings.rainMmPerH });
+    water.setRainWhere(waterSettings.rainWhere);
+    water.setInfiltration(waterSettings.infiltration);
+    water.setEvaporation(waterSettings.evaporation);
+    water.setSpringDischarge(waterSettings.springQ);
+    view.setRainMapVisible(waterSettings.rainWhere === 'painted');
+  }
+
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE } = {}) {
     if (!terrain || terrain.size !== size) {
       const brush = terrain?.brush;
+      water?.dispose();
       terrain?.dispose();
       terrain = new Terrain(renderer, size);
       if (brush) terrain.setBrush(brush);
-      view.attach(terrain);
+      water = new Water(renderer, terrain);
+      view.attach(terrain, water);
       view.setBrushRadius(terrain.brush.radius);
     }
-    if (kind === 'flat') terrain.makeFlat(); else if (kind === 'generated') terrain.generate(seed);
+    if (kind === 'flat') terrain.makeFlat();
+    else if (kind === 'generated') await terrain.generate(seed);
     else throw new Error(`unknown landscape "${kind}"`);
+    water.reset();
+    water.clearSprings();
+    state.springMarkers = [];
+    view.setSprings([]);
+    applyWaterSettings();
     state.landscape = { kind, seed, size };
   }
 
   function setTool(t) {
+    if (!TOOL_KEYS.includes(t)) throw new Error(`unknown tool "${t}"`);
     state.tool = t;
-    view.setBrushTool(BRUSH_TOOLS.has(t));
-    view.setCursorVisible(BRUSH_TOOLS.has(t));
-    sidebar.showTool(t);
+    view.setBrushTool(STROKE_TOOLS.has(t) || t === 'spring');
+    view.setCursorVisible(CURSOR_TOOLS.has(t));
+    sidebar.show('tool', t);
   }
-  function setView(mode) { view.setMode(mode); sidebar.showView(mode); }
+  function setView(mode) { view.setMode(mode); sidebar.show('view', mode); }
   function setBrush(b) {
     terrain.setBrush(b);
     view.setBrushRadius(terrain.brush.radius);
-    sidebar.showBrush(terrain.brush);
+    sidebar.setParam('radius', terrain.brush.radius, false);
+    sidebar.setParam('strength', Math.round(terrain.brush.strength * 100), false);
+  }
+  function setRain(on) { waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off'); }
+  function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); }
+  function showSpeed() {
+    const x = state.waterSteps * C.WATER_DT_S * 60;
+    sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
   }
 
   sidebar = new Sidebar(document, {
-    onView: (v) => setView(v),
-    onTool: (t) => setTool(t),
-    onExaggeration: (x) => view.setExaggeration(x),
-    onBrush: (b) => setBrush(b),
-    onNew: (spec) => newLandscape(spec),
+    onChoose: (group, v) => {
+      if (group === 'view') setView(v);
+      else if (group === 'tool') setTool(v);
+      else if (group === 'overlay') view.setOverlay(v);
+      else if (group === 'rain') setRain(v === 'on');
+      else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
+      else if (group === 'waterRun') state.waterRunning = v === 'run';
+      else if (group === 'start') newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
+    },
+    onParam: (name, v) => {
+      if (name === 'exaggeration') view.setExaggeration(v);
+      else if (name === 'radius') setBrush({ radius: v });
+      else if (name === 'strength') setBrush({ strength: v / 100 });
+      else if (name === 'rainRate') { waterSettings.rainMmPerH = v; water.setRain({ mmPerH: v }); }
+      else if (name === 'infiltration') { waterSettings.infiltration = v; water.setInfiltration(v); }
+      else if (name === 'evaporation') { waterSettings.evaporation = v; water.setEvaporation(v); }
+      else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
+      else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
+    },
+    onAction: (a) => {
+      if (a === 'drain') water.reset();
+      else if (a === 'clearSprings') { water.clearSprings(); state.springMarkers = []; view.setSprings([]); }
+    },
+    keys: {
+      ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
+      v: () => setView(view.mode === 'plan' ? 'orbit' : 'plan'),
+      r: () => setRain(!waterSettings.rainOn),
+      ' ': () => setWaterRunning(!state.waterRunning),
+      '[': () => setBrush({ radius: terrain.brush.radius * 0.8 }),
+      ']': () => setBrush({ radius: terrain.brush.radius * 1.25 }),
+      ',': () => setBrush({ strength: terrain.brush.strength - 0.1 }),
+      '.': () => setBrush({ strength: terrain.brush.strength + 0.1 }),
+    },
   });
+
   const pointer = new Pointer(canvas, {
-    wantsStroke: () => BRUSH_TOOLS.has(state.tool),
-    onStrokeStart: () => { pick(); terrain.beginStroke(); },
+    wantsStroke: () => STROKE_TOOLS.has(state.tool),
+    wantsClick: () => state.tool === 'spring',
+    onStrokeStart: () => { pick(); if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke(); },
+    onClick: () => placeSpring(),
   });
 
   function pick() {
-    if (!pointer.ndc) return;
+    if (!pointer.ndc) return false;
     const ray = view.rayFromNdc(pointer.ndc);
     terrain.pickRay(ray.origin, ray.direction);
+    return true;
+  }
+  // A spring needs its position on the CPU for the marker: one small readback (a probe).
+  async function placeSpring() {
+    if (!pick()) return;
+    const p = await terrain.readPick();
+    if (!p.hit) return;
+    water.addSpringAtPick(p.x, p.z);
+    state.springMarkers.push({ x: p.x, y: p.y, z: p.z });
+    view.setSprings(state.springMarkers);
   }
 
-  // One frame: pick under the pointer, sculpt if a stroke is on, draw.
+  // One frame: pick under the pointer, use the tool, move the water, draw.
   function frame(dt) {
-    if (BRUSH_TOOLS.has(state.tool)) {
+    if (CURSOR_TOOLS.has(state.tool)) {
       pick();
-      if (pointer.stroking) terrain.applyBrush(state.tool, dt);
+      if (pointer.stroking) {
+        if (SCULPT_TOOLS.has(state.tool)) terrain.applyBrush(state.tool, dt);
+        else if (state.tool === 'rain') water.paintRain(dt);
+      }
     }
+    if (state.waterRunning) water.step(state.waterSteps);
     view.render();
   }
 
@@ -89,12 +171,30 @@ async function start() {
   }
   window.addEventListener('resize', resize);
 
-  newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE });
+  await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE });
   resize();
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
-  sidebar.showExaggeration(DEFAULT_VERTICAL_EXAGGERATION);
+  sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
+  sidebar.setParam('waterSteps', state.waterSteps, false);
+  showSpeed();
   setTool('look');
   setView('orbit');
+
+  const clock = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = Math.floor(s) % 60; return `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
+  function hud() {
+    const L = (terrain.extent / 1000).toFixed(0), r = state.readout;
+    const lines = [
+      `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
+      `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
+      `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
+    ];
+    if (r) {
+      lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
+      lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
+    }
+    lines.push(`<span class="hv">${state.frameMs.toFixed(1)}</span> ms per frame`);
+    sidebar.setHud(lines);
+  }
 
   function loop(now) {
     const dt = (now - state.last) / 1000;
@@ -102,12 +202,11 @@ async function start() {
     state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05;
     if (state.running) {
       frame(dt);
-      const L = (terrain.extent / 1000).toFixed(0);
-      sidebar.setHud([
-        `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
-        `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>`,
-        `<span class="hv">${state.frameMs.toFixed(1)}</span> ms per frame`,
-      ]);
+      if (now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
+        state.readoutAt = now; state.readoutBusy = true;
+        water.readout().then((r) => { state.readout = r; }).finally(() => { state.readoutBusy = false; });
+      }
+      hud();
     }
     requestAnimationFrame(loop);
   }
@@ -117,8 +216,9 @@ async function start() {
   window.watershed = {
     renderer, view, adapterInfo, constants: C,
     get terrain() { return terrain; },
+    get water() { return water; },
     get state() { return state; },
-    pointer, newLandscape, setTool, setView, setBrush, frame,
+    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, frame,
     pause() { state.running = false; },
     resume() { state.running = true; },
   };

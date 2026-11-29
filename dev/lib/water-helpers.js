@@ -1,0 +1,41 @@
+// In-page helpers for the water checks: await import('/dev/lib/water-helpers.js').
+
+// Put the water back to its defaults and switch everything off.
+export function quiet(water) {
+  water.reset();
+  water.clearSprings();
+  water.setRain({ on: false, mmPerH: 0 });
+  water.setRainWhere('everywhere');
+  water.setInfiltration(0);
+  water.setEvaporation(0);
+}
+
+// Run n water steps in batches (keeps each submit a reasonable size).
+export async function run(water, n, batch = 500) {
+  for (let done = 0; done < n; done += batch) {
+    water.step(Math.min(batch, n - done));
+    await water.renderer.backend.device.queue.onSubmittedWorkDone();
+  }
+}
+
+// Totals in m^3, summed in double precision from full readbacks.
+export async function totals(water) {
+  const area = water.terrain.cellSize ** 2;
+  const [d, lg] = await Promise.all([water.readDepth(), water.readLedger()]);
+  let stored = 0, rainIn = 0, inf = 0, ev = 0, out = 0;
+  for (let k = 0; k < d.length; k++) stored += d[k];
+  for (let k = 0; k < lg.length; k += 4) { rainIn += lg[k]; inf += lg[k + 1]; ev += lg[k + 2]; out += lg[k + 3]; }
+  return { stored: stored * area, rainIn: rainIn * area, infiltrated: inf * area, evaporated: ev * area, out: out * area };
+}
+
+// Restore the app's water settings after a check.
+export function restore(w) {
+  const C = w.constants, water = w.water;
+  water.reset();
+  water.clearSprings();
+  water.setRain({ on: false, mmPerH: C.RAIN_DEFAULT_MM_PER_H });
+  water.setRainWhere('everywhere');
+  water.setInfiltration(C.INFILTRATION_DEFAULT_MM_PER_H);
+  water.setEvaporation(C.EVAPORATION_DEFAULT_MM_PER_DAY);
+  water.setSpringDischarge(C.SPRING_DEFAULT_M3_PER_S);
+}

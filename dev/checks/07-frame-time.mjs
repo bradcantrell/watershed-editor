@@ -51,19 +51,35 @@ export async function run(page) {
     w.pointer.ndc = null;
     w.setTool('look');
 
+    // Raining: water steps at the default speed, on a landscape that already has streams.
+    const W = await import('/dev/lib/water-helpers.js');
+    const raining = async () => {
+      w.setRain(true);
+      await W.run(w.water, 4000, 1000);
+      const m = await measure();
+      w.setRain(false);
+      W.restore(w);
+      return m;
+    };
+    if (w.state.waterSteps !== w.constants.WATER_STEPS_PER_FRAME) throw new Error('water speed is not the default');
+    const rain = await raining();
+
     // The 2048 x 2048 option, for information only (the plan sets no limit for it).
-    w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 2048 });
+    await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 2048 });
     if (w.terrain.size !== 2048) throw new Error('could not switch to the 2048 grid');
-    const view2048 = await measure();
-    w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 1024 });
+    const rain2048 = await raining();
+    await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 1024 });
     if (w.terrain.size !== 1024) throw new Error('could not switch back to the 1024 grid');
-    return { size, view, sculpt, view2048 };
+    return { size, view, sculpt, rain, rain2048, steps: w.state.waterSteps };
   }, { WARMUP, FRAMES });
 
   const fmt = (m) => `median ${m.median.toFixed(2)} ms, p95 ${m.p95.toFixed(2)}, max ${m.max.toFixed(2)}` +
     (m.gpuRender !== null ? `; GPU draw ${m.gpuRender.toFixed(2)} ms, GPU compute ${m.gpuCompute.toFixed(2)} ms` : '; no GPU timestamps');
-  for (const [k, m] of [['drawing', r.view], ['sculpting', r.sculpt]]) {
+  for (const [k, m] of [['drawing', r.view], ['sculpting', r.sculpt], ['raining', r.rain]]) {
     if (!(m.median < LIMIT_MS)) throw new Error(`${k}: median frame ${m.median.toFixed(2)} ms, limit ${LIMIT_MS} ms`);
   }
-  return { canvas: r.size, drawing: fmt(r.view), sculpting: fmt(r.sculpt), drawing2048: fmt(r.view2048) };
+  return {
+    canvas: r.size, waterStepsPerFrame: r.steps,
+    drawing: fmt(r.view), sculpting: fmt(r.sculpt), raining: fmt(r.rain), raining2048: fmt(r.rain2048),
+  };
 }

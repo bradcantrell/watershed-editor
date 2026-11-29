@@ -62,7 +62,7 @@ export async function run(page) {
 
     w.setView(keepMode);
     v.setCursorVisible(w.state.tool !== 'look');
-    t.generate(w.constants.DEFAULT_SEED);
+    await t.generate(w.constants.DEFAULT_SEED);
     return { flankChangeNW: +flankNW.toFixed(1), flankChangeSE: +flankSE.toFixed(1), farChange: far, orbitPixelsChanged: changed };
   });
 }

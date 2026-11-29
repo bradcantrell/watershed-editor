@@ -21,7 +21,7 @@
   <canvas id="view"></canvas>
 
   <div id="hud"></div>
-  <div id="help">Left drag: sculpt (or turn, with Look) &middot; Right drag: turn / pan &middot; Wheel: zoom &middot; V: 3D / map</div>
+  <div id="help">Left drag: use the tool (or turn, with Look) &middot; Right drag: turn / pan &middot; Wheel: zoom &middot; V: 3D / map &middot; R: rain</div>
   <div id="fatal" hidden></div>
 
   <aside id="sidebar">
@@ -34,52 +34,105 @@
     </div>
     <div class="ctrl-row">
       <label for="exag">Height &times;</label>
-      <input id="exag" type="range" min="1" max="6" step="0.5" value="2">
-      <span class="val" id="exag-val">2</span>
+      <input id="exag" data-param="exaggeration" data-digits="1" type="range" min="1" max="6" step="0.5" value="2">
+      <span class="val" id="exaggeration-val">2</span>
     </div>
     <div class="note">Heights are drawn taller than they are so gentle valleys show up. This changes only the picture.</div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="water" class="tg-on" title="Water as it looks">Water</button>
+      <button data-value="depth" title="Colour the water by how deep it is">Depth</button>
+      <button data-value="speed" title="Colour the water by how fast it flows">Speed</button>
+    </div>
+    <div class="note" id="overlay-note">Purple is shallow or slow, yellow is deep or fast. Depth runs from 1 mm to 10 m, speed from 0 to 3 m/s.</div>
 
     <div class="sect-label">Tools</div>
     <div class="ctrl-toggles tools" data-group="tool">
       <button data-value="look" class="tg-on" title="Turn and move the view (1)">Look</button>
       <button data-value="raise" title="Build the ground up (2)">Raise</button>
       <button data-value="lower" title="Dig the ground down (3)">Lower</button>
+      <button data-value="smooth" title="Round off bumps and sharp edges (4)">Smooth</button>
     </div>
     <div class="ctrl-toggles tools" data-group="tool">
-      <button data-value="smooth" title="Round off bumps and sharp edges (4)">Smooth</button>
       <button data-value="flatten" title="Level the ground to the height where you started (5)">Flatten</button>
+      <button data-value="rain" title="Paint where rain falls (6). Set Rain falls to Painted first.">Paint rain</button>
+      <button data-value="spring" title="Click to place a spring (7)">Spring</button>
     </div>
     <div class="ctrl-row">
       <label for="radius">Size</label>
-      <input id="radius" type="range" min="30" max="2000" step="10" value="300">
+      <input id="radius" data-param="radius" data-unit="m" type="range" min="30" max="2000" step="10" value="300">
       <span class="val" id="radius-val">300 m</span>
     </div>
     <div class="ctrl-row">
       <label for="strength">Strength</label>
-      <input id="strength" type="range" min="1" max="100" step="1" value="40">
+      <input id="strength" data-param="strength" data-unit="%" type="range" min="1" max="100" step="1" value="40">
       <span class="val" id="strength-val">40 %</span>
+    </div>
+
+    <div class="sect-label">Water</div>
+    <div class="ctrl-toggles" data-group="rain">
+      <button data-value="on" title="Start the rain (R)">Rain on</button>
+      <button data-value="off" class="tg-on" title="Stop the rain (R)">Rain off</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="rain">Rain</label>
+      <input id="rain" data-param="rainRate" data-unit="mm/h" type="range" min="1" max="200" step="1" value="30">
+      <span class="val" id="rainRate-val">30 mm/h</span>
+    </div>
+    <div class="ctrl-toggles" data-group="rainWhere">
+      <button data-value="everywhere" class="tg-on" title="Rain falls on the whole landscape">Rain everywhere</button>
+      <button data-value="painted" title="Rain falls only where you paint it with the Paint rain tool">Painted</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="infil">Soaks in</label>
+      <input id="infil" data-param="infiltration" data-unit="mm/h" data-digits="1" type="range" min="0" max="50" step="0.1" value="6.8">
+      <span class="val" id="infiltration-val">6.8 mm/h</span>
+    </div>
+    <div class="ctrl-row">
+      <label for="evap">Evaporates</label>
+      <input id="evap" data-param="evaporation" data-unit="mm/day" data-digits="1" type="range" min="0" max="20" step="0.5" value="5">
+      <span class="val" id="evaporation-val">5.0 mm/day</span>
+    </div>
+    <div class="ctrl-row">
+      <label for="springq">Spring</label>
+      <input id="springq" data-param="springQ" data-unit="m&sup3;/s" data-digits="1" type="range" min="0.1" max="50" step="0.1" value="2">
+      <span class="val" id="springQ-val">2.0 m&sup3;/s</span>
+    </div>
+    <div class="ctrl-row">
+      <label for="speed">Speed</label>
+      <input id="speed" data-param="waterSteps" type="range" min="1" max="64" step="1" value="16">
+      <span class="val" id="waterSteps-val"></span>
+    </div>
+    <div class="note">Rain that falls faster than the ground can soak it up runs off downhill. Water leaves at the edges of the map; the readout at the top left shows how much is flowing out.</div>
+    <div class="ctrl-toggles" data-group="waterRun">
+      <button data-value="run" class="tg-on" title="Let the water flow (space)">Flowing</button>
+      <button data-value="pause" title="Freeze the water (space)">Paused</button>
+    </div>
+    <div class="ctrl-toggles">
+      <button data-action="drain" title="Remove all water from the landscape">Drain all</button>
+      <button data-action="clearSprings" title="Remove every spring">Remove springs</button>
     </div>
 
     <div class="sect-label">New landscape</div>
     <div class="ctrl-toggles" data-group="start">
-      <button data-value="generated" title="Ridges and valleys draining to the south edge">Hills</button>
+      <button data-value="generated" title="Ridges and valleys draining to the edges">Hills</button>
       <button data-value="flat" title="A flat slab to sculpt from">Flat</button>
     </div>
     <div class="ctrl-row">
       <label for="seed">Seed</label>
-      <input id="seed" type="number" min="0" max="999999" step="1" value="1">
+      <input id="seed" data-param="seed" type="number" min="0" max="999999" step="1" value="1">
       <label for="grid">Grid</label>
-      <select id="grid">
+      <select id="grid" data-param="grid">
         <option value="1024" selected>1024 (10 km)</option>
         <option value="2048">2048 (20 km)</option>
       </select>
     </div>
-    <div class="note">Each cell is 10 m across. The same seed always makes the same hills.</div>
+    <div class="note">Each cell is 10 m across. The same seed always makes the same hills. Hollows are filled so that rain can always run off to an edge.</div>
 
     <div class="sect-label">Keys</div>
     <div class="keys">
-      <div><b>1</b>&ndash;<b>5</b> Look, Raise, Lower, Smooth, Flatten</div>
-      <div><b>V</b> switch 3D / map</div>
+      <div><b>1</b>&ndash;<b>7</b> Look, Raise, Lower, Smooth, Flatten, Paint rain, Spring</div>
+      <div><b>V</b> switch 3D / map &middot; <b>R</b> rain on / off</div>
+      <div><b>space</b> pause / run the water</div>
       <div><b>[</b> <b>]</b> brush smaller / bigger</div>
       <div><b>,</b> <b>.</b> brush weaker / stronger</div>
     </div>

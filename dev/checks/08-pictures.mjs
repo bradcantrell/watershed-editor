@@ -12,7 +12,7 @@ const MIN_DISTINCT_COLOURS = 200;   // chosen; a blank or flat-shaded frame has 
 export async function run(page) {
   const shots = await page.evaluate(async () => {
     const w = window.watershed, v = w.view, keep = v.mode;
-    w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
+    await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
     v.setCursorVisible(false);
     const W = 1920, H = 1080, res = {};
     for (const mode of ['orbit', 'plan']) {

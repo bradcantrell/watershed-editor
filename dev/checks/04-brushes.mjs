@@ -73,7 +73,7 @@ export async function run(page) {
     out.smoothVolumeChange_m3 = Math.round(dv * dx * dx);
 
     // Flatten: the target is the height under the brush when the stroke starts.
-    t.generate(5);
+    await t.generate(5);
     const hills = await t.readHeights();
     const q = await pickDown(t, cx, cz);
     t.beginStroke();
@@ -93,7 +93,7 @@ export async function run(page) {
     out.flattenCoreWorst_m = +worstCore.toExponential(2);
 
     t.setBrush(keep);
-    t.generate(C.DEFAULT_SEED);
+    await t.generate(C.DEFAULT_SEED);
     return out;
   });
 }

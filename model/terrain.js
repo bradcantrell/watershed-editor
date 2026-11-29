@@ -12,6 +12,7 @@ import {
 } from 'three/tsl';
 import { Vector3 } from 'three';
 import * as C from './constants.js';
+import { fillDepressions, ALL_EDGES_OPEN } from './fill.js';
 
 const NO_HIT = 0xffffffff;
 
@@ -23,6 +24,7 @@ export class Terrain {
     this.cellSize = cellSize;
     this.extent = size * cellSize;          // m, side of the square
     this.cellCount = size * size;
+    this.openEdges = { ...ALL_EDGES_OPEN };  // edges water may leave by; the fill and the water model share this
 
     this.height = instancedArray(this.cellCount, 'float');
     this.scratch = instancedArray(this.cellCount, 'float');
@@ -69,6 +71,7 @@ export class Terrain {
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     };
     this._sampleHeight = sampleHeight;
+    this._cellCentre = cellCentre;
 
     // Brush weight: 1 at the centre, a cosine falloff, exactly 0 at and beyond the radius.
     const hit = this.pick.element(0);
@@ -77,6 +80,7 @@ export class Terrain {
       const w = cos(d.div(u.radius).mul(PI)).mul(0.5).add(0.5);
       return select(d.lessThan(u.radius).and(hit.w.greaterThan(0.5)), w, float(0));
     };
+    this._brushWeight = brushWeight;   // shared with the water model's rain brush
 
     const perCell = (body) => Fn(() => {
       const i = int(instanceIndex);
@@ -107,6 +111,7 @@ export class Terrain {
     this.k = {};
 
     this.k.flat = perCell((i) => { H.element(i).assign(u.flatHeight); });
+    this.k.touch = Fn(() => { S.element(0).assign(H.element(0)); })().compute(1);
 
     this.k.generate = perCell((i) => {
       const { x, y } = cellXY(i);
@@ -123,7 +128,7 @@ export class Terrain {
         const n = gradNoise(rq, u.seed.add(uint(o)));
         const r = float(1).sub(abs(n).mul(1.4));       // ridges where the noise crosses zero
         ridged = ridged.add(r.mul(r).mul(amp));
-        norm += amp; amp *= 0.5; freq *= 2;
+        norm += amp; amp *= C.GEN_PERSISTENCE; freq *= 2;
       }
       ridged = ridged.div(norm);
       const regional = float(C.GEN_REGIONAL_RISE_M).mul(float(1).sub(vv));            // rises to the north
@@ -199,9 +204,16 @@ export class Terrain {
     this.renderer.compute(this.k.flat);
   }
 
-  generate(seed = C.DEFAULT_SEED) {
+  // Generated landscape. The noise is made on the GPU; then, once, the heights
+  // come back to the CPU so pits can be filled, and go up again.
+  async generate(seed = C.DEFAULT_SEED, { fill = C.GEN_FILL_DEPRESSIONS } = {}) {
     this.u.seed.value = seed >>> 0;
     this.renderer.compute(this.k.generate);
+    this.lastFill = null;
+    if (!fill) return;
+    const h = await this.readHeights();
+    this.lastFill = fillDepressions(h, this.size, this.openEdges);
+    this.setHeights(h);
   }
 
   // ---- picking -------------------------------------------------------------
@@ -268,6 +280,9 @@ export class Terrain {
     const attr = this.height.value;
     attr.array.set(array);
     attr.needsUpdate = true;
+    // three.js uploads a changed buffer only when a kernel next uses it; use it now so
+    // a readback straight after this sees the new heights.
+    this.renderer.compute(this.k.touch);
   }
 
   // A read-only view of the height buffer for vertex shaders.

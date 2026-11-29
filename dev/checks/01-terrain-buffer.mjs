@@ -17,9 +17,9 @@ export async function run(page) {
     for (const h of flat) if (h !== C.FLAT_SLAB_HEIGHT_M) bad++;
     if (bad) fail(`flat slab: ${bad} cells differ from ${C.FLAT_SLAB_HEIGHT_M} m`);
 
-    t.generate(7); const a = await t.readHeights();
-    t.generate(8); const b = await t.readHeights();
-    t.generate(7); const c = await t.readHeights();
+    await t.generate(7); const a = await t.readHeights();
+    await t.generate(8); const b = await t.readHeights();
+    await t.generate(7); const c = await t.readHeights();
     let same = 0, diffs = 0, min = Infinity, max = -Infinity, sum = 0, sum2 = 0, nonFinite = 0;
     for (let i = 0; i < a.length; i++) {
       if (a[i] !== c[i]) diffs++;
@@ -47,7 +47,7 @@ export async function run(page) {
     let ub = 0; for (let i = 0; i < up.length; i++) if (back[i] !== up[i]) ub++;
     if (ub) fail(`upload: ${ub} cells read back differently`);
 
-    t.generate(C.DEFAULT_SEED);   // put back the start landscape
+    await t.generate(C.DEFAULT_SEED);   // put back the start landscape
     return { generatedSeed7: `${min.toFixed(1)} .. ${max.toFixed(1)} m, mean ${mean.toFixed(1)}, sd ${sd.toFixed(1)}`,
              northEdgeMean: +(north / N).toFixed(1), southEdgeMean: +(south / N).toFixed(1) };
   });

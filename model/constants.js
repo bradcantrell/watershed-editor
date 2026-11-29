@@ -15,6 +15,8 @@ export const GEN_VALLEY_WALL_M = 260;        // m; chosen, how much the east and
 export const GEN_RELIEF_M = 380;             // m; chosen, amplitude of the ridged noise (ridges and side valleys)
 export const GEN_NOISE_WAVELENGTH_M = 2600;  // m; chosen, size of the largest ridges
 export const GEN_OCTAVES = 6;                // count; chosen, finest detail ~2600/2^5 = 80 m
+export const GEN_PERSISTENCE = 0.36;         // amplitude ratio between octaves; chosen (0.5 read as crumpled paper at 10 m cells)
+export const GEN_FILL_DEPRESSIONS = true;    // fill pits after generating so every cell drains to an open edge (Barnes et al. 2014)
 export const DEFAULT_SEED = 1;               // chosen
 
 // Height range the picker searches (m). Chosen generously; terrain outside
@@ -35,6 +37,27 @@ export const BRUSH_MIN_RADIUS_M = 30;            // m; chosen (3 cells)
 export const BRUSH_MAX_RADIUS_M = 2000;          // m; chosen
 export const BRUSH_DEFAULT_RADIUS_M = 300;       // m; chosen
 export const BRUSH_DEFAULT_STRENGTH = 0.4;       // fraction of the maximum rate; chosen
+
+// Water (virtual pipes; Mei, Decaudin and Hu 2007; Stava et al. 2008).
+// The pipe cross-section is the flow depth times the cell width, and pipes
+// feel Manning friction, as in the inertial shallow-water scheme of Bates,
+// Horritt and Fewtrell 2010 (J. Hydrology 387). With a fixed cross-section
+// (Mei's choice) waves would travel at sqrt(g dx) whatever the depth; with the
+// flow depth they travel at sqrt(g h), as real shallow water does.
+export const GRAVITY_M_PER_S2 = 9.81;              // m/s^2; standard gravity
+export const WATER_DT_S = 0.25;                    // s; chosen. Bates et al. 2010 stability, dt < 0.7 dx / sqrt(g h), holds for h up to ~80 m at 10 m cells
+export const WATER_STEPS_PER_FRAME = 16;           // count; chosen default (4 s of water per frame, 240x real time at 60 frames/s)
+export const WATER_MAX_STEPS_PER_FRAME = 64;       // count; chosen
+export const MANNING_N_S_PER_M_1_3 = 0.035;        // s/m^(1/3); natural stream with some stones and weeds (Chow 1959, Open-Channel Hydraulics, table 5-6)
+export const WATER_MIN_FLOW_DEPTH_M = 1e-4;        // m; chosen, no flow through a pipe shallower than this
+export const WATER_VELOCITY_MIN_DEPTH_M = 1e-3;    // m; chosen, speed is reported as 0 in shallower water
+export const RAIN_DEFAULT_MM_PER_H = 30;           // mm/h; chosen, a heavy storm
+export const RAIN_MAX_MM_PER_H = 200;              // mm/h; chosen
+export const INFILTRATION_DEFAULT_MM_PER_H = 6.8;  // mm/h; saturated hydraulic conductivity of silt loam (Rawls, Brakensiek and Saxton 1982)
+export const EVAPORATION_DEFAULT_MM_PER_DAY = 5;   // mm/day; chosen, warm-season open-water evaporation in the eastern US is about 3-6 mm/day
+export const SPRING_DEFAULT_M3_PER_S = 2;          // m^3/s; chosen, a strong spring or a small stream entering
+export const GAUGE_PARTS = 64;                     // threads per edge summing the outflow; chosen
+export const SUM_PARTS = 1024;                     // threads summing a whole-grid field for the readout; chosen
 
 // Compute dispatch
 export const WORKGROUP_SIZE = 256;           // threads; chosen so 2048^2 cells fit in 16384 workgroups

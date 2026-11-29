@@ -17,7 +17,7 @@ export async function run(page) {
     if (e1 > 0.01) fail(`straight-down pick off by ${e1} m: ${JSON.stringify(p)}`);
     out.slabError_m = e1;
 
-    t.generate(3);
+    await t.generate(3);
     const h = await t.readHeights();
     let worstSurface = 0, worstRay = 0, n = 0;
     for (const [nx, ny] of [[0, 0], [0.3, -0.2], [-0.5, 0.1], [0.7, -0.6], [-0.2, -0.7]]) {
@@ -42,7 +42,7 @@ export async function run(page) {
     const sky = await t.readPick();
     if (sky.hit) fail(`ray into the sky reported a hit at ${JSON.stringify(sky)}`);
 
-    t.generate(w.constants.DEFAULT_SEED);
+    await t.generate(w.constants.DEFAULT_SEED);
     return out;
   });
 }
