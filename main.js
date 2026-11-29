@@ -2,7 +2,7 @@
 // (drawing them, the section profile) and interface (sidebar, keys, pointer, guide, scene files).
 // Also exposes window.watershed for the headless checks in dev/checks/.
 
-import { WebGPURenderer } from 'three';
+import { WebGPURenderer, LinearSRGBColorSpace } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
@@ -58,6 +58,11 @@ async function start() {
   const adapterInfo = { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, isFallbackAdapter: !!info.isFallbackAdapter };
 
   const renderer = new WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance', trackTimestamp: true });
+  // The colours in the shaders are authored as they should look (display values), and every look
+  // since phase D was judged on stills read back from render targets, which three.js leaves
+  // unconverted. So the canvas draws them unconverted too: the screen matches the stills
+  // (decision 56; before, the screen was converted to sRGB and looked paler and greyer).
+  renderer.outputColorSpace = LinearSRGBColorSpace;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   await renderer.init();
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');

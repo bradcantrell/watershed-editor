@@ -4,7 +4,7 @@
 
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
-  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, Group, CylinderGeometry,
+  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, Group, CylinderGeometry, LinearSRGBColorSpace,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -30,7 +30,7 @@ const XERIC = [0.36, 0.44, 0.24];       // south-facing slopes: drier oak-pine, 
 const BARE_CHANGE_M = [0.05, 0.6];       // m; ground changed this much shows bare
 const AO_RADIUS_CELLS = 6;               // cells; scale of the curvature that darkens hollows; chosen
 const AO_STRENGTH = 8;                   // per (1/m) of curvature; chosen
-const HAZE_NEAR_M = 5000;               // m (drawn); haze starts here; chosen
+const HAZE_BEYOND_TARGET_M = 1000;      // m (drawn); haze starts this far beyond the point the camera looks at (what you look at stays clear, whatever the zoom; open item 1); chosen
 const HAZE_DISTANCE_M = 12000;           // m; aerial haze reaches 63 % at this distance (drawn heights); chosen
 const HAZE_MAX = 0.42;                   // most haze; chosen
 const HAZE_COLOUR = [0.66, 0.70, 0.76];  // pale sky-blue aerial haze; chosen
@@ -64,7 +64,10 @@ const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours r
 const SPEED_RAMP_MAX_M_PER_S = 3;        // m/s; chosen, top of the speed colours
 const SPRING_MARKER_HEIGHT_M = 120;      // m; chosen, so a spring shows from across the valley
 const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT_M, 16);
-const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: 0x66e0ff });
+// Colours given as hex are display values: set without three.js's sRGB-to-linear step (the canvas
+// draws unconverted, decision 56).
+const displayColour = (hex) => new Color().setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255, LinearSRGBColorSpace);
+const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x66e0ff) });
 
 // Five-stop colour ramp (close to viridis), t in 0..1.
 function ramp(t) {
@@ -152,7 +155,7 @@ export class TerrainView {
     this.renderer = renderer;
     this.canvas = canvas;
     this.scene = new Scene();
-    this.scene.background = new Color(BACKGROUND);
+    this.scene.background = displayColour(BACKGROUND);
     this.exaggeration = uniform(DEFAULT_VERTICAL_EXAGGERATION);
     this.cursorVisible = uniform(1);
     this.brushRadius = uniform(300);
@@ -161,6 +164,7 @@ export class TerrainView {
     this.rainMapVisible = uniform(0);
     this.contours = uniform(0);     // m between contour lines; 0 = off
     this.hazeOn = uniform(1);
+    this.hazeStart = uniform(HAZE_BEYOND_TARGET_M);   // m (drawn) from the camera where haze starts: set each frame from the camera's distance to its target
     this.time = uniform(0);         // s, for the water's moving streaks
     this.plantsOn = uniform(0);     // 1: ground coloured by the plant model's cover
     this.day = uniform(MIDSUMMER_DAY);   // day of the year, for the plants' colours (seasons in the storm mode)
@@ -190,7 +194,7 @@ export class TerrainView {
     if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
     if (ecology) {
       this.plants = new Plants({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
-        haze: { near: HAZE_NEAR_M, distance: HAZE_DISTANCE_M, max: HAZE_MAX, colour: HAZE_COLOUR } });
+        haze: { near: this.hazeStart, distance: HAZE_DISTANCE_M, max: HAZE_MAX, colour: HAZE_COLOUR } });
       this.scene.add(this.plants.group);
     }
     this.setSprings([]);
@@ -382,7 +386,7 @@ export class TerrainView {
       lit.assign(mix(lit, ink, max(minorLine, indexLine).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
       // Aerial haze with distance in the 3D view.
       const dist = vDrawn.sub(cameraPosition).length();
-      const haze = float(1).sub(exp(max(dist.sub(HAZE_NEAR_M), 0).div(-HAZE_DISTANCE_M))).mul(HAZE_MAX).mul(this.hazeOn);
+      const haze = float(1).sub(exp(max(dist.sub(this.hazeStart), 0).div(-HAZE_DISTANCE_M))).mul(HAZE_MAX).mul(this.hazeOn);
       lit.assign(mix(lit, vec3(HAZE_COLOUR[0], HAZE_COLOUR[1], HAZE_COLOUR[2]), haze));
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
@@ -525,6 +529,7 @@ export class TerrainView {
   }
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
   _preparePlants() {
+    if (this.orbitCamera) this.hazeStart.value = this.orbitCamera.position.distanceTo(this.orbitControls.target) + HAZE_BEYOND_TARGET_M;
     if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
     if (this.plants) {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
@@ -537,6 +542,8 @@ export class TerrainView {
 
   // Render one frame into an offscreen target and read its pixels (checks only).
   async renderToPixels(w, h) {
+    // The same pixels as the canvas: the colours are written as authored (the canvas draws without
+    // three.js's sRGB conversion, see main.js), so stills match the screen.
     const rt = new RenderTarget(w, h);
     const keep = [this._w, this._h];
     this._fitCameras(w / h);

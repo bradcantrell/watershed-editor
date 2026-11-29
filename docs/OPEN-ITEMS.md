@@ -6,7 +6,6 @@ M (a part-day), L (a part of its own).
 
 | # | Item | Where seen | Suggested fix | Effort |
 |---|------|------------|---------------|--------|
-| 1 | The whole-map 3D view has gone olive and muddy compared with phase D round 2's luminous 3D; the north-south (cove / oak-pine) contrast is moderate. Likely cause, found in part 5: aerial haze starts at a fixed 5 km from the camera (`HAZE_NEAR_M`), and the default camera stands 10-14 km from Doyles (farther with the sidebar's narrower canvas), so most of the land is hazed 30-40 % toward pale blue-grey. | `after/doyles-3d.png` (part 3 round 2); `out/interface-doyles.png` (part 5) | Measure haze from the camera's target (haze beyond what you look at), then restore round 2's value range if still needed, keeping the cove / oak-pine hue split; judge on Doyles. | S |
 | 2 | Close autumn: the red crowns are a touch saturated. | `after/doyles-close-autumn.png` | Lower `AUTUMN_RED` saturation (toward rust). | S |
 | 3 | Close views: crowns read as low-poly facets. | close-ups | Smooth crown normals (from the ellipsoid, not the faces), or more segments for trees nearest the camera. | S-M |
 | 4 | Close views: the distant slope beyond the trees reads as a brown-olive smear, not blue-grey aerial haze. | close-ups, autumn most | Haze by distance from the camera within the close view too (start nearer, cooler), or more value contrast in the ground's canopy texture at that range. | S |
@@ -26,5 +25,6 @@ M (a part-day), L (a part of its own).
 
 ## Done
 
+- Whole-map view olive and muddy (was 1): haze measured from the camera's target, and the screen drawn as the stills (it was paler than every picture reviewed); decision 56 (part 5 follow-up).
 - Land use kept (was 16): managed and natural land, set from NLCD and by the plant brush; decision 54, check 46 (part 5).
 - Long-term erodibility by cover (was 9; decision 46): a bounded multiplier on K_sed, decision 51, check 45 (part 4).
