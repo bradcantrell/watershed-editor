@@ -129,3 +129,6 @@ html, body {
   font-size: 13px; line-height: 1.6; color: rgba(255,140,100,0.9);
   background: var(--card); border: 1px solid rgba(255,140,100,0.3); padding: 16px;
 }
+
+/* Scale bar and north arrow over the map view. */
+#map-furniture { position: fixed; left: 0; top: 0; width: calc(100vw - var(--side)); height: 100vh; pointer-events: none; z-index: 5; }

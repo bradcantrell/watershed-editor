@@ -12,6 +12,7 @@ import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { SectionView } from './view/sectionView.js';
+import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
 import { Guide } from './interface/guide.js';
 import { GUIDE_STEPS } from './interface/guide-text.js';
@@ -30,6 +31,8 @@ const SCENES = {   // the landscape menu's real places (tools/rivanna_*.py)
   overview: 'scenes/rivanna-overview/scene.json',
 };
 const READOUT_INTERVAL_MS = 500;   // how often the readout is refreshed; chosen
+const CUTFILL_SCALE_MS = 2000;     // how often the cut/fill colour scale is refreshed from the ground (a probe); chosen
+const IMAGE_WIDTH_PX = 4096;       // saved stills are this wide; chosen (print and slides)
 const SECTION_READ_MS = 120;       // how often the section profile is read back while drawing; chosen
 const SCENE_FORMAT = 'watershed-editor-scene/1';
 
@@ -38,7 +41,8 @@ async function start() {
   const state = {
     tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
-    sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null,
+    sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
+    cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
   };
 
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
@@ -197,6 +201,15 @@ async function start() {
     const fps = state.frameMs > 0 ? Math.min(1000 / state.frameMs, 240) : 60;
     return erosion.yearsPerMinute(state.waterRunning ? state.waterSteps * C.WATER_DT_S : 0, fps);
   }
+  // Cut/fill drawn at full colour at the 98th percentile of |change| (a probe of every 16th cell).
+  async function updateCutFillScale() {
+    const z = await terrain.readChange(), a = [];
+    for (let k = 0; k < z.length; k += 16) a.push(Math.abs(z[k]));
+    a.sort((p, q) => p - q);
+    state.cutFillScale = Math.max(a[Math.floor(a.length * 0.98)] || 0, 0.01);
+    view.setCutFillScale(state.cutFillScale);
+    return state.cutFillScale;
+  }
   function undo() { if (terrain.undoLast()) { state.sectionData = null; } }
   function restart() {
     const L = state.landscape;
@@ -211,13 +224,15 @@ async function start() {
   }
   const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
   // A still at twice the view's size (up to 4096 px wide), for print and slides.
-  async function saveImage() {
-    const r = canvas.getBoundingClientRect(), k = Math.min(2, 4096 / r.width);
+  async function saveImage({ save = true } = {}) {
+    const r = canvas.getBoundingClientRect(), k = IMAGE_WIDTH_PX / r.width;
     const w = Math.round(r.width * k), h = Math.round(r.height * k);
     const px = await view.renderToPixels(w, h);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), w, h), 0, 0);
-    c.toBlob((b) => download(b, `watershed-${stamp()}.png`), 'image/png');
+    const g = c.getContext('2d');
+    g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), w, h), 0, 0);
+    if (view.mode === 'plan') drawMapFurniture(g, w, h, view.mapMetresPerPixel(r.width) / k, k);
+    return new Promise((resolve) => c.toBlob((b) => { if (save) download(b, `watershed-${stamp()}.png`); resolve({ width: w, height: h, bytes: b.size }); }, 'image/png'));
   }
   // Video of the view as WebM (as the flume: VP9, else VP8; 30 frames/s, 12 Mbit/s).
   function toggleVideo() {
@@ -234,6 +249,26 @@ async function start() {
     };
     rec.start(1000);
     state.recorder = rec; btn.textContent = 'stop recording'; btn.classList.add('recording');
+  }
+  // Orbit video preset (the "orbit video" button): one smooth turn round the
+  // landscape in ORBIT_SECONDS, recorded as WebM, the camera eased in and out.
+  function orbitVideo() {
+    if (state.recorder || state.orbiting) return;
+    setView('orbit');
+    const cam = view.orbitCamera, ctl = view.orbitControls, target = ctl.target.clone();
+    const start = cam.position.clone().sub(target), radius = Math.hypot(start.x, start.z), a0 = Math.atan2(start.z, start.x);
+    state.orbiting = true;
+    toggleVideo();
+    const t0 = performance.now();
+    const step = () => {
+      const f = Math.min(1, (performance.now() - t0) / (C.ORBIT_SECONDS * 1000));
+      const e = f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2;   // ease in and out
+      const a = a0 + e * Math.PI * 2;
+      cam.position.set(target.x + radius * Math.cos(a), target.y + start.y, target.z + radius * Math.sin(a));
+      cam.lookAt(target); ctl.update();
+      if (f < 1) requestAnimationFrame(step); else { state.orbiting = false; toggleVideo(); }
+    };
+    requestAnimationFrame(step);
   }
   // Scene file: a .zip with scene.json (what the landscape is, every control, walls, springs and
   // the clocks) and the ground, soil, water and springs as float32 grids.
@@ -317,6 +352,8 @@ async function start() {
       else if (a === 'open') document.getElementById('open-file').click();
       else if (a === 'image') saveImage();
       else if (a === 'video') toggleVideo();
+      else if (a === 'orbit') orbitVideo();
+      else if (a === 'contours') { state.contours = state.contours ? 0 : C.MAP_CONTOUR_M; view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
     },
     keys: {
       ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
@@ -400,6 +437,19 @@ async function start() {
     section.read().then((d) => { if (d.ok) state.sectionData = d; sectionView.draw(state.sectionData, view.exaggeration.value); }).finally(() => { state.sectionBusy = false; });
   }
 
+  // Scale bar and north arrow over the map view.
+  const furniture = document.getElementById('map-furniture');
+  function drawFurniture() {
+    const show = view.mode === 'plan';
+    furniture.hidden = !show;
+    if (!show) return;
+    const r = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (furniture.width !== Math.round(r.width * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
+    const g = furniture.getContext('2d');
+    g.clearRect(0, 0, furniture.width, furniture.height);
+    drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr);
+  }
+
   function resize() {
     const r = canvas.getBoundingClientRect();
     view.resize(Math.max(1, Math.round(r.width)), Math.max(1, Math.round(r.height)));
@@ -435,11 +485,14 @@ async function start() {
         : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
       ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
+    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${state.cutFillScale >= 1 ? state.cutFillScale.toFixed(1) : (state.cutFillScale * 100).toFixed(0) + ' c'}m</span> worn away (pink) or laid down (green)`);
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
     }
-    lines.push(`<span class="hv">${state.frameMs.toFixed(1)}</span> ms per frame`);
+    // Frames per second as drawn (the display's refresh caps it, 60 at most on a 60 Hz screen), and
+    // the GPU's own time per frame from timestamp queries: the cost of a frame.
+    lines.push(`<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
       : [`<span class="hv">${clock(water.time)}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
@@ -456,9 +509,22 @@ async function start() {
     if (state.running) {
       frame(dt);
       updateSection(now);
+      if (view.overlayName === 'cutfill' && !state.cutFillBusy && now - state.cutFillAt > CUTFILL_SCALE_MS) {
+        state.cutFillAt = now; state.cutFillBusy = true;
+        updateCutFillScale().finally(() => { state.cutFillBusy = false; });
+      }
+      drawFurniture();
+      state.gpuFrames++;
       if (now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
         state.readoutAt = now; state.readoutBusy = true;
         water.readout().then((r) => { state.readout = r; }).finally(() => { state.readoutBusy = false; });
+        // GPU time: the queries hold the total since the last resolve, so divide by the frames since.
+        if (!state.gpuBusy) {
+          const frames = state.gpuFrames; state.gpuFrames = 0; state.gpuBusy = true;
+          Promise.all([renderer.resolveTimestampsAsync('render'), renderer.resolveTimestampsAsync('compute')])
+            .then(([r, c]) => { if (frames > 0 && Number.isFinite(r + c)) state.gpuMs = (r + c) / frames; })
+            .catch(() => {}).finally(() => { state.gpuBusy = false; });
+        }
       }
       hud();
     }
@@ -477,7 +543,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame, undo,
-    sceneFiles, openScene, makeZip, readZip,
+    sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },
   };

@@ -214,7 +214,7 @@ export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLe
 // basin's rim is cut down to a graded gorge and its floor is raised to a gentle grade instead of
 // a flat lake. The constants are chosen for looks (GEN_VALLEY_*). 4 neighbours, as the fill.
 // Changes h in place.
-export function carveValleys(h, N, open = ALL_EDGES_OPEN, { ks, theta, minFraction, cellSize, minArea, sideSlope = 0, maxCut = Infinity }) {
+export function carveValleys(h, N, open = ALL_EDGES_OPEN, { ks, theta, minFraction, cellSize, minArea, sideSlope = 0, maxCut = Infinity, blendPasses = 3 }) {
   const cutMask = new Uint8Array(N * N);
   const closed = new Uint8Array(N * N), rcv = new Int32Array(N * N).fill(-1), order = new Int32Array(N * N);
   const heap = new Heap(N * N);
@@ -271,11 +271,11 @@ export function carveValleys(h, N, open = ALL_EDGES_OPEN, { ks, theta, minFracti
       if (j < N - 1) { v = Math.min(v, F[c + N] + a); if (i < N - 1) v = Math.min(v, F[c + N + 1] + b); if (i > 0) v = Math.min(v, F[c + N - 1] + b); }
       F[c] = v;
     }
-    // Smooth the amount lowered (3 passes of 3 x 3 averaging) so the cones' facets blend in; the
+    // Smooth the amount lowered (GEN_VALLEY_BLEND_PASSES passes of 3 x 3 averaging) so the cones' facets and the flow path's grid steps blend in; the
     // fill afterwards (conditionDem) takes care of any small pit this leaves.
     let low = new Float32Array(N * N), tmp = new Float32Array(N * N);
     for (let c = 0; c < N * N; c++) low[c] = F[c] < h[c] ? h[c] - F[c] : 0;
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = 0; pass < blendPasses; pass++) {
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
         let sum = 0, n = 0;
         for (let y = Math.max(0, j - 1); y <= Math.min(N - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(N - 1, i + 1); x++) { sum += low[y * N + x]; n++; }

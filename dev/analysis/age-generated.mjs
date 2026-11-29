@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 export const name = 'age the generated terrain (trial)';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const TRIALS = [{ steps: 0, k: 1, dt: 100 }, { steps: 200, k: 10, dt: 100 }];
+const TRIALS = [{ steps: 0, k: 1, dt: 100 }];
 
 export async function run(page) {
   const out = {};

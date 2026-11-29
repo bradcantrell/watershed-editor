@@ -20,6 +20,7 @@
 <body>
   <canvas id="view"></canvas>
   <canvas id="section" hidden></canvas>
+  <canvas id="map-furniture" hidden></canvas>
 
   <div id="stats-box" class="rolled">
     <div id="stats-head" title="Click to show all the numbers, or roll them up to one line"><span id="stats-line"></span><button id="stats-toggle" aria-expanded="false" aria-controls="hud">&#9662;</button></div>
@@ -69,6 +70,9 @@
     <div class="ctrl-toggles" data-group="overlay">
       <button data-value="cutfill" title="Pink where the ground was worn away, green where sediment was laid down (1 cm to 10 m)">cut / fill</button>
       <button data-value="soil" title="How much loose soil covers the rock: 0 to 5 m">soil</button>
+    </div>
+    <div class="ctrl-toggles">
+      <button data-action="contours" title="Contour lines every 20 m, darker every 100 m">contours</button>
     </div>
 
     <div class="sect-label">tools</div>
@@ -185,6 +189,7 @@
       <button data-action="open" title="Open a saved scene (.zip)">open</button>
       <button data-action="image" title="Save a picture of the view (S)">save image</button>
       <button data-action="video" title="Record a video of the view; click again to stop">record video</button>
+      <button data-action="orbit" title="Record one slow turn round the landscape">orbit video</button>
     </div>
     <input id="open-file" type="file" accept=".zip,application/zip" hidden>
   </aside>

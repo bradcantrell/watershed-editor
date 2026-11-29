@@ -184,7 +184,7 @@ export const GEN_VALLEY_KS = 30;                 // m^(2 theta); chosen: S = 0.0
 export const GEN_VALLEY_THETA = 0.5;             // concavity; stream power m/n (Whipple and Tucker 1999)
 export const GEN_VALLEY_MIN_FRACTION = 0.2;      // chosen: basin floors rise to at least a fifth of the graded slope
 export const GEN_VALLEY_MIN_AREA_M2 = 1e5;       // m^2 (0.1 km^2); chosen: graded as channels from here down; hillslopes above keep their noise shape
-export const GEN_VALLEY_SIDE_SLOPE = 0.4;        // m/m (about 22 degrees); chosen: carved channels open into V-shaped valleys no steeper than this (0.35 with uncapped cuts reshaped nearly every hillside; 0.6 left ledged slots)
+export const GEN_VALLEY_SIDE_SLOPE = 0.25;       // m/m (about 14 degrees); chosen: cut channels open into V-shaped valleys no steeper than this, then blended (0.35 with uncapped cuts reshaped nearly every hillside; 0.4-0.6 left ledged slots)
 export const GEN_VALLEY_MAX_CUT_M = 30;          // m; chosen: no channel cell is cut deeper (uncapped, gorges reached 515 m through the noise ridges); basins still left are filled
 
 // Line tools (wall, channel) and undo (part 4, tools half)
@@ -195,3 +195,9 @@ export const LINE_SIDE_SLOPE = 1;                // m/m (45 degrees); sides of w
 export const UNDO_STEPS = 10;                    // ground snapshots kept on the GPU at 1024 (3 x 4 MB each); chosen
 export const UNDO_STEPS_LARGE = 4;               // at 2048 (3 x 16 MB each); chosen
 export const SECTION_SAMPLES = 512;              // points along a section cut; chosen
+export const GEN_VALLEY_BLEND_PASSES = 6;       // passes of 3 x 3 averaging of the valley lowering; chosen (3 left the grid steps of the flow path visible)
+export const GEN_NOISE = 'ridged';               // 'billow' (valleys along the noise's zero lines; alone it creased every hilltop), 'ridged' (valleys at its round peaks: round basins, the first choice) or 'mixed' (billow for the largest octaves, ridged for the rest: big round lobes). Ridged kept; landscapes grown by erosion are the real fix (DECISIONS.md 29); chosen
+export const GEN_BILLOW_OCTAVES = 2;             // largest octaves drawn as billow in 'mixed'; chosen
+// Look (phase D)
+export const MAP_CONTOUR_M = 20;                 // m between contour lines on the map (every fifth darker); chosen
+export const ORBIT_SECONDS = 24;                 // s for one turn of the orbit video; chosen

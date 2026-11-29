@@ -222,3 +222,31 @@ while building inside an approved step and reported afterwards.
 - **Decision:** a 2D canvas on black: ground as the flume's pink cut line (#ff2e93, 1.75 px), rock top thin white, soil stippled and drawn up to 50x thicker (scaled to about a tenth of the profile's height, labelled), water cyan, worn-away (pink) and laid-down (green) bands, height grid and length. 512 samples read back every 120 ms while dragging.
 - **Who:** Claude (build).
 - **Revisit:** `view/sectionView.js`, `model/section.js`, `SECTION_SAMPLES`.
+
+### 29. Generated hills: gentler carved valleys; landscapes grown by erosion are the real fix
+- **Date:** 2026-11-29
+- **Decision:** keep ridged noise with the graded valley network (decision 21), now opened at side slope 0.25 and blended with 6 passes of 3 x 3 averaging (was 0.4 and 3).
+- **Alternatives tried (pictures in out/analysis):** U-shaped valleys spreading the cut depth as a parabola (bead chains of round pits); valleys as a parabolic envelope of the channel beds with width ~ A^0.5 (lowered half the map into bowls); billow noise (no lakes, natural winding valleys, but every hilltop creased into a quilt); billow for the two largest octaves and ridged for the rest (big round lobes). The circular blotches are the ridged noise's own valleys, which sit at the noise's round peaks; clamping the noise did nothing (it never went negative).
+- **Why:** the least artificial of the variants within the time box. Channels still read as narrow slots with grid steps. The real fix is to grow generated hills by erosion (uplift plus stream power from a noise start, the long-term mode), offline, as entry 22's pre-ageing.
+- **Who:** Claude (build), within the hub's brief.
+- **Revisit:** `GEN_NOISE`, `GEN_VALLEY_*` in `model/constants.js`; `carveValleys` in `model/fill.js`.
+
+### 30. Terrain material: a ground-cover proxy, not height colours
+- **Date:** 2026-11-29
+- **Decision:** colour from slope, soil and change: meadow on gentle ground, broadleaf forest on slopes (drier and more olive toward the south-facing sides), grey-brown rock only where very steep, bare earth where the ground just changed, damp ground darker. Warm sun from the north-west, cool shade, ambient occlusion from curvature, aerial haze beyond 12 km (3D only). The map view is drawn 25 % lighter.
+- **Alternatives:** height colours (the white tops read as snow; the Blue Ridge is forested); the National Land Cover Database (NLCD) for the real scenes: a later option, logged here; a vegetation model (stage 2).
+- **Who:** Claude (hub), delegated by Brad (the direction); Claude (build) for the palette.
+- **Revisit:** the constants at the top of `view/terrainView.js`.
+
+### 31. Water look and the cut/fill scale
+- **Date:** 2026-11-29
+- **Decision:** water coloured by depth with a crisp shoreline, Fresnel sky reflection, sun glint, foam where it runs faster than 1.2-3 m/s, and streaks drifting along the flow at its speed. Cut/fill at full colour at the 98th percentile of the change (read from the ground every 2 s while shown, and stated in the numbers box), on a square-root ramp; cut in the flume's pink (#ff2e93), fill green.
+- **Alternatives:** a fixed log ramp from 1 cm to 10 m (saturated pink after any long run); tracer particles (streaks in the shader cost almost nothing and show the flow everywhere).
+- **Who:** Claude (build).
+- **Revisit:** `WATER_*`, `FOAM_SPEED`, `STREAK_*`, `CUT_COLOUR`, `FILL_COLOUR` in `view/terrainView.js`; `updateCutFillScale` in `main.js`.
+
+### 32. Figures and reels
+- **Date:** 2026-11-29
+- **Decision:** stills are 4096 px wide (map stills with a scale bar and north arrow drawn in); contour lines every 20 m on the map (every fifth darker) as a toggle; an "orbit video" button records one eased 24 s turn round the landscape as WebM.
+- **Who:** Claude (build).
+- **Revisit:** `IMAGE_WIDTH_PX`, `MAP_CONTOUR_M`, `ORBIT_SECONDS`; `view/mapFurniture.js`.

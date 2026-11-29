@@ -7,20 +7,37 @@ import {
   PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, Group, CylinderGeometry,
 } from 'three';
 import {
-  int, float, vec3, uniform, varying, normalize, dot, max, mix, smoothstep, clamp, abs, select, Fn, log2,
-  vertexIndex,
+  int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
+  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // View settings (not physics). All chosen.
 export const DEFAULT_VERTICAL_EXAGGERATION = 2;  // x; chosen so 10 km of gentle relief reads in 3D
 const SUN_DIRECTION = new Vector3(-1, 1.414, -1).normalize(); // toward the sun: from the north-west, 45 degrees up (map hillshade convention)
-const AMBIENT = 0.32;                    // fraction of full light in shadow; chosen
-const COLOUR_LOW_M = 0;                  // m; chosen, height of the lowest colour band
-const COLOUR_HIGH_M = 900;               // m; chosen, height of the highest colour band
+const AMBIENT = 0.30;                    // fraction of full light in shadow; chosen
+// Ground cover until stage 2 brings real vegetation: a proxy from slope, soil and wetness, in the
+// colours of the forested Blue Ridge seen from the air in summer (all chosen). A later option is
+// the National Land Cover Database (NLCD) for real scenes (DECISIONS.md 30).
+const FOREST = [0.25, 0.34, 0.19];       // closed broadleaf forest on soil-covered slopes
+const MEADOW = [0.50, 0.53, 0.33];       // gentle valley floors and fields
+const ROCK = [0.50, 0.47, 0.42];         // exposed rock: thin soil or steep
+const BARE = [0.58, 0.47, 0.34];         // ground freshly worn away or laid down
+const MEADOW_SLOPE = [0.02, 0.2];        // m/m; meadow below the first, forest above the second
+const ROCK_SLOPE = [0.9, 1.4];           // m/m; rock grows in over this slope range
+const XERIC = [0.40, 0.42, 0.24];       // south-facing slopes: drier oak-pine, more olive (as on Blue Ridge slopes)       // m; rock shows as soil thins from the first to the second
+const BARE_CHANGE_M = [0.05, 0.6];       // m; ground changed this much shows bare
+const AO_RADIUS_CELLS = 6;               // cells; scale of the curvature that darkens hollows; chosen
+const AO_STRENGTH = 8;                   // per (1/m) of curvature; chosen
+const HAZE_NEAR_M = 12000;              // m (drawn); haze starts here; chosen
+const HAZE_DISTANCE_M = 40000;           // m; aerial haze reaches 63 % at this distance (drawn heights); chosen
+const HAZE_MAX = 0.5;                    // most haze; chosen
+const HAZE_COLOUR = [0.36, 0.42, 0.52];  // a dusk-blue haze that sits on the dark page; chosen
+const MAP_BRIGHTEN = 1.25;               // the map view is drawn a little lighter, to read as a printed map; chosen
+const CUT_COLOUR = [1.0, 0.18, 0.58];    // the flume's cut-line pink, #ff2e93
+const FILL_COLOUR = [0.18, 0.80, 0.52];  // green, laid down
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
 export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
-const CHANGE_RAMP_LOG10 = [-2, 1];       // log10 m; chosen, cut/fill colours run from 1 cm to 10 m
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
@@ -38,32 +55,72 @@ function ramp(t) {
   return col;
 }
 
-// The water surface: the same grid as the terrain, lifted by the water depth.
-function buildWaterMesh(geometry, terrain, water, ex, overlay) {
+// The water surface: the same grid as the terrain, lifted by the water depth. As it looks: colour
+// by depth with a crisp shoreline, the sky reflected more at grazing angles (Fresnel, Schlick's
+// approximation), the sun's glint, foam where it runs fast, and streaks that drift along the flow
+// at its speed (the river site's streak feel).
+const WATER_SHALLOW = [0.30, 0.56, 0.62];   // chosen
+const WATER_DEEP = [0.05, 0.16, 0.30];      // chosen
+const WATER_SKY = [0.58, 0.68, 0.80];       // reflected sky; chosen
+const WATER_FOAM = [0.86, 0.90, 0.92];      // chosen
+const WATER_DEEP_AT_M = 3;                  // m; chosen
+const WATER_EDGE_M = [0.002, 0.03];         // m; the shoreline fades in over this depth; chosen
+const FOAM_SPEED = [1.2, 3.0];              // m/s; chosen
+const STREAK_LENGTH_M = 40;                 // m; spacing of streaks along the flow; chosen
+const STREAK_LANE_M = 8;                    // m; width of a streak lane; chosen
+const STREAK_SPEED = [0.15, 1.0];           // m/s; streaks fade in over these speeds; chosen
+const GLINT_POWER = 180;                    // chosen
+
+function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   const N = terrain.size, dx = terrain.cellSize;
-  const H = terrain.heightReadOnly();
+  const H = terrain.heightReadOnly(), Z = terrain.changeReadOnly();
   const { depth, velocity } = water.heightNodes();
   const i = int(vertexIndex);
   const x = i.mod(N), y = i.div(N);
   const d = depth.element(i);
+  const at = (xx, yy) => clamp(yy, int(0), int(N - 1)).mul(N).add(clamp(xx, int(0), int(N - 1)));
+  const eta = (xx, yy) => { const k = at(xx, yy); return H.element(k).add(Z.element(k)).add(depth.element(k)); };
   const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
   const vDepth = varying(d, 'vWaterDepth');
-  const vSpeed = varying(velocity.element(i).length(), 'vWaterSpeed');
+  const vel = velocity.element(i);
+  const vVel = varying(vel, 'vWaterVel');
+  const vSpeed = varying(vel.length(), 'vWaterSpeed');
+  const kx = ex.div(2 * dx);
+  const vN = varying(vec3(eta(x.sub(1), y).sub(eta(x.add(1), y)).mul(kx), 1, eta(x, y.sub(1)).sub(eta(x, y.add(1))).mul(kx)), 'vWaterNormal');
+  const surface = H.element(i).add(Z.element(i)).add(d);
+  const vDrawn = varying(vec3(px, surface.mul(ex), pz), 'vWaterDrawn');
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
   mat.depthWrite = false;
   mat.polygonOffset = true;           // keep thin water in front of the ground it lies on
   mat.polygonOffsetFactor = -2;
   mat.polygonOffsetUnits = -8;
-  mat.positionNode = vec3(px, H.element(i).add(terrain.changeReadOnly().element(i)).add(d).mul(ex), pz);
+  mat.positionNode = vec3(px, surface.mul(ex), pz);
+  const v3 = (a) => vec3(a[0], a[1], a[2]);
+  const hash = (q) => fract(sin(q.mul(12.9898)).mul(43758.5453));
   mat.colorNode = Fn(() => {
     vDepth.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
-    const natural = mix(vec3(0.30, 0.55, 0.70), vec3(0.05, 0.17, 0.36), smoothstep(0, 4, vDepth));
+    const n = normalize(vN);
+    const view = normalize(cameraPosition.sub(vDrawn));
+    const sun = vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
+    const body = mix(v3(WATER_SHALLOW), v3(WATER_DEEP), smoothstep(0, WATER_DEEP_AT_M, vDepth));
+    const fres = pow(float(1).sub(max(dot(n, view), 0)), 5).mul(0.96).add(0.04);
+    const glint = pow(max(dot(reflect(sun.negate(), n), view), 0), GLINT_POWER).mul(1.4);
+    // Streaks: lanes across the flow, each with its own phase, drifting along it at the water's speed.
+    const dir = vVel.div(max(vSpeed, 1e-4));
+    const along = dot(vDrawn.xz, dir), across = dot(vDrawn.xz, vec2(dir.y.negate(), dir.x));
+    const lane = floor(across.div(STREAK_LANE_M));
+    const phase = fract(along.sub(time.mul(vSpeed)).div(STREAK_LENGTH_M).add(hash(lane)));
+    const streak = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase))).mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], vSpeed));
+    const foam = smoothstep(FOAM_SPEED[0], FOAM_SPEED[1], vSpeed);
+    let lookCol = mix(body, v3(WATER_SKY), fres);
+    lookCol = mix(lookCol, v3(WATER_FOAM), max(foam.mul(0.55), streak.mul(0.35)));
+    lookCol = lookCol.add(vec3(1.0, 0.95, 0.85).mul(glint));
     const tDepth = log2(max(vDepth, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
     const tSpeed = vSpeed.div(SPEED_RAMP_MAX_M_PER_S);
-    return select(overlay.equal(0), natural, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    return select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
   })();
-  mat.opacityNode = select(overlay.equal(0), smoothstep(0.001, 0.08, vDepth).mul(0.7).add(0.15), float(0.9));
+  mat.opacityNode = select(overlay.equal(0), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], vDepth).mul(0.88), float(0.9));
   const mesh = new Mesh(geometry, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
@@ -82,6 +139,10 @@ export class TerrainView {
     this.overlay = uniform(0);
     this.overlayName = 'water';
     this.rainMapVisible = uniform(0);
+    this.contours = uniform(0);     // m between contour lines; 0 = off
+    this.hazeOn = uniform(1);
+    this.time = uniform(0);         // s, for the water's moving streaks
+    this.cutFillScale = uniform(1); // m of change drawn at full cut/fill colour
     this.mode = 'orbit';
     this.raycaster = new Raycaster();
     this.mesh = null;
@@ -96,7 +157,7 @@ export class TerrainView {
     this.mesh = this._buildMesh(terrain);
     this.scene.add(this.mesh);
     if (water) {
-      this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay);
+      this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay, this.time);
       this.waterMesh.visible = this.overlay.value <= 2;
       this.scene.add(this.waterMesh);
     }
@@ -173,23 +234,55 @@ export class TerrainView {
     const vNormal = varying(normalV, 'vTerrainNormal');
     const vWorld = varying(vec3(px, h, pz), 'vTerrainWorld');   // metres, unexaggerated
     const vRain = varying(this.water ? this.water.heightNodes().rainMap.element(i) : float(0), 'vTerrainRain');
+    // True slope (m/m) and curvature over AO_RADIUS_CELLS (1/m; positive in hollows), unexaggerated.
+    const gx = hAt(x.add(1), y).sub(hAt(x.sub(1), y)).div(2 * dx), gz = hAt(x, y.add(1)).sub(hAt(x, y.sub(1))).div(2 * dx);
+    const vSlope = varying(sqrt(gx.mul(gx).add(gz.mul(gz))), 'vTerrainSlope');
+    const R = AO_RADIUS_CELLS, Rm = R * dx;
+    const curv = hAt(x.add(R), y).add(hAt(x.sub(R), y)).add(hAt(x, y.add(R))).add(hAt(x, y.sub(R))).sub(h.mul(4)).div(Rm * Rm);
+    const vCurv = varying(curv, 'vTerrainCurv');
+    const vWet = varying(this.water ? this.water.heightNodes().depth.element(i) : float(0), 'vTerrainWet');
+    const vDrawn = varying(vec3(px, h.mul(ex), pz), 'vTerrainDrawn');   // drawn position, for haze
 
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = vec3(px, h.mul(ex), pz);
     mat.colorNode = Fn(() => {
       const n = normalize(vNormal);
-      const light = max(dot(n, vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z)), 0).mul(1 - AMBIENT).add(AMBIENT);
-      const t = clamp(vWorld.y.sub(COLOUR_LOW_M).div(COLOUR_HIGH_M - COLOUR_LOW_M), 0, 1);
-      const low = vec3(0.33, 0.42, 0.25), mid = vec3(0.60, 0.53, 0.38), high = vec3(0.74, 0.72, 0.69);
-      const base = mix(mix(low, mid, smoothstep(0, 0.55, t)), high, smoothstep(0.5, 1, t));
-      const tinted = mix(base, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
+      const sun = vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
+      // Soft sun: light wraps a little past the terminator, so shaded slopes keep their form.
+      const ndl = max(dot(n, sun), 0);
+      // Ambient occlusion from curvature: hollows and valley floors darker, spurs and ridges lighter.
+      const ao = clamp(float(1).sub(vCurv.mul(AO_STRENGTH)), 0.72, 1.1);
+      // Warm sun, cool shade (a sky-lit shadow side), as in a summer afternoon from the north-west.
+      const light = mix(vec3(0.62, 0.70, 0.86).mul(AMBIENT * 1.6), vec3(1.10, 1.02, 0.88), ndl).mul(ao);
+      // Ground cover: meadow on gentle ground, forest on slopes, rock where soil is thin or steep,
+      // bare earth where the ground has just been worn away or laid down; damp ground darker.
+      const v3 = (a) => vec3(a[0], a[1], a[2]);
+      // Forest, drier toward the south-facing (+z) sides and slightly higher up.
+      const south = clamp(n.z.div(max(sqrt(n.x.mul(n.x).add(n.z.mul(n.z))), 1e-4)).mul(smoothstep(0.05, 0.3, vSlope)), 0, 1);
+      const forest = mix(v3(FOREST), v3(XERIC), south.mul(0.7).add(smoothstep(400, 1000, vWorld.y).mul(0.2)));
+      const veg = mix(v3(MEADOW), forest, smoothstep(MEADOW_SLOPE[0], MEADOW_SLOPE[1], vSlope));
+      const rockiness = smoothstep(ROCK_SLOPE[0], ROCK_SLOPE[1], vSlope);
+      const ground = mix(mix(veg, v3(ROCK), rockiness), v3(BARE), smoothstep(BARE_CHANGE_M[0], BARE_CHANGE_M[1], abs(vChange)));
+      const damp = ground.mul(float(1).sub(smoothstep(0.0005, 0.02, vWet).mul(0.25)));
+      const tinted = mix(damp, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
       // Cut and fill: pink where ground was taken away, green where it was laid down, on a log
-      // scale from 1 cm to 10 m; grey where nothing changed.
-      const mag = clamp(log2(max(abs(vChange), 1e-6)).div(Math.log2(10)).sub(CHANGE_RAMP_LOG10[0]).div(CHANGE_RAMP_LOG10[1] - CHANGE_RAMP_LOG10[0]), 0, 1);
-      const cutFill = mix(vec3(0.55, 0.55, 0.55), select(vChange.lessThan(0), vec3(0.93, 0.25, 0.60), vec3(0.20, 0.75, 0.30)), mag);
+      // scale from 1 cm to 10 m, over a pale neutral ground so the hillshade still reads.
+      // Full colour at this.cutFillScale (set from the run: the 98th percentile of the change), a
+      // square-root ramp so small changes show, and a pale neutral below a fiftieth of it.
+      const mag = smoothstep(0.02, 1, sqrt(abs(vChange).div(max(this.cutFillScale, 1e-4))));
+      const cutFill = mix(vec3(0.72, 0.72, 0.70), select(vChange.lessThan(0), v3(CUT_COLOUR), v3(FILL_COLOUR)), mag);
       const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
       const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, tinted));
-      const lit = surface.mul(light).toVar();
+      const lit = surface.mul(light).mul(select(this.hazeOn.greaterThan(0.5), float(1), float(MAP_BRIGHTEN))).toVar();
+      // Contours on the map (every this.contours m; 0 = off): thin lines, darker every fifth.
+      const ci = max(this.contours, 1e-3), hc = vWorld.y.div(ci);
+      const line = float(1).sub(smoothstep(0, fwidth(hc).mul(1.2), abs(fract(hc.sub(0.5)).sub(0.5))));
+      const major = float(1).sub(smoothstep(0, fwidth(hc).mul(1.6), abs(fract(hc.div(5).sub(0.5)).sub(0.5).mul(5))));
+      lit.assign(mix(lit, lit.mul(0.45), max(line.mul(0.55), major).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
+      // Aerial haze with distance in the 3D view.
+      const dist = vDrawn.sub(cameraPosition).length();
+      const haze = float(1).sub(exp(max(dist.sub(HAZE_NEAR_M), 0).div(-HAZE_DISTANCE_M))).mul(HAZE_MAX).mul(this.hazeOn);
+      lit.assign(mix(lit, vec3(HAZE_COLOUR[0], HAZE_COLOUR[1], HAZE_COLOUR[2]), haze));
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
       const r = this.brushRadius;
@@ -250,6 +343,7 @@ export class TerrainView {
   setMode(mode) {
     if (mode !== 'orbit' && mode !== 'plan') throw new Error(`TerrainView: unknown view "${mode}"`);
     this.mode = mode;
+    this.hazeOn.value = mode === 'orbit' ? 1 : 0;   // a map has no haze
     if (this.orbitControls) {
       this.orbitControls.enabled = mode === 'orbit';
       this.planControls.enabled = mode === 'plan';
@@ -268,6 +362,13 @@ export class TerrainView {
       : { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
   }
 
+  setContours(intervalM) { this.contours.value = Math.max(0, intervalM); }
+  setCutFillScale(m) { this.cutFillScale.value = Math.max(1e-3, m); }
+  // Metres of ground per CSS pixel in the map view (for the scale bar).
+  mapMetresPerPixel(cssWidth) {
+    const c = this.planCamera;
+    return c ? (c.right - c.left) / c.zoom / Math.max(cssWidth, 1) : 0;
+  }
   setExaggeration(x) {
     const before = this._midHeight();
     this.exaggeration.value = x; this._placeSprings();
@@ -304,7 +405,7 @@ export class TerrainView {
     return { origin: new Vector3(origin.x, origin.y / e, origin.z), direction: new Vector3(direction.x, direction.y / e, direction.z).normalize() };
   }
 
-  render() { this.renderer.render(this.scene, this.camera); }
+  render() { this.time.value = performance.now() / 1000; this.renderer.render(this.scene, this.camera); }
 
   // Render one frame into an offscreen target and read its pixels (checks only).
   async renderToPixels(w, h) {

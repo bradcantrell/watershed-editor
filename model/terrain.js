@@ -156,7 +156,7 @@ export class Terrain {
       const { x, y } = cellXY(i);
       const p = cellCentre(x, y);
       const uu = p.x.div(L), vv = p.y.div(L);
-      // Ridged fractal noise: sharp crests, rounded valleys.
+      // Fractal noise, billow or ridged (GEN_NOISE).
       const q = p.div(C.GEN_NOISE_WAVELENGTH_M).add(vec2(37.1, 11.7));
       let ridged = float(0), amp = 0.5, freq = 1, norm = 0;
       for (let o = 0; o < C.GEN_OCTAVES; o++) {
@@ -165,8 +165,13 @@ export class Terrain {
         const qo = q.mul(freq);
         const rq = vec2(qo.x.mul(ca).sub(qo.y.mul(sa)), qo.x.mul(sa).add(qo.y.mul(ca))).add(o * 17.3);
         const n = gradNoise(rq, u.seed.add(uint(o)));
-        const r = float(1).sub(abs(n).mul(1.4));       // ridges where the noise crosses zero
-        ridged = ridged.add(r.mul(r).mul(amp));
+        // Billow noise (C.GEN_NOISE = 'billow'): valleys along the lines where the noise crosses
+        // zero, which are long and winding, and rounded hills between. Ridged noise ('ridged') puts
+        // the valleys at the noise's peaks instead, which are round: they made round basins that
+        // filled into round flat lakes (the lake district, and the soft round blotches).
+        const billow = C.GEN_NOISE === 'billow' || (C.GEN_NOISE === 'mixed' && o < C.GEN_BILLOW_OCTAVES);
+        const r = billow ? pow(abs(n).mul(1.4), 0.75) : float(1).sub(abs(n).mul(1.4)).mul(float(1).sub(abs(n).mul(1.4)));
+        ridged = ridged.add(r.mul(amp));
         norm += amp; amp *= C.GEN_PERSISTENCE; freq *= 2;
       }
       ridged = ridged.div(norm);
@@ -295,7 +300,7 @@ export class Terrain {
     this.lastFill = null;
     if (!fill) return;
     const h = await this.readHeights();
-    this.lastCarve = C.GEN_CARVE_VALLEYS ? carveValleys(h, this.size, this.openEdges, { ks: C.GEN_VALLEY_KS, theta: C.GEN_VALLEY_THETA, minFraction: C.GEN_VALLEY_MIN_FRACTION, cellSize: this.cellSize, minArea: C.GEN_VALLEY_MIN_AREA_M2, sideSlope: C.GEN_VALLEY_SIDE_SLOPE, maxCut: C.GEN_VALLEY_MAX_CUT_M }) : null;
+    this.lastCarve = C.GEN_CARVE_VALLEYS ? carveValleys(h, this.size, this.openEdges, { ks: C.GEN_VALLEY_KS, theta: C.GEN_VALLEY_THETA, minFraction: C.GEN_VALLEY_MIN_FRACTION, cellSize: this.cellSize, minArea: C.GEN_VALLEY_MIN_AREA_M2, sideSlope: C.GEN_VALLEY_SIDE_SLOPE, maxCut: C.GEN_VALLEY_MAX_CUT_M, blendPasses: C.GEN_VALLEY_BLEND_PASSES }) : null;
     this.lastFill = conditionDem(h, this.size, this.openEdges, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
     this.setHeights(h);
   }
