@@ -165,3 +165,18 @@ while building inside an approved step and reported afterwards.
 - **Why:** removing the lake-district look needs millions of years of evolution, minutes of GPU time per landscape; the offline or generator routes are better and are proposed.
 - **Who:** Claude (build), time-boxed as the hub asked.
 - **Revisit:** `GEN_AGE_YEARS`, `GEN_AGE_SPEEDUP`, `GEN_AGE_STEP_YEARS`; `ageTerrain` in `main.js`.
+
+### 21. Generated hills: a graded valley network before the fill
+- **Date:** 2026-11-29
+- **Decision:** after the noise, `carveValleys` (model/fill.js) grades a 4-neighbour drainage tree from the open edges: channels (draining 0.1 km^2 or more) are kept between 0.2 and 1 x the stream-power slope S = 30 A^-0.5 above their receiver, cut no deeper than 30 m; hillslopes only have to drain; cut channels open into valleys of side slope 0.4, smoothed. Then breach and fill as before.
+- **Alternatives:** domain-warped ridged noise (does not remove enclosed basins by itself); the same carving uncapped (gorges up to 515 m through the noise ridges; widening then reshaped 86 % of the map into facets); a lower bound on hillslopes too (terraced the hills); no carving (the lake-district look: about 14 % of seed 1 filled into flat lakes).
+- **Why:** on seed 1, cells raised by the fill fall from about 150,000 (14 %) to about 1,600 (0.2 %), and the valleys join into a branching network. Still to improve: channels read as narrow slots with ledged banks that step along the grid (phase D look; the offline pre-ageing, entry 22).
+- **Who:** Claude (hub), delegated by Brad (to do it, as option (b)); Claude (build) for the method.
+- **Revisit:** `GEN_CARVE_VALLEYS`, `GEN_VALLEY_*` in `model/constants.js`; `carveValleys` in `model/fill.js`.
+
+### 22. Ageing: off by default now; offline pre-ageing later
+- **Date:** 2026-11-29
+- **Decision:** `GEN_AGE_YEARS` stays 0. Later (a): pre-age 2-3 generated scenes offline over about 1 Myr and ship them as scenes (the hub takes the GPU lease first).
+- **Alternatives:** a short default (20 kyr at 10x): with the Courant-limited sub-steps it takes about 50 s per new landscape, and over 20 kyr creep and stream power barely soften the carved slots.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `GEN_AGE_YEARS`; `ageTerrain` in `main.js`.

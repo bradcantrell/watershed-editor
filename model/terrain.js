@@ -12,7 +12,7 @@ import {
 } from 'three/tsl';
 import { Vector3 } from 'three';
 import * as C from './constants.js';
-import { conditionDem, ALL_EDGES_OPEN } from './fill.js';
+import { conditionDem, carveValleys, ALL_EDGES_OPEN } from './fill.js';
 
 const NO_HIT = 0xffffffff;
 
@@ -243,6 +243,7 @@ export class Terrain {
     this.lastFill = null;
     if (!fill) return;
     const h = await this.readHeights();
+    this.lastCarve = C.GEN_CARVE_VALLEYS ? carveValleys(h, this.size, this.openEdges, { ks: C.GEN_VALLEY_KS, theta: C.GEN_VALLEY_THETA, minFraction: C.GEN_VALLEY_MIN_FRACTION, cellSize: this.cellSize, minArea: C.GEN_VALLEY_MIN_AREA_M2, sideSlope: C.GEN_VALLEY_SIDE_SLOPE, maxCut: C.GEN_VALLEY_MAX_CUT_M }) : null;
     this.lastFill = conditionDem(h, this.size, this.openEdges, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
     this.setHeights(h);
   }

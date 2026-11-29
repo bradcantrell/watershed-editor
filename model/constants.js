@@ -177,3 +177,12 @@ export const GEN_AGE_SPEEDUP = 10;               // x the long-term erodibility;
 export const GEN_AGE_STEP_YEARS = 100;           // yr; chosen
 export const LT_FILL_RESTART_M = 5;              // m; each step the routing fill restarts this far above the last one; chosen, more than any step deposits at the calibrated rates
 export const LT_COURANT = 0.5;                   // largest K Q^m dt / dx per sub-step; chosen (500-year steps reached 1.1 on the 2048 Moormans scene and grew a needle)
+// Valley network graded into generated hills before the fill (model/fill.js carveValleys): slope
+// S(A) = GEN_VALLEY_KS x A^-GEN_VALLEY_THETA (A in m^2), floors at least GEN_VALLEY_MIN_FRACTION of it.
+export const GEN_CARVE_VALLEYS = true;           // chosen (part 4: fewer enclosed basins, DECISIONS.md 21)
+export const GEN_VALLEY_KS = 30;                 // m^(2 theta); chosen: S = 0.03 at 1 km^2, 0.003 at 100 km^2
+export const GEN_VALLEY_THETA = 0.5;             // concavity; stream power m/n (Whipple and Tucker 1999)
+export const GEN_VALLEY_MIN_FRACTION = 0.2;      // chosen: basin floors rise to at least a fifth of the graded slope
+export const GEN_VALLEY_MIN_AREA_M2 = 1e5;       // m^2 (0.1 km^2); chosen: graded as channels from here down; hillslopes above keep their noise shape
+export const GEN_VALLEY_SIDE_SLOPE = 0.4;        // m/m (about 22 degrees); chosen: carved channels open into V-shaped valleys no steeper than this (0.35 with uncapped cuts reshaped nearly every hillside; 0.6 left ledged slots)
+export const GEN_VALLEY_MAX_CUT_M = 30;          // m; chosen: no channel cell is cut deeper (uncapped, gorges reached 515 m through the noise ridges); basins still left are filled

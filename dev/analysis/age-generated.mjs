@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 export const name = 'age the generated terrain (trial)';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const TRIALS = [{ steps: 200, k: 10, dt: 100 }, { steps: 200, k: 1, dt: 500 }];
+const TRIALS = [{ steps: 0, k: 1, dt: 100 }, { steps: 200, k: 10, dt: 100 }];
 
 export async function run(page) {
   const out = {};
@@ -37,12 +37,12 @@ export async function run(page) {
       }
       // Flat filled area (cells raised by conditioning, a proxy for the "lakes").
       const z = await t.readChange(); let mx = 0, mn = 0; for (const v of z) { mx = Math.max(mx, v); mn = Math.min(mn, v); }
-      return { ms, shots, range: `${mn.toFixed(1)}..${mx.toFixed(1)}` };
+      return { ms, shots, range: `${mn.toFixed(1)}..${mx.toFixed(1)}`, carve: JSON.stringify(t.lastCarve), filled: t.lastFill?.fillCells, gen: t.lastFill?.share };
     }, tr);
     const tag = `age-${tr.steps}x${tr.k}-dt${tr.dt}`;
     await fs.mkdir(path.join(ROOT, 'out', 'analysis'), { recursive: true });
     for (const [m, png] of Object.entries(r.shots)) await fs.writeFile(path.join(ROOT, 'out', 'analysis', `${tag}-${m}.png`), Buffer.from(png.split(',')[1], 'base64'));
-    out[tag] = `${(r.ms / 1000).toFixed(1)} s, change ${r.range} m`;
+    out[tag] = `${(r.ms / 1000).toFixed(1)} s; carve ${r.carve}; cells filled after ${r.filled}`;
   }
   return out;
 }

@@ -203,6 +203,91 @@ export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLe
   return { pits: pits.length, breached, unbreached, tooDeep, cellsCut: cells, maxCut };
 }
 
+// Grade a valley network into generated terrain, so noise hills do not come out as a lake
+// district. Priority-Flood (Barnes et al. 2014) visits cells from the open edges inward, lowest
+// first; the cell each one is reached from is its receiver, which gives every cell a path to an
+// edge, across basins too. Drainage area A is summed down that tree, and then, from the edges
+// upstream, each cell's height is kept between
+//   z_receiver + minFraction x S(A) x d   and   z_receiver + S(A) x d,
+// with S(A) = ks x A^-theta, the steady-state stream-power slope (e.g. Whipple and Tucker 1999).
+// Only channels (A >= minArea) are graded; hillslopes only have to fall toward their receiver. Along valleys a
+// basin's rim is cut down to a graded gorge and its floor is raised to a gentle grade instead of
+// a flat lake. The constants are chosen for looks (GEN_VALLEY_*). 4 neighbours, as the fill.
+// Changes h in place.
+export function carveValleys(h, N, open = ALL_EDGES_OPEN, { ks, theta, minFraction, cellSize, minArea, sideSlope = 0, maxCut = Infinity }) {
+  const cutMask = new Uint8Array(N * N);
+  const closed = new Uint8Array(N * N), rcv = new Int32Array(N * N).fill(-1), order = new Int32Array(N * N);
+  const heap = new Heap(N * N);
+  let n = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    if (!onOpenEdge(i, j, N, open)) continue;
+    const c = j * N + i; closed[c] = 1; heap.push(h[c], c);
+  }
+  while (heap.n > 0) {
+    const c = heap.pop();
+    order[n++] = c;
+    const ci = c % N, cj = (c - ci) / N;
+    for (let k = 0; k < 4; k++) {
+      const ni = ci + (k === 0 ? -1 : k === 1 ? 1 : 0), nj = cj + (k === 2 ? -1 : k === 3 ? 1 : 0);
+      if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+      const m = nj * N + ni;
+      if (closed[m]) continue;
+      closed[m] = 1; rcv[m] = c;
+      heap.push(Math.max(h[m], h[c]), m);   // a basin is visited at its spill level, from its outlet
+    }
+  }
+  const area = new Float64Array(N * N).fill(cellSize * cellSize);
+  for (let k = n - 1; k >= 0; k--) { const c = order[k]; if (rcv[c] >= 0) area[rcv[c]] += area[c]; }
+  let cut = 0, raised = 0, deepest = 0, maxRaise = 0;
+  for (let k = 0; k < n; k++) {
+    const c = order[k], r = rcv[c];
+    if (r < 0) continue;
+    const drop = ks * area[c] ** -theta * cellSize;
+    // Channels (A >= minArea) are graded; hillslopes only have to fall toward their receiver.
+    const channel = area[c] >= minArea;
+    const lo = channel ? Math.fround(h[r] + minFraction * drop) : nextUp32(h[r]);
+    const hi = channel ? Math.max(Math.fround(h[r] + drop), h[c] - maxCut) : Infinity;   // no cut deeper than maxCut: what is left is filled afterwards
+    const z = h[c], zn = Math.min(Math.max(z, lo > h[r] ? lo : nextUp32(h[r])), Math.max(hi, nextUp32(h[r])));
+    if (zn < z) { cut++; deepest = Math.max(deepest, z - zn); cutMask[c] = 1; } else if (zn > z) { raised++; maxRaise = Math.max(maxRaise, zn - z); }
+    h[c] = zn;
+  }
+  // Open the cut channels into V-shaped valleys: every cell is lowered to at most the height of the
+  // nearest cut channel cell plus sideSlope x distance (a min-plus distance transform, two chamfer
+  // sweeps with 8 neighbours). It only lowers, so the drainage is kept.
+  let widened = 0;
+  if (sideSlope > 0) {
+    const F = new Float32Array(N * N).fill(Infinity);
+    for (let c = 0; c < N * N; c++) if (cutMask[c]) F[c] = h[c];
+    const a = sideSlope * cellSize, b = sideSlope * cellSize * Math.SQRT2;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const c = j * N + i; let v = F[c];
+      if (i > 0) v = Math.min(v, F[c - 1] + a);
+      if (j > 0) { v = Math.min(v, F[c - N] + a); if (i > 0) v = Math.min(v, F[c - N - 1] + b); if (i < N - 1) v = Math.min(v, F[c - N + 1] + b); }
+      F[c] = v;
+    }
+    for (let j = N - 1; j >= 0; j--) for (let i = N - 1; i >= 0; i--) {
+      const c = j * N + i; let v = F[c];
+      if (i < N - 1) v = Math.min(v, F[c + 1] + a);
+      if (j < N - 1) { v = Math.min(v, F[c + N] + a); if (i < N - 1) v = Math.min(v, F[c + N + 1] + b); if (i > 0) v = Math.min(v, F[c + N - 1] + b); }
+      F[c] = v;
+    }
+    // Smooth the amount lowered (3 passes of 3 x 3 averaging) so the cones' facets blend in; the
+    // fill afterwards (conditionDem) takes care of any small pit this leaves.
+    let low = new Float32Array(N * N), tmp = new Float32Array(N * N);
+    for (let c = 0; c < N * N; c++) low[c] = F[c] < h[c] ? h[c] - F[c] : 0;
+    for (let pass = 0; pass < 3; pass++) {
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        let sum = 0, n = 0;
+        for (let y = Math.max(0, j - 1); y <= Math.min(N - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(N - 1, i + 1); x++) { sum += low[y * N + x]; n++; }
+        tmp[j * N + i] = sum / n;
+      }
+      [low, tmp] = [tmp, low];
+    }
+    for (let c = 0; c < N * N; c++) if (low[c] > 0 && !cutMask[c]) { h[c] = Math.fround(h[c] - low[c]); widened++; }
+  }
+  return { cut, raised, maxCut: deepest, maxRaise, widened };
+}
+
 // Make a DEM drain: breach what can be breached within the limits, then fill
 // what is left (Lindsay 2016's hybrid). Shared by generated terrain and DEM import.
 // Returns the share of cells changed and the largest cut and fill against the input.
