@@ -15,27 +15,38 @@
 import { InstancedBufferGeometry, BufferAttribute, Mesh, MeshBasicNodeMaterial, IcosahedronGeometry, CylinderGeometry, ConeGeometry, Group, Vector2, Vector3 } from 'three';
 import {
   Fn, If, instancedArray, instanceIndex, int, float, vec2, vec3, vec4, uniform, varying, attribute, max, min, mix, smoothstep,
-  clamp, floor, fract, sin, dot, normalize, exp, select, cameraPosition, mx_noise_float, storage,
+  clamp, floor, fract, sin, dot, normalize, exp, select, cameraPosition, mx_noise_float, storage, pow,
 } from 'three/tsl';
 
 export const COMMUNITY_NAMES = ['cove hardwoods', 'oak-pine', 'meadow', 'streamside (riparian)', 'wetland'];
 
-// Colours by season, per community (cove, oak-pine, meadow, riparian, wetland). Chosen.
+// Colours by season, per community (cove, oak-pine, meadow, riparian, wetland). Chosen, after the
+// look of a fine architectural model: a restrained colour per community, varied in value rather
+// than hue. In summer, cove is darker and cooler and oak-pine lighter and warmer (sunlit dry
+// ridges), so the north-south pattern reads first even against the north-west sun.
 export const SUMMER = [
-  [0.08, 0.27, 0.22],   // cove: deep cool blue-green (tulip poplar, basswood, buckeye, hemlock)
-  [0.37, 0.42, 0.22],   // oak-pine: warm olive / grey-green (chestnut, white and red oak, pines)
-  [0.76, 0.70, 0.43],   // meadow: straw (summer grasses in seed)
-  [0.31, 0.52, 0.23],   // riparian: fresh bright green (sycamore, alder, willow)
-  [0.27, 0.45, 0.41],   // wetland: teal (sedges, rushes, cattail), with ochre flecks
+  [0.08, 0.25, 0.21],   // cove: deep cool blue-green (tulip poplar, basswood, buckeye, hemlock)
+  [0.43, 0.45, 0.28],   // oak-pine: warm, light olive (chestnut, white and red oak, pines)
+  [0.74, 0.69, 0.44],   // meadow: straw (summer grasses in seed)
+  [0.30, 0.48, 0.22],   // riparian: fresh green (sycamore, alder, willow)
+  [0.30, 0.44, 0.40],   // wetland: grey teal (sedges, rushes, cattail), with ochre flecks
 ];
-const SPRING = [[0.42, 0.62, 0.30], [0.52, 0.60, 0.30], [0.58, 0.68, 0.34], [0.50, 0.72, 0.30], [0.38, 0.60, 0.42]];
-const AUTUMN = [[0.80, 0.56, 0.16], [0.58, 0.30, 0.13], [0.72, 0.60, 0.38], [0.76, 0.66, 0.24], [0.70, 0.57, 0.30]];
-const WINTER = [[0.42, 0.37, 0.34], [0.46, 0.39, 0.33], [0.64, 0.58, 0.44], [0.52, 0.46, 0.40], [0.60, 0.51, 0.38]];
-export const EVERGREEN = [0.13, 0.26, 0.19];        // hemlock and pine crowns, all year
+const SPRING = [[0.36, 0.52, 0.28], [0.50, 0.56, 0.31], [0.56, 0.64, 0.34], [0.44, 0.62, 0.29], [0.38, 0.54, 0.40]];
+// Autumn: muted rust, ochre, bronze and olive; each crown (or patch of ground) between two.
+const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.66, 0.57, 0.38], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, straw, ochre, ochre
+const AUTUMN_B = [[0.50, 0.37, 0.19], [0.46, 0.40, 0.22], [0.60, 0.50, 0.34], [0.46, 0.44, 0.24], [0.52, 0.46, 0.30]];   // bronze, olive-bronze, ...
+const WINTER = [[0.40, 0.35, 0.32], [0.46, 0.40, 0.34], [0.64, 0.58, 0.44], [0.52, 0.46, 0.40], [0.60, 0.51, 0.38]];
+export const EVERGREEN = [0.12, 0.24, 0.18];        // hemlock and pine crowns, all year
 export const EVERGREEN_SHARE = [0.15, 0.3, 0, 0, 0];   // share of evergreens: hemlock in coves, pines in oak-pine; chosen
-export const WETLAND_OCHRE = [0.66, 0.55, 0.28];
+export const WETLAND_OCHRE = [0.62, 0.53, 0.30];
 export const BARE_EARTH = [0.56, 0.42, 0.29];       // warm brown
 export const ROCK = [0.64, 0.60, 0.54];
+export const LITTER = [0.22, 0.16, 0.11];           // dark brown leaf litter on the forest floor
+const VALUE_SPREAD = 0.16;                          // crowns and patches vary this much in value (fraction); chosen
+// Scattered bright crowns in autumn (trees only): red maple, sourwood, scarlet oak; yellow hickory,
+// tulip poplar. Shares of the broadleaf crowns; chosen.
+const AUTUMN_RED = [0.58, 0.22, 0.14], AUTUMN_RED_SHARE = 0.12;
+const AUTUMN_YELLOW = [0.76, 0.63, 0.27], AUTUMN_YELLOW_SHARE = 0.10;
 // Phenology, days of the year. Chosen.
 const GREEN_UP = [105, 130];        // leaves out
 const FRESH = [105, 120, 135, 165]; // fresh spring green rises, then fades into summer
@@ -47,25 +58,28 @@ const v3 = (a) => vec3(a[0], a[1], a[2]);
 
 // How much autumn colour there is on a day (0..1).
 export function autumnWeight(day) { return smoothstep(AUTUMN_DAYS[0], AUTUMN_DAYS[1], day).mul(float(1).sub(smoothstep(AUTUMN_DAYS[2], AUTUMN_DAYS[3], day))); }
-const AUTUMN_RED = [0.66, 0.20, 0.10];   // red maples, sourwood, red and scarlet oak, in about a third of the crowns; chosen
-const AUTUMN_RED_SHARE = 0.33;
 
-// The deciduous colour of community q on a day (TSL float), then with its evergreens.
-export function communityColour(q, day) {
+// The colour of community q on a day (TSL float), with its evergreens; v in -1..1 varies it (value,
+// and in autumn the hue between its two autumn colours). `bright` in 0..1 picks the scattered red
+// (above 1 - red share) and yellow crowns; pass null for the ground.
+export function communityColour(q, day, v = float(0), bright = null) {
   const leafOn = smoothstep(GREEN_UP[0], GREEN_UP[1], day).mul(float(1).sub(smoothstep(LEAF_FALL[0], LEAF_FALL[1], day)));
   const fresh = smoothstep(FRESH[0], FRESH[1], day).mul(float(1).sub(smoothstep(FRESH[2], FRESH[3], day)));
-  const aut = smoothstep(AUTUMN_DAYS[0], AUTUMN_DAYS[1], day).mul(float(1).sub(smoothstep(AUTUMN_DAYS[2], AUTUMN_DAYS[3], day)));
-  const leafy = mix(mix(v3(SUMMER[q]), v3(SPRING[q]), fresh), v3(AUTUMN[q]), aut);
-  return mix(mix(v3(WINTER[q]), leafy, leafOn), v3(EVERGREEN), EVERGREEN_SHARE[q]);
+  const aut = autumnWeight(day);
+  let autumn = mix(v3(AUTUMN_A[q]), v3(AUTUMN_B[q]), v.mul(0.5).add(0.5));
+  if (bright) autumn = select(bright.greaterThan(1 - AUTUMN_RED_SHARE), v3(AUTUMN_RED), select(bright.lessThan(AUTUMN_YELLOW_SHARE), v3(AUTUMN_YELLOW), autumn));
+  const leafy = mix(mix(v3(SUMMER[q]), v3(SPRING[q]), fresh), autumn, aut);
+  return mix(mix(v3(WINTER[q]), leafy, leafOn), v3(EVERGREEN), EVERGREEN_SHARE[q]).mul(float(1).add(v.mul(VALUE_SPREAD)));
 }
 
 // The ground's colour from the cover fractions (ca = cove, oak, meadow, riparian; cw = wetland),
-// over bare ground for the rest; `mottle` in -1..1 gives the canopy its texture.
+// over bare ground for the rest; `mottle` in -1..1 gives the canopy its texture (the same value
+// and autumn-hue variation the crowns have, so ground and trees read as one forest).
 export function coverColour(ca, cw, bareGround, day, mottle) {
   const ctot = clamp(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw), 0, 1);
-  const wet = mix(communityColour(4, day), v3(WETLAND_OCHRE), smoothstep(0.2, 0.7, mottle).mul(0.5));
-  const plants = communityColour(0, day).mul(ca.x).add(communityColour(1, day).mul(ca.y)).add(communityColour(2, day).mul(ca.z))
-    .add(communityColour(3, day).mul(ca.w)).add(wet.mul(cw));
+  const wet = mix(communityColour(4, day, mottle), v3(WETLAND_OCHRE), smoothstep(0.2, 0.7, mottle).mul(0.5));
+  const plants = communityColour(0, day, mottle).mul(ca.x).add(communityColour(1, day, mottle).mul(ca.y)).add(communityColour(2, day, mottle).mul(ca.z))
+    .add(communityColour(3, day, mottle).mul(ca.w)).add(wet.mul(cw));
   return plants.add(bareGround.mul(float(1).sub(ctot)));
 }
 
@@ -76,7 +90,7 @@ export function communityColourCPU(q, day) {
   const leafOn = ss(GREEN_UP[0], GREEN_UP[1], day) * (1 - ss(LEAF_FALL[0], LEAF_FALL[1], day));
   const fresh = ss(FRESH[0], FRESH[1], day) * (1 - ss(FRESH[2], FRESH[3], day));
   const aut = ss(AUTUMN_DAYS[0], AUTUMN_DAYS[1], day) * (1 - ss(AUTUMN_DAYS[2], AUTUMN_DAYS[3], day));
-  const leafy = lerp(lerp(SUMMER[q], SPRING[q], fresh), AUTUMN[q], aut);
+  const leafy = lerp(lerp(SUMMER[q], SPRING[q], fresh), lerp(AUTUMN_A[q], AUTUMN_B[q], 0.5), aut);
   return lerp(lerp(WINTER[q], leafy, leafOn), EVERGREEN, EVERGREEN_SHARE[q]);
 }
 // Legend entries for the map: name and colour as drawn on the map (mixed toward its paper).
@@ -93,19 +107,28 @@ export function mottle(xz) {
   return n(1, 0).mul(0.45).add(n(4, 3.1).mul(0.25)).add(n(12, 7.3).mul(0.3));
 }
 
-// Tree sizes per community (m): height, its spread, crown radius. Canopy about 25-30 m (decision 36).
+// Tree sizes per community (m): height, its spread, crown radius of a tree of that height. Canopy
+// about 25-30 m (decision 36); crowns about 10-20 m across, so at SLOT_M they overlap into a closed canopy.
 const TREE = [
-  { h: 29, dh: 5, r: 6.0 },    // cove: tall tulip poplars and oaks
-  { h: 21, dh: 4, r: 5.0 },    // oak-pine on dry slopes
+  { h: 29, dh: 6, r: 7.6 },    // cove: tall tulip poplars and oaks, broad crowns
+  { h: 21, dh: 5, r: 6.6 },    // oak-pine on dry slopes
   null,                        // meadow: no trees
-  { h: 17, dh: 5, r: 5.5 },    // riparian: sycamore, willow, alder
+  { h: 17, dh: 5, r: 6.8 },    // riparian: sycamore, willow, alder, spreading
   null,                        // wetland
 ];
+const CROWN_SIZE_SPREAD = [0.8, 1.3];   // each crown's radius times this (random), and by (height / mean height)^0.7 (younger, smaller trees); chosen
+const CROWN_SQUASH = [0.75, 1.1];       // crown height over width (deep crowns: about half the tree's height); chosen
+const CROWN_TILT = 0.18;                // most lean of a crown (fraction of its height per unit width); chosen
+const CROWN_LUMP = 0.16;                // crowns' irregularity (fraction of the radius); chosen
+export const CROWN_GAIN = 1.25;         // crowns' light; with CANOPY_SHADE it makes the drawn trees seen from above match the ground's canopy colour (no band where they fade; check 42). Set from the measurement on Doyles: trees came out 0.67 of the ground's colour at 1.0
+export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D view, where trees grow: a canopy shades itself; chosen with CROWN_GAIN
+const STAND_M = 45;                     // m; the scale of clumps and gaps in the canopy; chosen
+const GAPS = [-0.85, -0.55];              // stand noise below the first: a gap; above the second: full density; chosen
 const CONIFER_H = [24, 19];    // m; hemlock in coves, pines on dry slopes
-export const SLOT_M = 9;       // m between tree candidates (crowns about touch: a closed canopy); chosen
+export const SLOT_M = 9;       // m between tree candidates (crowns overlap: a closed canopy); chosen
 export const SLOTS_ACROSS = 420;   // slots across the window round the target (3.8 km); chosen for frame time
 const FADE_FROM = 0.75;        // trees thin out from this fraction of the window's half-width; chosen
-const NEAR_M = [900, 1800];    // m (drawn) from the camera: trees full size within the first, gone beyond the second (farther, a crown is under a pixel and the ground's cover colour carries the forest); chosen
+export const NEAR_M = [1200, 2200];    // m (drawn) from the camera: trees full size within the first, gone beyond the second (farther, a crown is under a pixel and the ground's cover colour carries the forest); chosen
 
 // Unit geometry joined from parts; part 0 crown, 1 trunk. Positions are scaled per tree.
 function joined(parts) {
@@ -139,7 +162,7 @@ export class Plants {
     this.count = K;
     this.focus = uniform(new Vector2(L / 2, L / 2));
     this.cameraPos = uniform(new Vector3());
-    this.inst = instancedArray(K * 2, 'vec4');   // [2i] world x, drawn ground y, world z, size (0: none); [2i+1] community, evergreen 0/1, height m, colour jitter
+    this.inst = instancedArray(K * 4, 'vec4');   // [4i] world x, drawn ground y, world z, size (0: none); [4i+1] community, evergreen 0/1, height m, colour jitter; [4i+2] crown radius m, squash, lean x, lean z; [4i+3] the ground's normal as drawn
     const H = t.heightReadOnly(), Z = t.changeReadOnly();
     const eco = this.ecology.drawNodes();
     const at = (x, y) => clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1)));
@@ -154,7 +177,7 @@ export class Plants {
         const gx = o.x.add(sx), gz = o.y.add(sz);
         // Hash on the slot's global index (mod 4096 keeps sin() precise): stable as the window moves.
         const hx = gx.mod(4096), hz = gz.mod(4096);
-        const wx = gx.add(mix(0.15, 0.85, hash(hx, hz, 0))).mul(SLOT_M), wz = gz.add(mix(0.15, 0.85, hash(hx, hz, 1))).mul(SLOT_M);
+        const wx = gx.add(hash(hx, hz, 0)).mul(SLOT_M), wz = gz.add(hash(hx, hz, 1)).mul(SLOT_M);   // anywhere in the slot: no grid
         const cx = int(floor(wx.div(dx))), cz = int(floor(wz.div(dx)));
         const k = at(cx, cz);
         const ca = eco.cover.element(k);
@@ -164,22 +187,46 @@ export class Plants {
         const g = (x, z) => { const j = at(x, z); return H.element(j).add(Z.element(j)); };
         const h = mix(mix(g(x0, z0), g(x0.add(1), z0), tx), mix(g(x0, z0.add(1)), g(x0.add(1), z0.add(1)), tx), tz);
         // Community by the cover fractions; trees only for cove, oak-pine, riparian.
-        const u = hash(hx, hz, 2), c0 = ca.x, c1 = c0.add(ca.y), c2 = c1.add(ca.z), c3 = c2.add(ca.w);
+        // Picked in proportion to each community's cover over its crown area, so the canopy each
+        // shows (taller, broader cove crowns cover more) matches its cover fraction.
+        const ar = (k) => (TREE[1].r / TREE[k].r) ** 2;
+        const wsum = ca.x.mul(ar(0)).add(ca.y).add(ca.z).add(ca.w.mul(ar(3)));
+        const norm = select(wsum.greaterThan(1e-6), ca.x.add(ca.y).add(ca.z).add(ca.w).div(wsum), float(1));
+        const u = hash(hx, hz, 2), c0 = ca.x.mul(ar(0)).mul(norm), c1 = c0.add(ca.y.mul(norm)), c2 = c1.add(ca.z.mul(norm)), c3 = c2.add(ca.w.mul(ar(3)).mul(norm));
         const q = select(u.lessThan(c0), float(0), select(u.lessThan(c1), float(1), select(u.lessThan(c2), float(2), select(u.lessThan(c3), float(3), float(-1)))));
-        const isTree = q.equal(0).or(q.equal(1)).or(q.equal(3));
+        // Clumps and gaps: stand-scale noise thins the trees (cover fraction already thins them).
+        const stand = mx_noise_float(vec3(wx.div(STAND_M), 1.7, wz.div(STAND_M)));
+        const dense = smoothstep(GAPS[0], GAPS[1], stand);
+        const isTree = q.equal(0).or(q.equal(1)).or(q.equal(3)).and(hash(hx, hz, 6).lessThan(dense));
         const shareEv = select(q.equal(0), float(EVERGREEN_SHARE[0]), select(q.equal(1), float(EVERGREEN_SHARE[1]), float(0)));
         const ever = select(hash(hx, hz, 3).lessThan(shareEv), float(1), float(0));
         const hMean = select(q.equal(0), float(TREE[0].h), select(q.equal(1), float(TREE[1].h), float(TREE[3].h)));
         const hSpread = select(q.equal(0), float(TREE[0].dh), select(q.equal(1), float(TREE[1].dh), float(TREE[3].dh)));
         const hc = select(ever.greaterThan(0.5), select(q.equal(0), float(CONIFER_H[0]), float(CONIFER_H[1])), hMean);
         const height = hc.add(hash(hx, hz, 4).sub(0.5).mul(2).mul(hSpread));
+        const rBase = select(q.equal(0), float(TREE[0].r), select(q.equal(1), float(TREE[1].r), float(TREE[3].r)));
+        const radius = rBase.mul(mix(CROWN_SIZE_SPREAD[0], CROWN_SIZE_SPREAD[1], hash(hx, hz, 7))).mul(pow(height.div(hMean), 0.7));
+        const squash = mix(CROWN_SQUASH[0], CROWN_SQUASH[1], hash(hx, hz, 8));
+        const lean = vec2(hash(hx, hz, 9), hash(hx, hz, 10)).sub(0.5).mul(2 * CROWN_TILT);
         const inside = wx.greaterThan(0).and(wz.greaterThan(0)).and(wx.lessThan(L)).and(wz.lessThan(L));
         const fromFocus = vec2(wx, wz).sub(this.focus).length().div(S * SLOT_M / 2);
         const fade = float(1).sub(smoothstep(FADE_FROM, 1, fromFocus));
         const near = float(1).sub(smoothstep(NEAR_M[0], NEAR_M[1], vec3(wx, h.mul(ex), wz).sub(this.cameraPos).length()));
-        const size = select(isTree.and(inside), fade.mul(near), float(0));
-        this.inst.element(i.mul(2)).assign(vec4(wx, h.mul(ex), wz, size));
-        this.inst.element(i.mul(2).add(1)).assign(vec4(q, ever, height, hash(hx, hz, 5)));
+        // Far from the camera trees thin out (a stable dither) and sink: their height (and trunk)
+        // goes to nothing while the crown stays broad, so the last ones are low mounds in the
+        // canopy's colour, never specks or bare trunks on the skyline; the ground between them
+        // turns to the canopy's colour at the same rate (terrainView).
+        const f = fade.mul(near);
+        const shown = hash(hx, hz, 11).lessThan(f);
+        const size = select(isTree.and(inside).and(shown), f, float(0));
+        // The ground's normal as the terrain draws it (exaggerated heights), to light the crown as
+        // the slope it stands on is lit.
+        const kx = ex.div(2 * dx);
+        const gn = normalize(vec3(g(cx.sub(1), cz).sub(g(cx.add(1), cz)).mul(kx), 1, g(cx, cz.sub(1)).sub(g(cx, cz.add(1))).mul(kx)));
+        this.inst.element(i.mul(4)).assign(vec4(wx, h.mul(ex), wz, size));
+        this.inst.element(i.mul(4).add(1)).assign(vec4(q, ever, height, hash(hx, hz, 5)));
+        this.inst.element(i.mul(4).add(2)).assign(vec4(radius, squash, lean.x, lean.y));
+        this.inst.element(i.mul(4).add(3)).assign(vec4(gn, 0));
       });
     })().compute(K, [64]);
 
@@ -194,44 +241,53 @@ export class Plants {
       ? joined([[new ConeGeometry(1, 1, 7, 1, true).translate(0, 0.5, 0), 0], [new CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), 1]])
       : joined([[new IcosahedronGeometry(1, 1), 0], [new CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), 1]]);
     geo.instanceCount = this.count;
-    const A = storage(this.inst.value, 'vec4', this.count * 2).toReadOnly();
+    const A = storage(this.inst.value, 'vec4', this.count * 4).toReadOnly();
     const i = int(instanceIndex);
-    const a = A.element(i.mul(2)), b = A.element(i.mul(2).add(1));
+    const a = A.element(i.mul(4)), b = A.element(i.mul(4).add(1)), c = A.element(i.mul(4).add(2)), gnd = A.element(i.mul(4).add(3)).xyz;
     const local = attribute('position', 'vec3'), nrm = attribute('normal', 'vec3'), part = attribute('part', 'float');
-    const height = b.z, isCrown = part.lessThan(0.5);
-    const keep = select(conifer ? b.y.greaterThan(0.5) : b.y.lessThan(0.5), a.w, float(0));
-    const q = b.x, r = select(q.equal(0), float(TREE[0].r), select(q.equal(1), float(TREE[1].r), float(TREE[3].r)));
-    // Crown: broadleaf an ellipsoid over the top 70 % of the height; conifer a cone from 15 %.
-    // Trunk: a thin post to the crown.
+    const height = b.z, isCrown = part.lessThan(0.5), r = c.x, squash = c.y, lean = vec2(c.z, c.w);
+    const keep = select((conifer ? b.y.greaterThan(0.5) : b.y.lessThan(0.5)).and(a.w.greaterThan(0)), float(1), float(0));
+    const sink = a.w;   // 1 near the camera, toward 0 as the tree fades: heights scale by it, widths by 0.6-1
+    // Crowns: broadleaf a soft ellipsoid, squashed, leaning and lumpy (each vertex pushed in or out
+    // by a hash of its direction and the tree), its top at the tree's height; conifer a narrow
+    // cone from 15 % of the height. Trunk: a thin post up into the crown.
+    const lump = float(1).add(sin(dot(local, vec3(5.1, 3.7, 4.3)).add(b.w.mul(40))).mul(CROWN_LUMP));
     let p;
     if (conifer) {
-      const cone = vec3(local.x.mul(r.mul(0.55)), local.y.mul(height.mul(0.85)).add(height.mul(0.15)), local.z.mul(r.mul(0.55)));
+      const cone = vec3(local.x.mul(r.mul(0.5)), local.y.mul(height.mul(0.85)).add(height.mul(0.15)), local.z.mul(r.mul(0.5)));
       const trunk = vec3(local.x.mul(0.35), local.y.mul(height.mul(0.2)), local.z.mul(0.35));
       p = select(isCrown, cone, trunk);
     } else {
-      const crown = vec3(local.x.mul(r), local.y.mul(height.mul(0.35)).add(height.mul(0.65)), local.z.mul(r));
-      const trunk = vec3(local.x.mul(0.4), local.y.mul(height.mul(0.4)), local.z.mul(0.4));
+      const ch = r.mul(squash);   // crown half-height
+      const u = local.mul(lump);
+      const crown = vec3(u.x.mul(r).add(u.y.mul(ch).mul(lean.x)), u.y.mul(ch).add(height.sub(ch)), u.z.mul(r).add(u.y.mul(ch).mul(lean.y)));
+      const trunk = vec3(local.x.mul(0.45), local.y.mul(height.sub(ch)), local.z.mul(0.45));
       p = select(isCrown, crown, trunk);
     }
-    const world = vec3(a.x, a.y, a.z).add(p.mul(keep));
+    const world = vec3(a.x, a.y, a.z).add(p.mul(vec3(sink.mul(0.4).add(0.6), sink, sink.mul(0.4).add(0.6))).mul(keep));
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = world;
     const vN = varying(nrm, 'vPlantNormal'), vUp = varying(local.y.mul(0.5).add(0.5), 'vPlantUp');
-    const vQ = varying(q, 'vPlantQ'), vJit = varying(b.w, 'vPlantJitter'), vCrown = varying(select(isCrown, float(1), float(0)), 'vPlantCrown');
+    const vQ = varying(b.x, 'vPlantQ'), vJit = varying(b.w, 'vPlantJitter'), vCrown = varying(select(isCrown, float(1), float(0)), 'vPlantCrown');
     const vDrawn = varying(world, 'vPlantDrawn');
+    const vGround = varying(gnd, 'vPlantGround');
     const sun = vec3(this.sun.x, this.sun.y, this.sun.z), day = this.day, hz = this.haze;
     mat.colorNode = Fn(() => {
       const n = normalize(vN);
-      const leaves = conifer ? vec3(EVERGREEN[0], EVERGREEN[1], EVERGREEN[2])
-        : select(vQ.equal(0), communityColour(0, day), select(vQ.equal(1), communityColour(1, day), communityColour(3, day)));
-      // Each crown a little different: brightness and a slight warm or cool shift.
-      const jit = vJit.sub(0.5);
-      const reddish = select(vJit.greaterThan(1 - AUTUMN_RED_SHARE), autumnWeight(day).mul(0.75), float(0));
-      const crown = mix(leaves, vec3(AUTUMN_RED[0], AUTUMN_RED[1], AUTUMN_RED[2]), conifer ? float(0) : reddish).mul(float(1).add(jit.mul(0.16))).add(vec3(jit.mul(0.03), 0, jit.mul(-0.03)));
-      const col = select(vCrown.greaterThan(0.5), crown, vec3(0.24, 0.19, 0.15));
-      // Soft shaded crowns: warm sun wrapped a little past the terminator, cool sky, darker beneath.
-      const ndl = max(dot(n, sun).mul(0.8).add(0.2), 0);
-      const light = vec3(0.55, 0.64, 0.80).mul(n.y.mul(0.5).add(0.5)).mul(0.55).add(vec3(1.25, 1.14, 0.98).mul(ndl)).mul(vUp.mul(0.3).add(0.75));
+      // Each crown its own value (and autumn hue), with scattered red and yellow crowns in autumn.
+      const v = vJit.mul(2).sub(1), bright = fract(vJit.mul(7.31));
+      const leaves = conifer ? vec3(EVERGREEN[0], EVERGREEN[1], EVERGREEN[2]).mul(float(1).add(v.mul(0.1)))
+        : select(vQ.equal(0), communityColour(0, day, v, bright), select(vQ.equal(1), communityColour(1, day, v, bright), communityColour(3, day, v, bright)));
+      const col = select(vCrown.greaterThan(0.5), leaves, vec3(0.20, 0.16, 0.13));
+      // Soft shaded crowns: warm sun wrapped a little past the terminator, cool sky; ambient
+      // occlusion darkens the underside (the crowns round it shade it).
+      // The slope's light (as the terrain is lit: sky by how much it faces up, plus the warm sun),
+      // shaped by the crown: its sunlit and shaded sides and its darker underside.
+      const gN = normalize(vGround);
+      const slopeLight = vec3(0.55, 0.64, 0.80).mul(gN.y.mul(0.5).add(0.5)).mul(0.55).add(vec3(1.25, 1.14, 0.98).mul(max(dot(gN, sun), 0)));
+      const form = max(dot(n, sun), 0).mul(0.7).add(0.55);
+      const ao = pow(vUp, 0.8).mul(0.6).add(0.4);
+      const light = slopeLight.mul(form).mul(ao).mul(CROWN_GAIN);
       const lit = col.mul(light);
       const dist = vDrawn.sub(cameraPosition).length();
       const haze = float(1).sub(exp(max(dist.sub(hz.near), 0).div(-hz.distance))).mul(hz.max).mul(this.hazeOn);

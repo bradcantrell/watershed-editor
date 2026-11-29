@@ -365,3 +365,17 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** trees across the whole map (millions of crowns, all under a pixel from the default view); class colours without blending (posterised).
 - **Who:** Claude (build), on Claude (hub)'s colour notes.
 - **Revisit:** `view/plants.js`; `COVER_BLEND_CELLS`, `MOTTLE_*`, `MAP_PAPER_MIX_PLANTS` in `view/terrainView.js`; check 42.
+
+### 50. Drawing the plants, round 2 (Claude (hub)'s review)
+- **Date:** 2026-11-29
+- **Decision:** after the review ("candy balls on a gold carpet"):
+  - Closed canopy: crowns about 10-20 m across at 9 m spacing (radius cove 7.6 m, oak-pine 6.6, riparian 6.8, times 0.8-1.3 at random and by (height / mean)^0.7 for younger trees), crowns deep (height 0.75-1.1 x their width).
+  - Pattern: trees anywhere in their slot (no grid), stand-scale noise (45 m) making clumps and gaps, cover fraction as density, and each community picked in proportion to its cover over its crown area, so the canopy each shows matches its cover.
+  - Shape: each crown squashed, leaning (up to 0.18) and lumpy (16 % of its radius).
+  - Light: a crown is lit as the slope it stands on (the terrain's sky and sun on the ground's normal), shaped by its own sunlit side and a darker underside (ambient occlusion from the top down).
+  - Colour: a restrained colour per community varied in value (16 %), muted autumn (each crown between ochre and bronze for cove, rust and olive-bronze for oak-pine; 12 % red and 10 % yellow crowns), and dark leaf litter on the floor under the drawn trees.
+  - The fade band: beyond 1.2 km from the camera trees thin out (a stable dither) and sink (height to nothing, crown still broad) by 2.2 km, while the floor between them turns to the canopy colour; the drawn canopy and the ground's canopy colour were matched by measurement (crown light x 1.25, the ground's canopy x 0.82 where trees grow: a canopy shades itself). Check 42 holds them within 15 levels (measured 14.5 in summer, 11.7 in autumn on the generated hills, which is close to the limit; within 6 on Doyles in summer).
+  - North-south: cove darker and cooler (0.08, 0.25, 0.21), oak-pine lighter and warmer (0.43, 0.45, 0.28).
+- **Alternatives:** shrinking trees in the fade band (dark specks and bare trunks on the skyline); crowns lit by their own shape only (they ignored the slope and did not match the ground on slopes away from the sun).
+- **Who:** Claude (build), on Claude (hub)'s review.
+- **Revisit:** `view/plants.js`; `CANOPY_SHADE`, `LITTER` use in `view/terrainView.js`; check 42.

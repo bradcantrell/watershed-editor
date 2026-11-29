@@ -11,7 +11,7 @@ import {
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, MIDSUMMER_DAY } from './plants.js';
+import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, LITTER, NEAR_M as TREE_NEAR_M, CANOPY_SHADE, MIDSUMMER_DAY } from './plants.js';
 
 // View settings (not physics). All chosen.
 export const DEFAULT_VERTICAL_EXAGGERATION = 2;  // x; chosen so 10 km of gentle relief reads in 3D
@@ -159,6 +159,7 @@ export class TerrainView {
     this.plantsOn = uniform(0);     // 1: ground coloured by the plant model's cover
     this.day = uniform(MIDSUMMER_DAY);   // day of the year, for the plants' colours (seasons in the storm mode)
     this.plants = null;
+    this.treesShown = uniform(0);   // 1 while the trees are drawn (the forest floor then shows under them)
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.mode = 'orbit';
@@ -317,7 +318,14 @@ export class TerrainView {
       // With plants: the cells' cover in each community's colour, over the bare ground.
       const m = mottle(vWorld.xz);
       const bareGround = mix(v3(BARE_EARTH), v3(ROCK_COLOUR), rockiness);
-      const withPlants = coverColour(vCoverA, vCoverW, bareGround, this.day, m).mul(float(1).add(m.mul(select(this.hazeOn.greaterThan(0.5), float(MOTTLE_3D), float(MOTTLE_MAP)))));
+      const canopy = coverColour(vCoverA, vCoverW, bareGround, this.day, m).mul(float(1).add(m.mul(select(this.hazeOn.greaterThan(0.5), float(MOTTLE_3D), float(MOTTLE_MAP)))));
+      // Where the trees are drawn, the ground under them is the forest floor (dark leaf litter); it
+      // turns back to the canopy's colour over the same distances the trees fade over, so the
+      // drawn trees and the ground beyond read as one forest.
+      const treeCover = clamp(vCoverA.x.add(vCoverA.y).add(vCoverA.w), 0, 1);
+      const shadedCanopy = canopy.mul(mix(float(1), float(CANOPY_SHADE), treeCover.mul(this.hazeOn)));
+      const underTrees = this.treesShown.mul(float(1).sub(smoothstep(TREE_NEAR_M[0], TREE_NEAR_M[1], vDrawn.sub(cameraPosition).length()))).mul(treeCover);
+      const withPlants = mix(shadedCanopy, v3(LITTER), underTrees.mul(0.9));
       const covered = select(this.plantsOn.greaterThan(0.5), withPlants, ground);
       const damp = covered.mul(float(1).sub(smoothstep(0.0005, 0.02, vWet).mul(0.25)));
       const tinted = mix(damp, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
@@ -496,6 +504,7 @@ export class TerrainView {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);
       this.plants.group.visible = show;
+      this.treesShown.value = show ? 1 : 0;
       if (show) this.plants.update(this.orbitControls.target, this.orbitCamera.position);
     }
   }
