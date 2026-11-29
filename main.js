@@ -138,6 +138,8 @@ async function start() {
     else throw new Error(`unknown landscape "${kind}"`);
     if (!range) { const h = await terrain.readHeights(); let lo = Infinity, hi = -Infinity; for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; } range = [lo, hi]; }
     view.setHeightRange(range[0], range[1]);
+    state.heightRange = range;
+    if (state.contours) { state.contours = contourInterval(); view.setContours(state.contours); }
     terrain.setLine(lineSettings);
     terrain.clearUndo();
     water.reset();
@@ -201,13 +203,20 @@ async function start() {
     const fps = state.frameMs > 0 ? Math.min(1000 / state.frameMs, 240) : 60;
     return erosion.yearsPerMinute(state.waterRunning ? state.waterSteps * C.WATER_DT_S : 0, fps);
   }
+  // Contour interval from the landscape's relief: a round number (1, 2, 2.5 or 5 x 10^k m) giving
+  // about MAP_CONTOUR_LINES lines across the height range; every fifth is an index line.
+  function contourInterval() {
+    const r = state.heightRange ?? [0, 100], raw = Math.max(r[1] - r[0], 1) / C.MAP_CONTOUR_LINES;
+    const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+    return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * p;
+  }
   // Cut/fill drawn at full colour at the 98th percentile of |change| (a probe of every 16th cell).
   async function updateCutFillScale() {
-    const z = await terrain.readChange(), a = [];
-    for (let k = 0; k < z.length; k += 16) a.push(Math.abs(z[k]));
-    a.sort((p, q) => p - q);
-    state.cutFillScale = Math.max(a[Math.floor(a.length * 0.98)] || 0, 0.01);
-    view.setCutFillScale(state.cutFillScale);
+    const z = await terrain.readChange(), cut = [], fill = [];
+    for (let k = 0; k < z.length; k += 16) { if (z[k] < 0) cut.push(-z[k]); else if (z[k] > 0) fill.push(z[k]); }
+    const p98 = (a) => { a.sort((p, q) => p - q); return Math.max(a[Math.floor(a.length * 0.98)] || 0, 0.01); };
+    state.cutFillScale = p98(cut); state.fillScale = p98(fill);
+    view.setCutFillScale(state.cutFillScale, state.fillScale);
     return state.cutFillScale;
   }
   function undo() { if (terrain.undoLast()) { state.sectionData = null; } }
@@ -353,7 +362,7 @@ async function start() {
       else if (a === 'image') saveImage();
       else if (a === 'video') toggleVideo();
       else if (a === 'orbit') orbitVideo();
-      else if (a === 'contours') { state.contours = state.contours ? 0 : C.MAP_CONTOUR_M; view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
+      else if (a === 'contours') { state.contours = state.contours ? 0 : contourInterval(); view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
     },
     keys: {
       ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
@@ -485,7 +494,8 @@ async function start() {
         : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
       ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
-    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${state.cutFillScale >= 1 ? state.cutFillScale.toFixed(1) : (state.cutFillScale * 100).toFixed(0) + ' c'}m</span> worn away (pink) or laid down (green)`);
+    const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
+    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink), <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
@@ -543,7 +553,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame, undo,
-    sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, orbitVideo: () => orbitVideo(),
+    sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },
   };

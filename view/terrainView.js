@@ -19,23 +19,29 @@ const AMBIENT = 0.30;                    // fraction of full light in shadow; ch
 // Ground cover until stage 2 brings real vegetation: a proxy from slope, soil and wetness, in the
 // colours of the forested Blue Ridge seen from the air in summer (all chosen). A later option is
 // the National Land Cover Database (NLCD) for real scenes (DECISIONS.md 30).
-const FOREST = [0.25, 0.34, 0.19];       // closed broadleaf forest on soil-covered slopes
-const MEADOW = [0.50, 0.53, 0.33];       // gentle valley floors and fields
-const ROCK = [0.50, 0.47, 0.42];         // exposed rock: thin soil or steep
+const FOREST = [0.18, 0.34, 0.21];       // deep blue-green       // closed broadleaf forest on soil-covered slopes
+const MEADOW = [0.66, 0.66, 0.44];       // lighter and yellower       // gentle valley floors and fields
+const ROCK = [0.64, 0.60, 0.54];         // warm grey         // exposed rock: thin soil or steep
 const BARE = [0.58, 0.47, 0.34];         // ground freshly worn away or laid down
 const MEADOW_SLOPE = [0.02, 0.2];        // m/m; meadow below the first, forest above the second
 const ROCK_SLOPE = [0.9, 1.4];           // m/m; rock grows in over this slope range
-const XERIC = [0.40, 0.42, 0.24];       // south-facing slopes: drier oak-pine, more olive (as on Blue Ridge slopes)       // m; rock shows as soil thins from the first to the second
+const XERIC = [0.36, 0.44, 0.24];       // south-facing slopes: drier oak-pine, more olive (as on Blue Ridge slopes)       // m; rock shows as soil thins from the first to the second
 const BARE_CHANGE_M = [0.05, 0.6];       // m; ground changed this much shows bare
 const AO_RADIUS_CELLS = 6;               // cells; scale of the curvature that darkens hollows; chosen
 const AO_STRENGTH = 8;                   // per (1/m) of curvature; chosen
-const HAZE_NEAR_M = 12000;              // m (drawn); haze starts here; chosen
-const HAZE_DISTANCE_M = 40000;           // m; aerial haze reaches 63 % at this distance (drawn heights); chosen
-const HAZE_MAX = 0.5;                    // most haze; chosen
-const HAZE_COLOUR = [0.36, 0.42, 0.52];  // a dusk-blue haze that sits on the dark page; chosen
-const MAP_BRIGHTEN = 1.25;               // the map view is drawn a little lighter, to read as a printed map; chosen
-const CUT_COLOUR = [1.0, 0.18, 0.58];    // the flume's cut-line pink, #ff2e93
-const FILL_COLOUR = [0.18, 0.80, 0.52];  // green, laid down
+const HAZE_NEAR_M = 5000;               // m (drawn); haze starts here; chosen
+const HAZE_DISTANCE_M = 12000;           // m; aerial haze reaches 63 % at this distance (drawn heights); chosen
+const HAZE_MAX = 0.42;                   // most haze; chosen
+const HAZE_COLOUR = [0.66, 0.70, 0.76];  // pale sky-blue aerial haze; chosen
+const MAP_PAPER = [0.95, 0.93, 0.87];    // the map view's ground is mixed toward a paper tone, to read as a printed topographic sheet; chosen
+const MAP_PAPER_MIX = 0.62;              // chosen
+// Cut and fill: a stepped diverging ramp after ColorBrewer PiYG (Brewer 2003), pale to strong, each
+// step darker so it reads in greyscale too; the strongest cut is the flume's pink, #ff2e93.
+const CUT_STEPS = [[0.97, 0.80, 0.89], [0.93, 0.55, 0.75], [1.0, 0.18, 0.58], [0.66, 0.02, 0.36]];
+const FILL_STEPS = [[0.85, 0.94, 0.75], [0.62, 0.84, 0.45], [0.36, 0.67, 0.22], [0.17, 0.45, 0.12]];
+const CUTFILL_STEP_AT = [0.15, 0.3, 0.55, 0.8];   // fractions of full scale where each step starts; below the first, neutral grey; chosen
+const CUTFILL_NEUTRAL = [0.80, 0.80, 0.78];      // light grey ground; chosen
+const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
 export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
@@ -64,7 +70,7 @@ const WATER_DEEP = [0.05, 0.16, 0.30];      // chosen
 const WATER_SKY = [0.58, 0.68, 0.80];       // reflected sky; chosen
 const WATER_FOAM = [0.86, 0.90, 0.92];      // chosen
 const WATER_DEEP_AT_M = 3;                  // m; chosen
-const WATER_EDGE_M = [0.002, 0.03];         // m; the shoreline fades in over this depth; chosen
+const WATER_EDGE_M = [0.005, 0.05];         // m; films thinner than this fade out in the water look, so channels read as the network (the depth overlay shows all); chosen
 const FOAM_SPEED = [1.2, 3.0];              // m/s; chosen
 const STREAK_LENGTH_M = 40;                 // m; spacing of streaks along the flow; chosen
 const STREAK_LANE_M = 8;                    // m; width of a streak lane; chosen
@@ -142,7 +148,8 @@ export class TerrainView {
     this.contours = uniform(0);     // m between contour lines; 0 = off
     this.hazeOn = uniform(1);
     this.time = uniform(0);         // s, for the water's moving streaks
-    this.cutFillScale = uniform(1); // m of change drawn at full cut/fill colour
+    this.cutFillScale = uniform(1); // m of cut drawn at full colour
+    this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.mode = 'orbit';
     this.raycaster = new Raycaster();
     this.mesh = null;
@@ -227,6 +234,12 @@ export class TerrainView {
     const x = i.mod(N), y = i.div(N);
     const h = H.element(i).add(Zc.element(i));       // the ground: height + change
     const vChange = varying(Zc.element(i), 'vTerrainChange');
+    // The change averaged over (2 r + 1)^2 cells, for the cut/fill colours only: cell-scale cut-fill
+    // alternation along banks otherwise shows as coloured halos.
+    let zsum = float(0);
+    const rr = CUTFILL_SMOOTH_CELLS;
+    for (let oy = -rr; oy <= rr; oy++) for (let ox = -rr; ox <= rr; ox++) zsum = zsum.add(Zc.element(at(x.add(ox), y.add(oy))));
+    const vChangeSmooth = varying(zsum.div((2 * rr + 1) ** 2), 'vTerrainChangeSmooth');
     const vSoil = varying(Ts.element(i), 'vTerrainSoil');
     const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
     const k = ex.div(2 * dx);
@@ -253,7 +266,15 @@ export class TerrainView {
       // Ambient occlusion from curvature: hollows and valley floors darker, spurs and ridges lighter.
       const ao = clamp(float(1).sub(vCurv.mul(AO_STRENGTH)), 0.72, 1.1);
       // Warm sun, cool shade (a sky-lit shadow side), as in a summer afternoon from the north-west.
-      const light = mix(vec3(0.62, 0.70, 0.86).mul(AMBIENT * 1.6), vec3(1.10, 1.02, 0.88), ndl).mul(ao);
+      // Sky light from above (bluish, by how much the ground faces up) plus the warm sun.
+      const sky = vec3(0.55, 0.64, 0.80).mul(n.y.mul(0.5).add(0.5)).mul(0.55);
+      const light3d = sky.add(vec3(1.25, 1.14, 0.98).mul(ndl)).mul(ao);
+      // Map: multi-directional oblique hillshade (Mark 1992): lights from the north-west, west,
+      // north and south-west, weighted 2:1:1:0.5, softer than one hard light.
+      const hs = (az, w) => { const a = az * Math.PI / 180, e = 45 * Math.PI / 180; return max(dot(n, vec3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))), 0).mul(w); };
+      const multi = hs(315, 2).add(hs(270, 1)).add(hs(0, 1)).add(hs(225, 0.5)).div(4.5);
+      const lightMap = vec3(multi.mul(0.62).add(0.52)).mul(ao.mul(0.4).add(0.6));
+      const light = select(this.hazeOn.greaterThan(0.5), light3d, lightMap);
       // Ground cover: meadow on gentle ground, forest on slopes, rock where soil is thin or steep,
       // bare earth where the ground has just been worn away or laid down; damp ground darker.
       const v3 = (a) => vec3(a[0], a[1], a[2]);
@@ -269,16 +290,31 @@ export class TerrainView {
       // scale from 1 cm to 10 m, over a pale neutral ground so the hillshade still reads.
       // Full colour at this.cutFillScale (set from the run: the 98th percentile of the change), a
       // square-root ramp so small changes show, and a pale neutral below a fiftieth of it.
-      const mag = smoothstep(0.02, 1, sqrt(abs(vChange).div(max(this.cutFillScale, 1e-4))));
-      const cutFill = mix(vec3(0.72, 0.72, 0.70), select(vChange.lessThan(0), v3(CUT_COLOUR), v3(FILL_COLOUR)), mag);
+      // Cut and fill each at full colour at their own 98th percentile (deposits are smaller than cuts).
+      const tcf = abs(vChangeSmooth).div(max(select(vChangeSmooth.lessThan(0), this.cutFillScale, this.fillScale), 1e-4));
+      const isCut = vChangeSmooth.lessThan(0);
+      let cutFill = v3(CUTFILL_NEUTRAL);
+      for (let k = 0; k < 4; k++) {
+        // Each step blends in over a short range at its start (crisp bands, no aliasing).
+        const on = smoothstep(CUTFILL_STEP_AT[k] * 0.9, CUTFILL_STEP_AT[k], tcf);
+        cutFill = mix(cutFill, select(isCut, v3(CUT_STEPS[k]), v3(FILL_STEPS[k])), on);
+      }
       const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
-      const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, tinted));
-      const lit = surface.mul(light).mul(select(this.hazeOn.greaterThan(0.5), float(1), float(MAP_BRIGHTEN))).toVar();
+      // The map is drawn on paper: its ground colour mixed toward MAP_PAPER.
+      const onPaper = mix(tinted, v3(MAP_PAPER), select(this.hazeOn.greaterThan(0.5), float(0), float(MAP_PAPER_MIX)));
+      const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper));
+      // Cut/fill keeps its colours clean: a softer light on it.
+      const lit = surface.mul(select(this.overlay.equal(3), light.mul(0.55).add(0.45), light)).toVar();
       // Contours on the map (every this.contours m; 0 = off): thin lines, darker every fifth.
       const ci = max(this.contours, 1e-3), hc = vWorld.y.div(ci);
-      const line = float(1).sub(smoothstep(0, fwidth(hc).mul(1.2), abs(fract(hc.sub(0.5)).sub(0.5))));
-      const major = float(1).sub(smoothstep(0, fwidth(hc).mul(1.6), abs(fract(hc.div(5).sub(0.5)).sub(0.5).mul(5))));
-      lit.assign(mix(lit, lit.mul(0.45), max(line.mul(0.55), major).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
+      // Distance to the nearest contour in screen pixels: |fract - 0.5| in contour units over fwidth.
+      const fw = max(fwidth(hc), 1e-6);
+      const dMinor = abs(fract(hc.add(0.5)).sub(0.5)).div(fw);
+      const dIndex = abs(fract(hc.div(5).add(0.5)).sub(0.5)).mul(5).div(fw);
+      const minorLine = float(1).sub(smoothstep(0.5, 1.0, dMinor)).mul(0.5);   // about 1 px
+      const indexLine = float(1).sub(smoothstep(0.8, 1.3, dIndex)).mul(0.85);  // about 1.6 px
+      const ink = vec3(0.36, 0.25, 0.16);
+      lit.assign(mix(lit, ink, max(minorLine, indexLine).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
       // Aerial haze with distance in the 3D view.
       const dist = vDrawn.sub(cameraPosition).length();
       const haze = float(1).sub(exp(max(dist.sub(HAZE_NEAR_M), 0).div(-HAZE_DISTANCE_M))).mul(HAZE_MAX).mul(this.hazeOn);
@@ -363,7 +399,7 @@ export class TerrainView {
   }
 
   setContours(intervalM) { this.contours.value = Math.max(0, intervalM); }
-  setCutFillScale(m) { this.cutFillScale.value = Math.max(1e-3, m); }
+  setCutFillScale(cut, fill = cut) { this.cutFillScale.value = Math.max(1e-3, cut); this.fillScale.value = Math.max(1e-3, fill); }
   // Metres of ground per CSS pixel in the map view (for the scale bar).
   mapMetresPerPixel(cssWidth) {
     const c = this.planCamera;

@@ -1,6 +1,6 @@
 # Stage 2 plan: ecology
 
-Draft for review. Stage 1 gave the watershed its ground, water, sediment, creep and two clocks
+Approved 2026-11-29 (Claude (hub), delegated by Brad), with the decisions at the end (DECISIONS.md 34-37). Stage 1 gave the watershed its ground, water, sediment, creep and two clocks
 (storms, long term). Stage 2 adds plants: where they grow, how they change, and what they do to
 the water and the ground. As in stage 1, everything lives on the GPU, every constant has a source
 or says "chosen", and each part ends with checks passing and a short report.
@@ -109,11 +109,18 @@ source exists), drawn so a student can read them in the guide.
 Fire, grazing and land use beyond clearing and planting; individual species; animals; climate
 change scenarios; groundwater beyond the soil-moisture bucket.
 
-## Decisions for review
+## Decisions (2026-11-29, Claude (hub), delegated by Brad)
 
-1. Four communities (forest, meadow, riparian, wetland), or more (e.g. split forest into cove
-   hardwoods and dry oak-pine)?
-2. Start real scenes from NLCD (today's cover) or from bare ground (what the model grows)?
-3. Plant drawing: simple stylised shapes (fast, in the family's diagram-like look) or more
-   realistic billboards or meshes?
-4. Seasons in the storm mode only, or also as a colour cycle in the long-term mode?
+1. Five communities: forest is split into cove (mesic) hardwoods and dry oak-pine / oak-hickory,
+   which the heat load index separates (Whittaker 1956). Everything above that says "forest"
+   means both.
+2. Real scenes start from NLCD by default, with a "start from bare ground" option; the agreement
+   check runs from bare ground.
+3. Plants are drawn as stylised shapes, made beautiful (soft shaded crowns, slight colour variation
+   per plant, canopy about 25-30 m, distant plants as cover colour); no photo billboards. At 2048,
+   fewer plants or cover colour only; frame time reported at both sizes.
+4. Seasons in the storm mode only; the long-term mode shows a fixed mid-summer state.
+5. Part 2's plot-study checks name the studies and the numbers compared (e.g. forest / bare runoff
+   and sediment ratios), with no tuning to pass.
+6. Part 5 adds a plant / clear brush with a community choice, and the time since disturbance as a
+   thin vegetation band on top of the section cut.

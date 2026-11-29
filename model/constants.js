@@ -199,5 +199,5 @@ export const GEN_VALLEY_BLEND_PASSES = 6;       // passes of 3 x 3 averaging of 
 export const GEN_NOISE = 'ridged';               // 'billow' (valleys along the noise's zero lines; alone it creased every hilltop), 'ridged' (valleys at its round peaks: round basins, the first choice) or 'mixed' (billow for the largest octaves, ridged for the rest: big round lobes). Ridged kept; landscapes grown by erosion are the real fix (DECISIONS.md 29); chosen
 export const GEN_BILLOW_OCTAVES = 2;             // largest octaves drawn as billow in 'mixed'; chosen
 // Look (phase D)
-export const MAP_CONTOUR_M = 20;                 // m between contour lines on the map (every fifth darker); chosen
+export const MAP_CONTOUR_LINES = 30;             // contour lines across the height range (interval rounded to 1, 2, 2.5 or 5 x 10^k m; every fifth an index line); chosen
 export const ORBIT_SECONDS = 24;                 // s for one turn of the orbit video; chosen

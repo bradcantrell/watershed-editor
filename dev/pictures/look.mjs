@@ -40,7 +40,7 @@ export async function run(page) {
     out.cutFillScale_m = await w.updateCutFillScale();
     out['doyles-cutfill-3d'] = await grab('orbit', 'cutfill');
     out['doyles-cutfill-map'] = await grab('plan', 'cutfill');
-    v.setContours(20);
+    v.setContours(w.contourInterval());
     out['doyles-map-contours'] = await grab('plan', 'water');
     v.setContours(0);
     W.restore(w);

@@ -250,3 +250,36 @@ while building inside an approved step and reported afterwards.
 - **Decision:** stills are 4096 px wide (map stills with a scale bar and north arrow drawn in); contour lines every 20 m on the map (every fifth darker) as a toggle; an "orbit video" button records one eased 24 s turn round the landscape as WebM.
 - **Who:** Claude (build).
 - **Revisit:** `IMAGE_WIDTH_PX`, `MAP_CONTOUR_M`, `ORBIT_SECONDS`; `view/mapFurniture.js`.
+
+### 33. Look, round 2 (after the hub's review)
+- **Date:** 2026-11-29
+- **Decision:** cut/fill as a stepped diverging ramp after ColorBrewer PiYG (Brewer 2003) with the flume's #ff2e93 as the strongest cut, each step darker (reads in greyscale), neutral light grey below 15 % of full scale, cut and fill each at full colour at their own 98th percentile, the change averaged over 3 x 3 cells for display only, and a softer light so colours stay clean. Map: a paper tone (62 % toward #f2eddd) with multi-directional oblique hillshade (Mark 1992; NW, W, N, SW weighted 2:1:1:0.5); contours as 1 px screen-space anti-aliased lines with 1.6 px index lines every fifth, interval chosen from relief (about 30 lines; 25 m with a 125 m index on Doyles). 3D: forest deep blue-green, meadow lighter and yellower, rock warm grey, sky plus sun light, aerial haze from 5 km. Water films under 5 mm fade out in the water look (shoreline 5-50 mm); the depth overlay still shows everything.
+- **Findings:** the green halos round cut features are real: deposits lie in strips one or two cells wide beside cut channels (averaging over 5 x 5 cells cancelled nearly all of them against the cut). The terraced bands on steep map slopes come from the DEM itself (contour-derived terracing in parts of 3DEP), not the shader.
+- **Alternatives:** a continuous ramp (saturated the slopes); 5 x 5 display smoothing (hid the deposits).
+- **Who:** Claude (hub), delegated by Brad (the review); Claude (build) for the values.
+- **Revisit:** constants at the top of `view/terrainView.js`; `MAP_CONTOUR_LINES`; `contourInterval` and `updateCutFillScale` in `main.js`.
+
+### 34. Stage 2: five plant communities
+- **Date:** 2026-11-29
+- **Decision:** forest split into cove (mesic) hardwoods and dry oak-pine / oak-hickory, plus meadow, riparian and wetland: five communities. The heat load index separates the two forests, the defining Blue Ridge pattern (Whittaker 1956).
+- **Alternatives:** four communities (one forest).
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `docs/STAGE-2-PLAN.md`.
+
+### 35. Stage 2: real scenes start from NLCD
+- **Date:** 2026-11-29
+- **Decision:** Doyles, Moormans and the overview start from the National Land Cover Database (today's cover) by default, with a "start from bare ground" option; the agreement check runs from bare ground.
+- **Alternatives:** bare ground only.
+- **Who:** Claude (hub), delegated by Brad.
+
+### 36. Stage 2: plants drawn, not generated
+- **Date:** 2026-11-29
+- **Decision:** stylised shapes in the family's diagram-like look, made beautiful: soft shaded crowns, slight colour variation per plant, true scale (canopy about 25-30 m), distant plants become cover colour only. No photo billboards (Brad's drawing-style rule: drawn, not generated). Must degrade gracefully at 2048 (fewer plants or cover colour only), with frame time reported at both sizes.
+- **Alternatives:** realistic meshes or billboards.
+- **Who:** Claude (hub), delegated by Brad.
+
+### 37. Stage 2: seasons in the storm mode only
+- **Date:** 2026-11-29
+- **Decision:** seasonal colour (green-up, autumn colour, bare winter) in the storm mode; the long-term mode shows a fixed mid-summer state so years do not strobe.
+- **Alternatives:** a colour cycle in the long-term mode.
+- **Who:** Claude (hub), delegated by Brad.
