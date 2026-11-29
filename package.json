@@ -1,0 +1,12 @@
+{
+  "name": "watershed-editor",
+  "private": true,
+  "type": "module",
+  "description": "Dev tooling only. The page itself has no build step.",
+  "scripts": {
+    "check": "node dev/harness.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

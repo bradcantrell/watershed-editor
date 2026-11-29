@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watershed Editor</title>
+  <link rel="icon" href="data:,">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three-0.187.0/three.webgpu.js",
+      "three/webgpu": "./vendor/three-0.187.0/three.webgpu.js",
+      "three/tsl": "./vendor/three-0.187.0/three.tsl.js",
+      "three/addons/": "./vendor/three-0.187.0/addons/"
+    }
+  }
+  </script>
+  <link rel="stylesheet" href="interface/style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="hud"></div>
+  <div id="help">Left drag: sculpt (or turn, with Look) &middot; Right drag: turn / pan &middot; Wheel: zoom &middot; V: 3D / map</div>
+  <div id="fatal" hidden></div>
+
+  <aside id="sidebar">
+    <div class="title">Watershed Editor</div>
+
+    <div class="sect-label">View</div>
+    <div class="ctrl-toggles" data-group="view">
+      <button data-value="orbit" class="tg-on" title="Look at the landscape in 3D (V)">3D</button>
+      <button data-value="plan" title="Look straight down, like a map (V)">Map</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="exag">Height &times;</label>
+      <input id="exag" type="range" min="1" max="6" step="0.5" value="2">
+      <span class="val" id="exag-val">2</span>
+    </div>
+    <div class="note">Heights are drawn taller than they are so gentle valleys show up. This changes only the picture.</div>
+
+    <div class="sect-label">Tools</div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="look" class="tg-on" title="Turn and move the view (1)">Look</button>
+      <button data-value="raise" title="Build the ground up (2)">Raise</button>
+      <button data-value="lower" title="Dig the ground down (3)">Lower</button>
+    </div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="smooth" title="Round off bumps and sharp edges (4)">Smooth</button>
+      <button data-value="flatten" title="Level the ground to the height where you started (5)">Flatten</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="radius">Size</label>
+      <input id="radius" type="range" min="30" max="2000" step="10" value="300">
+      <span class="val" id="radius-val">300 m</span>
+    </div>
+    <div class="ctrl-row">
+      <label for="strength">Strength</label>
+      <input id="strength" type="range" min="1" max="100" step="1" value="40">
+      <span class="val" id="strength-val">40 %</span>
+    </div>
+
+    <div class="sect-label">New landscape</div>
+    <div class="ctrl-toggles" data-group="start">
+      <button data-value="generated" title="Ridges and valleys draining to the south edge">Hills</button>
+      <button data-value="flat" title="A flat slab to sculpt from">Flat</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="seed">Seed</label>
+      <input id="seed" type="number" min="0" max="999999" step="1" value="1">
+      <label for="grid">Grid</label>
+      <select id="grid">
+        <option value="1024" selected>1024 (10 km)</option>
+        <option value="2048">2048 (20 km)</option>
+      </select>
+    </div>
+    <div class="note">Each cell is 10 m across. The same seed always makes the same hills.</div>
+
+    <div class="sect-label">Keys</div>
+    <div class="keys">
+      <div><b>1</b>&ndash;<b>5</b> Look, Raise, Lower, Smooth, Flatten</div>
+      <div><b>V</b> switch 3D / map</div>
+      <div><b>[</b> <b>]</b> brush smaller / bigger</div>
+      <div><b>,</b> <b>.</b> brush weaker / stronger</div>
+    </div>
+  </aside>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

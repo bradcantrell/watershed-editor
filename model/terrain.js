@@ -1,0 +1,285 @@
+// Terrain model: a height field in a GPU storage buffer, the kernels that
+// fill and sculpt it, and a GPU picker that finds where a ray meets it.
+// No DOM, no rendering. Heights are in metres; x and z are in metres with
+// cell (i, j) centred at ((i + 0.5) dx, (j + 0.5) dx). Row j runs along z,
+// and z = 0 is the north edge.
+
+import {
+  Fn, If, Loop, instancedArray, storage, uniform, instanceIndex,
+  int, uint, float, vec2, vec3, vec4,
+  floor, fract, mix, clamp, abs, pow, cos, exp, max, min, select,
+  atomicMin, atomicLoad, atomicStore, PI,
+} from 'three/tsl';
+import { Vector3 } from 'three';
+import * as C from './constants.js';
+
+const NO_HIT = 0xffffffff;
+
+export class Terrain {
+  constructor(renderer, size = C.DEFAULT_GRID_SIZE, cellSize = C.CELL_SIZE_M) {
+    if (!C.GRID_SIZES.includes(size)) throw new Error(`Terrain: grid size ${size} is not one of ${C.GRID_SIZES}`);
+    this.renderer = renderer;
+    this.size = size;
+    this.cellSize = cellSize;
+    this.extent = size * cellSize;          // m, side of the square
+    this.cellCount = size * size;
+
+    this.height = instancedArray(this.cellCount, 'float');
+    this.scratch = instancedArray(this.cellCount, 'float');
+    this.pick = instancedArray(1, 'vec4');            // xyz = hit point (m), w = 1 if hit
+    this.flattenTarget = instancedArray(1, 'float');  // m
+    this.firstHit = instancedArray(1, 'uint').toAtomic();
+
+    this.u = {
+      seed: uniform(C.DEFAULT_SEED, 'uint'),
+      flatHeight: uniform(C.FLAT_SLAB_HEIGHT_M),
+      rayOrigin: uniform(new Vector3()),
+      rayDir: uniform(new Vector3(0, -1, 0)),
+      rayStart: uniform(0),          // m along the ray where it enters the search box
+      rayEnd: uniform(0),            // m along the ray where it leaves
+      rayStep: uniform(C.PICK_STEP_CELLS * cellSize),
+      radius: uniform(C.BRUSH_DEFAULT_RADIUS_M),
+      raise: uniform(0),             // m added at the brush centre this step
+      relax: uniform(0),             // fraction (0..1) of the way to the smoothed / target height at the centre
+    };
+
+    this.brush = { radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH };
+    this._build();
+    this.renderer.compute(this.k.resetPick);
+  }
+
+  // ---- kernels -----------------------------------------------------------
+
+  _build() {
+    const N = this.size, dx = this.cellSize, total = this.cellCount, L = this.extent;
+    const H = this.height, S = this.scratch, u = this.u;
+    const wg = [C.WORKGROUP_SIZE];
+
+    const cellXY = (i) => ({ x: i.mod(N), y: i.div(N) });
+    const cellCentre = (x, y) => vec2(float(x).add(0.5), float(y).add(0.5)).mul(dx);
+    const at = (buf, x, y) => buf.element(clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1))));
+
+    // Bilinear height at a world position (m), clamped at the edges.
+    const sampleHeight = (p) => {
+      const g = p.div(dx).sub(0.5);
+      const g0 = floor(g), f = fract(g);
+      const x0 = int(g0.x), y0 = int(g0.y);
+      const a = at(H, x0, y0), b = at(H, x0.add(1), y0);
+      const c = at(H, x0, y0.add(1)), d = at(H, x0.add(1), y0.add(1));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    };
+    this._sampleHeight = sampleHeight;
+
+    // Brush weight: 1 at the centre, a cosine falloff, exactly 0 at and beyond the radius.
+    const hit = this.pick.element(0);
+    const brushWeight = (p) => {
+      const d = p.sub(hit.xz).length();
+      const w = cos(d.div(u.radius).mul(PI)).mul(0.5).add(0.5);
+      return select(d.lessThan(u.radius).and(hit.w.greaterThan(0.5)), w, float(0));
+    };
+
+    const perCell = (body) => Fn(() => {
+      const i = int(instanceIndex);
+      If(i.lessThan(total), () => body(i));
+    })().compute(total, wg);
+
+    // Integer hash (deterministic on every GPU) and value noise for the generated landscape.
+    const hash = (ix, iy, seed) => {
+      let h = uint(ix).mul(uint(0x8da6b343)).bitXor(uint(iy).mul(uint(0xd8163841))).bitXor(seed.mul(uint(0xcb1ab31f)));
+      h = h.bitXor(h.shiftRight(uint(13))).mul(uint(0x5bd1e995));
+      h = h.bitXor(h.shiftRight(uint(15)));
+      return float(h.shiftRight(uint(8))).mul(1 / 16777216);
+    };
+    const valueNoise = (p, seed) => {
+      const i = floor(p), f = fract(p);
+      const s = f.mul(f).mul(f.mul(-2).add(3));
+      const ix = int(i.x), iy = int(i.y);
+      const a = hash(ix, iy, seed), b = hash(ix.add(1), iy, seed);
+      const c = hash(ix, iy.add(1), seed), d = hash(ix.add(1), iy.add(1), seed);
+      return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+    };
+
+    this.k = {};
+
+    this.k.flat = perCell((i) => { H.element(i).assign(u.flatHeight); });
+
+    this.k.generate = perCell((i) => {
+      const { x, y } = cellXY(i);
+      const p = cellCentre(x, y);
+      const uu = p.x.div(L), vv = p.y.div(L);
+      // Ridged fractal noise: sharp crests, rounded valleys.
+      const q = p.div(C.GEN_NOISE_WAVELENGTH_M).add(vec2(37.1, 11.7));
+      let ridged = float(0), amp = 0.5, freq = 1, norm = 0;
+      for (let o = 0; o < C.GEN_OCTAVES; o++) {
+        const n = valueNoise(q.mul(freq).add(o * 17.3), u.seed.add(uint(o)));
+        const r = float(1).sub(abs(n.mul(2).sub(1)));
+        ridged = ridged.add(r.mul(r).mul(amp));
+        norm += amp; amp *= 0.5; freq *= 2;
+      }
+      ridged = ridged.div(norm);
+      const regional = float(C.GEN_REGIONAL_RISE_M).mul(float(1).sub(vv));            // rises to the north
+      const valley = float(C.GEN_VALLEY_WALL_M).mul(pow(abs(uu.mul(2).sub(1)), 1.5));  // central valley running north-south
+      const relief = float(C.GEN_RELIEF_M).mul(ridged).mul(float(1).sub(vv).mul(0.65).add(0.35));
+      H.element(i).assign(regional.add(valley).add(relief).add(C.GEN_BASE_HEIGHT_M));
+    });
+
+    // Raise (u.raise > 0) or lower (u.raise < 0).
+    this.k.raise = perCell((i) => {
+      const { x, y } = cellXY(i);
+      const w = brushWeight(cellCentre(x, y));
+      H.element(i).addAssign(w.mul(u.raise));
+    });
+
+    // Smooth: one pass relaxes each cell toward the mean of its 3x3 block (into scratch), then copies back.
+    this.k.smoothA = perCell((i) => {
+      const { x, y } = cellXY(i);
+      const w = brushWeight(cellCentre(x, y));
+      const sum = float(0).toVar();
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) sum.addAssign(at(H, x.add(ox), y.add(oy)));
+      const h = H.element(i);
+      S.element(i).assign(mix(h, sum.div(9), w.mul(u.relax)));
+    });
+    this.k.smoothB = perCell((i) => { H.element(i).assign(S.element(i)); });
+
+    // Flatten toward the height that was under the brush when the stroke started.
+    this.k.captureTarget = Fn(() => {
+      If(hit.w.greaterThan(0.5), () => { this.flattenTarget.element(0).assign(sampleHeight(hit.xz)); });
+    })().compute(1);
+    this.k.flatten = perCell((i) => {
+      const { x, y } = cellXY(i);
+      const w = brushWeight(cellCentre(x, y));
+      const h = H.element(i);
+      h.assign(mix(h, this.flattenTarget.element(0), w.mul(u.relax)));
+    });
+
+    // Picker. Many threads each test one sample along the ray; the earliest sample
+    // below the ground wins (atomicMin). One thread then refines by bisection.
+    const first = this.firstHit.element(0);
+    const below = (t) => {
+      const p = vec3(u.rayOrigin).add(vec3(u.rayDir).mul(t));
+      return p.y.lessThanEqual(sampleHeight(p.xz));
+    };
+    this.k.resetPick = Fn(() => { atomicStore(first, uint(NO_HIT)); })().compute(1);
+    this.k.pickMarch = Fn(() => {
+      const k = instanceIndex;
+      const t = u.rayStart.add(float(k).mul(u.rayStep));
+      If(t.lessThanEqual(u.rayEnd).and(below(t)), () => { atomicMin(first, k); });
+    })().compute(C.PICK_SAMPLES, wg);
+    this.k.pickRefine = Fn(() => {
+      const k = atomicLoad(first).toVar();
+      If(k.equal(uint(NO_HIT)), () => {
+        this.pick.element(0).assign(vec4(0, 0, 0, 0));
+      }).Else(() => {
+        const hi = u.rayStart.add(float(k).mul(u.rayStep)).toVar();
+        const lo = max(u.rayStart, hi.sub(u.rayStep)).toVar();
+        Loop(C.PICK_REFINE_STEPS, () => {
+          const mid = lo.add(hi).mul(0.5);
+          If(below(mid), () => { hi.assign(mid); }).Else(() => { lo.assign(mid); });
+        });
+        const p = vec3(u.rayOrigin).add(vec3(u.rayDir).mul(hi));
+        this.pick.element(0).assign(vec4(p.x, sampleHeight(p.xz), p.z, 1));
+      });
+      atomicStore(first, uint(NO_HIT));
+    })().compute(1);
+  }
+
+  // ---- starting terrain ----------------------------------------------------
+
+  makeFlat(height = C.FLAT_SLAB_HEIGHT_M) {
+    this.u.flatHeight.value = height;
+    this.renderer.compute(this.k.flat);
+  }
+
+  generate(seed = C.DEFAULT_SEED) {
+    this.u.seed.value = seed >>> 0;
+    this.renderer.compute(this.k.generate);
+  }
+
+  // ---- picking -------------------------------------------------------------
+
+  // Find where a ray (model space, metres) first meets the ground. The result
+  // stays on the GPU in this.pick; brushes and the view's cursor read it there.
+  pickRay(origin, direction) {
+    const d = direction.clone().normalize();
+    const [t0, t1] = rayBox(origin, d, this.extent, C.PICK_MIN_HEIGHT_M, C.PICK_MAX_HEIGHT_M);
+    this.u.rayOrigin.value.copy(origin);
+    this.u.rayDir.value.copy(d);
+    this.u.rayStart.value = Math.max(t0, 0);
+    this.u.rayEnd.value = t1;
+    this.renderer.compute([this.k.pickMarch, this.k.pickRefine]);
+  }
+
+  // ---- brushes ---------------------------------------------------------------
+
+  setBrush({ radius, strength }) {
+    if (radius !== undefined) this.brush.radius = Math.min(C.BRUSH_MAX_RADIUS_M, Math.max(C.BRUSH_MIN_RADIUS_M, radius));
+    if (strength !== undefined) this.brush.strength = Math.min(1, Math.max(0, strength));
+  }
+
+  // Call at the start of each stroke (flatten remembers the height under the brush).
+  beginStroke() { this.renderer.compute(this.k.captureTarget); }
+
+  // Apply one brush step of dt seconds at the last pick. mode: raise | lower | smooth | flatten.
+  applyBrush(mode, dt) {
+    dt = Math.min(Math.max(dt, 0), C.BRUSH_MAX_STEP_S);
+    const s = this.brush.strength, u = this.u;
+    u.radius.value = this.brush.radius;
+    if (mode === 'raise' || mode === 'lower') {
+      u.raise.value = (mode === 'raise' ? 1 : -1) * s * C.BRUSH_MAX_RAISE_RATE_M_PER_S * dt;
+      this.renderer.compute(this.k.raise);
+    } else if (mode === 'smooth') {
+      // Split the relaxation over several passes so wide brushes smooth more than one cell deep.
+      u.relax.value = 1 - Math.exp(-s * C.BRUSH_MAX_SMOOTH_RATE_PER_S * dt / C.BRUSH_SMOOTH_PASSES);
+      const passes = [];
+      for (let n = 0; n < C.BRUSH_SMOOTH_PASSES; n++) passes.push(this.k.smoothA, this.k.smoothB);
+      this.renderer.compute(passes);
+    } else if (mode === 'flatten') {
+      u.relax.value = 1 - Math.exp(-s * C.BRUSH_MAX_FLATTEN_RATE_PER_S * dt);
+      this.renderer.compute(this.k.flatten);
+    } else {
+      throw new Error(`Terrain: unknown brush mode "${mode}"`);
+    }
+  }
+
+  // ---- readback (checks, probes, saving only) ----------------------------------
+
+  async readHeights() {
+    return new Float32Array(await this.renderer.getArrayBufferAsync(this.height.value));
+  }
+  async readPick() {
+    const a = new Float32Array(await this.renderer.getArrayBufferAsync(this.pick.value));
+    return { x: a[0], y: a[1], z: a[2], hit: a[3] > 0.5 };
+  }
+  async readFlattenTarget() {
+    return new Float32Array(await this.renderer.getArrayBufferAsync(this.flattenTarget.value))[0];
+  }
+  // Upload heights from the CPU (scenes, checks).
+  setHeights(array) {
+    if (array.length !== this.cellCount) throw new Error(`Terrain.setHeights: expected ${this.cellCount} values, got ${array.length}`);
+    const attr = this.height.value;
+    attr.array.set(array);
+    attr.needsUpdate = true;
+  }
+
+  // A read-only view of the height buffer for vertex shaders.
+  heightReadOnly() { return storage(this.height.value, 'float', this.cellCount).toReadOnly(); }
+  pickReadOnly() { return storage(this.pick.value, 'vec4', 1).toReadOnly(); }
+
+  dispose() {
+    for (const n of [this.height, this.scratch, this.pick, this.flattenTarget, this.firstHit]) n.value.dispose?.();
+    for (const k of Object.values(this.k)) k.dispose?.();
+  }
+}
+
+// Ray against the box [0, L] x [yMin, yMax] x [0, L]; returns [tEnter, tExit] (tExit < tEnter if missed).
+export function rayBox(o, d, L, yMin, yMax) {
+  let t0 = -Infinity, t1 = Infinity;
+  const slab = (oc, dc, lo, hi) => {
+    if (Math.abs(dc) < 1e-12) { if (oc < lo || oc > hi) { t0 = Infinity; t1 = -Infinity; } return; }
+    let a = (lo - oc) / dc, b = (hi - oc) / dc;
+    if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+  };
+  slab(o.x, d.x, 0, L); slab(o.y, d.y, yMin, yMax); slab(o.z, d.z, 0, L);
+  return [t0, t1];
+}
