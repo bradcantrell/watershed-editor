@@ -31,7 +31,7 @@ export async function run(page) {
     const a = await read();
     const clocks = [water.time, e.years];
     const files = await w.sceneFiles();
-    const blob = w.makeZip(files);
+    const blob = await w.makeZip(files);
     // Start somewhere else, then open the file.
     await w.newLandscape({ kind: 'flat' });
     sb.setParam('infiltration', 6.8, true);

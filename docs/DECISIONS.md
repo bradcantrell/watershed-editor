@@ -417,7 +417,8 @@ while building inside an approved step and reported afterwards.
 - **Decision:** two fixes to the whole-map look.
   - Aerial haze starts 1 km beyond the point the camera looks at (it started 5 km from the camera, and the default camera stands 10-14 km from Doyles, so most of the land was hazed 30-40 %).
   - The canvas draws without three.js's sRGB output conversion. The colours in the shaders are authored as display values, and every look since phase D was judged (and accepted) on stills read back from render targets, which three.js leaves unconverted; the screen alone was converted, so what people saw was paler and greyer than every picture reviewed. Now the screen is the stills. Hex colours (background, spring markers) are set as display values too.
-- **Alternatives:** convert the stills to sRGB instead (tried: they then matched the screen, but the screen was the washed look; every palette would have needed redoing in linear light).
+- **This is a deliberate colour-management choice:** the palettes are tuned as display values, and the lighting is computed in that same (display) space, not in linear light. It is simple and it keeps every accepted look as it was; the price is lighting that is not physically linear (a lit colour is brighter in display terms than a linear workflow would make it).
+- **Alternatives:** convert the stills to sRGB instead (tried: they then matched the screen, but the screen was the washed look). A proper linear workflow, with every palette converted to linear values, lighting in linear light and sRGB output, is the cleaner way and is logged as a possible future clean-up (it means re-tuning and re-judging every palette).
 - **Who:** Claude (build); the haze change confirmed by Claude (hub).
 - **Revisit:** `HAZE_BEYOND_TARGET_M` and `hazeStart` in `view/terrainView.js`; `outputColorSpace` in `main.js`.
 
@@ -434,4 +435,11 @@ while building inside an approved step and reported afterwards.
 - **Who:** Claude (hub) asked for both before part 6; Claude (build).
 - **Revisit:** `sceneFiles`, `openScene`, `undo` in `main.js`; `Ecology.readState`, `setState`, `saveUndo`, `undoLast`.
 - **Also:** the drawn trees' community pick is now weighted by crown area times height (decision 50 weighted by area only), so mixed cove and oak-pine cells show each in its cover share from an angle too (check 42: 12.1 levels, was 14.5 and 15.4 after decision 57).
+
+### 59. Calibrating the forests' soil need against NLCD (part 6, open item 17)
+- **Date:** 2026-11-29
+- **Decision:** cove hardwoods now reach full suitability on 0.3 m of soil (was 0.5; they start at 0.05, was 0.1). Calibrated on Doyles River only, from bare ground after 100 years, on NLCD's natural classes; tested once on Moormans River, held out. Where the model missed NLCD forest the soil averaged 0.33 m on moderate slopes (0.56), against 1.1 m where it hit: moist, thin-soiled slopes fell between cove (needing deep soil) and oak-pine (falling off on moist ground) and went to meadow. Four variants scored on Doyles (agreement, woody hit rate, cove share): as it was 94.3 %, 95.1 %, 13.1 %; cove on thinner soil 95.9 %, 96.7 %, 14.5 %; oak-pine on moister ground 95.5 %, 96.2 %, 7.9 %; both 96.4 %, 97.1 %, 8.9 %. Chosen: cove on thinner soil. "Both" scores 0.4 points higher only by letting oak-pine take the moist slopes from cove, which NLCD cannot judge (it does not tell the two forests apart) and which would flatten the north-south pattern. Held out, Moormans goes from 93.2 % to 94.8 % agreement (woody hit rate 94.3 % to 95.9 %, kappa 0.019 to 0.029). Kappa stays near 0 on both: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 % on Doyles) are still not placed where NLCD has them.
+- **Alternatives:** the steepness limit (`ECO_STEEP_SLOPE`): the misses were on moderate slopes, so it was not the cause; meadow's best suitability.
+- **Who:** Claude (build), as Claude (hub) asked (Moormans held out).
+- **Revisit:** `ECO_SOIL_COVE_M`; check 44 (its numbers move with this).
 

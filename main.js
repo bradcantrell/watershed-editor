@@ -353,9 +353,9 @@ async function start() {
       { name: 'soil-water.f32', data: plants.bucket }, { name: 'plant-record.f32', data: plants.env },
       ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : [])];
   }
-  async function saveScene() { download(makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
+  async function saveScene() { download(await makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
   async function openScene(buffer) {
-    const files = readZip(buffer);
+    const files = await readZip(buffer);
     const need = (n) => { const f = files.get(n); if (!f) throw new Error(`scene file has no ${n}`); return f; };
     const scene = JSON.parse(new TextDecoder().decode(need('scene.json')));
     if (scene.format !== SCENE_FORMAT) throw new Error(`not a Watershed Editor scene (format "${scene.format}")`);

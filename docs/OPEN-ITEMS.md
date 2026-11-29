@@ -19,11 +19,12 @@ M (a part-day), L (a part of its own).
 | 13 | Saturation excess has no lateral subsurface flow between cells (TOPMODEL's deficit stands in for it). | decision 44 | A subsurface flow solver, if a later stage needs return flow and baseflow. | L |
 | 14 | Plot-study sources: no verified eastern-US forest against bare plot study; Maetens et al. 2012's per-land-use tables (paywalled); Chow 1959's floodplain n values used from memory. | check 40, decision 43 | Library access, then tighten check 40's bounds. | S (with access) |
 | 15 | Frame time at 2048 x 2048: about 20-21 ms (no limit set; 16 ms at 1024). Most of it is the terrain mesh and water at four times the cells. | checks 07, 42 | Draw the 2048 terrain at half resolution (one vertex per 2 x 2 cells), keep the simulation at full. | M |
-| 17 | The model against NLCD (check 44): from bare ground it agrees less than calling everything forest (82 % against 86 %, kappa about 0); on natural ground it puts meadow and bare rock on thin soils where NLCD has forest. | check 44, decision 53 | Revisit the soil and steepness limits on forest (`ECO_SOIL_PLANTS_M`, `ECO_STEEP_SLOPE`) against NLCD, as a calibration with its own held-out scene (Moormans). | M |
-| 20 | Scene files are large: about 71 MB at 1024 x 1024 with the plants (entries stored, not compressed). | check 32 | Deflate the entries with the browser's CompressionStream (zip method 8). | S |
+| 17 | The model against NLCD (check 44): after part 6's calibration (decision 59) it agrees with NLCD on about 96 % of natural ground on Doyles and 95 % on Moormans (held out), but kappa stays near 0: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 %) are not placed where NLCD has them. | check 44, decision 59 | Places that stay open naturally (balds, rock outcrops, beaver meadows) need processes the model lacks (fire, grazing history, very thin soil over rock); revisit if a later stage adds them. | M |
 
 ## Done
 
+- Scene files deflated (was 20): about 71 MB to 21 MB at 1024 x 1024 with the plants, still bit for bit (check 32).
+- A still and the screen match (check 47), so colour management cannot drift silently again (decision 56).
 - Plant state in scene files (was 18) and undo for the plant brush (was 19): decision 58, checks 32 and 46.
 - Whole-map view olive and muddy (was 1): haze measured from the camera's target, and the screen drawn as the stills (it was paler than every picture reviewed); decision 56 (part 5 follow-up).
 - Land use kept (was 16): managed and natural land, set from NLCD and by the plant brush; decision 54, check 46 (part 5).
