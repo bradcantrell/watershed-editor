@@ -22,7 +22,7 @@
 //    disturbance (the ground moving, or deep flooding) removes cover.
 
 import { storage } from 'three/tsl';
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep, mix } from 'three/tsl';
 import { Vector4 } from 'three';
 import * as C from './constants.js';
 
@@ -38,7 +38,8 @@ export class Ecology {
     this.env = instancedArray(n, 'vec4');            // x: years since disturbance, y: ground at the last update (m), z: wetland suitability, w: topographic wetness index
     this.bucket = instancedArray(n, 'vec2');         // x: soil water (m), y: the water model's infiltration ledger at the last update (m)
     this.ledger = instancedArray(n, 'vec4');         // m of water: x in (infiltration), y evapotranspiration, z drainage
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), twiMean: uniform(C.ECO_TWI_RANGE[0]), setA: uniform(new Vector4()), setW: uniform(0) };
+    this.landuse = instancedArray(n, 'float');       // 0: natural; 1 + f: managed, kept as meadow at share f (the rest bare)
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), twiMean: uniform(C.ECO_TWI_RANGE[0]), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     this.years = 0;
     this._build();
@@ -84,8 +85,8 @@ export class Ecology {
 
     // 3-4. Suitability, and years since disturbance.
     const lat = C.ECO_LATITUDE_DEG * Math.PI / 180;
-    this.k.env = perCell((i, x, y) => {
-      const g = ground(i);
+    // Slope (m/m) and the heat load scaled 0 (cool) .. 1 (hot) at a cell.
+    const slopeHeat = (x, y) => {
       const gx = ground(idx(x.add(1), y)).sub(ground(idx(x.sub(1), y))).div(2 * dx);
       const gz = ground(idx(x, y.add(1))).sub(ground(idx(x, y.sub(1)))).div(2 * dx);
       const slope = sqrt(gx.mul(gx).add(gz.mul(gz)));
@@ -96,7 +97,11 @@ export class Ecology {
       const folded = abs(float(Math.PI).sub(abs(aspect.sub(5 * Math.PI / 4))));   // McCune and Keon's folded aspect about north-east
       const hli = exp(float(-1.467).add(cos(S1).mul(1.582 * Math.cos(lat))).sub(cos(folded).mul(sin(S1)).mul(1.5 * Math.sin(lat)))
         .sub(sin(S1).mul(0.262 * Math.sin(lat))).add(sin(folded).mul(sin(S1)).mul(0.607)));
-      const heat = clamp(hli.sub(C.ECO_HLI_RANGE[0]).div(C.ECO_HLI_RANGE[1] - C.ECO_HLI_RANGE[0]), 0, 1);   // 0 cool, 1 hot
+      return { slope, heat: clamp(hli.sub(C.ECO_HLI_RANGE[0]).div(C.ECO_HLI_RANGE[1] - C.ECO_HLI_RANGE[0]), 0, 1) };
+    };
+    this.k.env = perCell((i, x, y) => {
+      const g = ground(i);
+      const { slope, heat } = slopeHeat(x, y);
       const e = E.element(i).toVar();
       const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], e.w);
       const wet = clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
@@ -165,6 +170,10 @@ export class Ecology {
       na = select(flooded, na.mul(exp(vec4(F[0], F[1], F[2], F[3]).mul(dt.negate()))), na);
       nw = select(flooded, nw.mul(exp(dt.mul(-F[4]))), nw);
 
+      // Managed land is kept as meadow at its share (grazed, mown or tilled): no succession.
+      const lu = this.landuse.element(i).toVar(), managed = lu.greaterThan(0.5);
+      na = select(managed, vec4(0, 0, lu.sub(1), 0), na);
+      nw = select(managed, float(0), nw);
       this.cover[1 - s].element(i).assign(na);
       this.coverW[1 - s].element(i).assign(nw);
       E.element(i).x.assign(max(since, 0));
@@ -201,6 +210,38 @@ export class Ecology {
       SF.element(i).assign(select(on, vec4(ksat, mean(C.ECO_N_SHEET), mean(C.ECO_N_DEEP), tauc), vec4(1, n0, n0, 1)));
       this.longTerm.kMult.element(i).assign(select(on, mean(C.ECO_LT_KSED_MULT), float(1)));
     });
+    // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
+    // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps
+    // as pasture (managed meadow), 3 lets go wild (natural, cover unchanged). Clearing and planting
+    // count as disturbance (years since back to 0).
+    const pick = t.pick.element(0), tu = t.u;
+    this.k.brush = perCell((i, x, y) => {
+      const d = vec2(float(x).add(0.5), float(y).add(0.5)).mul(dx).sub(pick.xz).length();
+      const wgt = select(d.lessThan(tu.radius).and(pick.w.greaterThan(0.5)), cos(d.div(tu.radius).mul(Math.PI)).mul(0.5).add(0.5), float(0)).toVar();
+      const m = u.brushMode, q = u.brushQ;
+      const a = this.cover[0].element(i).toVar(), cwv = this.coverW[0].element(i).toVar();
+      const onehot = vec4(select(q.equal(0), float(1), float(0)), select(q.equal(1), float(1), float(0)), select(q.equal(2), float(1), float(0)), select(q.equal(3), float(1), float(0)));
+      const targetA = select(m.equal(0), onehot, select(m.equal(1), vec4(0), select(m.equal(2), vec4(0, 0, 1, 0), a)));
+      const targetW = select(m.equal(0), select(q.equal(4), float(1), float(0)), select(m.equal(3), cwv, float(0)));
+      const f = wgt.mul(u.brushAmount);
+      this.cover[0].element(i).assign(mix(a, targetA, f));
+      this.coverW[0].element(i).assign(mix(cwv, targetW, f));
+      const setLand = wgt.greaterThan(C.ECO_BRUSH_LANDUSE_AT);
+      this.landuse.element(i).assign(select(setLand, select(m.equal(2), float(2), float(0)), this.landuse.element(i)));
+      E.element(i).x.assign(select(setLand.and(m.lessThan(2)), float(0), E.element(i).x));
+    });
+    // 8. For the plant overlays (drawn by the view): x best-suited community + its suitability x 0.99
+    // (index in the whole part; -1 if none suits), y soil-moisture bucket fullness, z heat load 0..1,
+    // w land use (0 natural, 1 + f managed).
+    this.overlayData = instancedArray(total, 'vec4');
+    this.k.overlay = perCell((i, x, y) => {
+      const st = S.element(i), sw = E.element(i).z;
+      const m = max(max(max(st.x, st.y), max(st.z, st.w)), sw);
+      const best = select(m.lessThan(0.05), float(-1), select(st.x.equal(m), float(0), select(st.y.equal(m), float(1), select(st.z.equal(m), float(2), select(st.w.equal(m), float(3), float(4))))));
+      this.overlayData.element(i).assign(vec4(best.add(m.mul(0.99)), clamp(B.element(i).x.div(C.ECO_BUCKET_M), 0, 1), slopeHeat(x, y).heat, this.landuse.element(i)));
+    });
+    this.k.clearLanduse = perCell((i) => { this.landuse.element(i).assign(0); });
+    this.k.touchLanduse = Fn(() => { this.suit.element(0).x.assign(this.landuse.element(0)); })().compute(1);
     this.k.touchCover = Fn(() => { this.suit.element(0).assign(this.cover[0].element(0).add(vec4(this.coverW[0].element(0)))); })().compute(1);
     this.k.setCover = perCell((i) => { this.cover[0].element(i).assign(u.setA); this.coverW[0].element(i).assign(u.setW); });
     this.k.bare = [0, 1].map((s) => perCell((i) => { this.cover[s].element(i).assign(vec4(0)); this.coverW[s].element(i).assign(0); }));
@@ -255,7 +296,32 @@ export class Ecology {
     this.years = 0;
   }
 
-  reset() { this.renderer.compute(this.k.reset); this.years = 0; }
+  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); this.years = 0; }
+
+  // Land use from NLCD class codes (ECO_MANAGED_MEADOW): managed where listed, natural elsewhere.
+  setLanduseFromLandcover(codes) {
+    const n = this.terrain.cellCount;
+    if (codes.length !== n) throw new Error(`Ecology.setLanduseFromLandcover: ${codes.length} classes for ${n} cells`);
+    const L = this.landuse.value, a = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const f = C.ECO_MANAGED_MEADOW[codes[i]]; a[i] = f === undefined ? 0 : 1 + f; }
+    L.array.set(a); L.needsUpdate = true;
+    this.renderer.compute([this.k.touchLanduse, this.k.env]);
+  }
+  // One step of the plant brush, dt seconds. mode: 'plant' (with community 0-4), 'clear', 'pasture', 'wild'.
+  applyBrush(mode, community, dt) {
+    const modes = { plant: 0, clear: 1, pasture: 2, wild: 3 };
+    if (!(mode in modes)) throw new Error(`Ecology: unknown brush mode "${mode}"`);
+    if (this.side !== 0) throw new Error('Ecology.applyBrush: cover is not in buffer 0');
+    this.u.brushMode.value = modes[mode];
+    this.u.brushQ.value = community ?? 0;
+    this.u.brushAmount.value = 1 - Math.exp(-this.terrain.brush.strength * C.ECO_BRUSH_RATE * Math.max(0, Math.min(dt, C.BRUSH_MAX_STEP_S)));
+    this.terrain.u.radius.value = this.terrain.brush.radius;
+    this.renderer.compute([this.k.brush, this.k.effects]);
+  }
+  readLanduse() { return this._read(this.landuse); }
+  // Refresh the plant overlays' data (once a frame while one is shown).
+  updateOverlay() { this.renderer.compute(this.k.overlay); }
+  overlayNode() { return storage(this.overlayData.value, 'vec4', this.terrain.cellCount).toReadOnly(); }
   // Flow routing for the wetness index (the long-term mode's sweeps), then the index itself.
   async refreshWetness() {
     this.u.runoff.value = this.longTerm.u.runoff.value = this.longTerm.erosion.annualRainfallMm * 1e-3;
@@ -299,5 +365,5 @@ export class Ecology {
   readBucket() { return this._read(this.bucket); }
   readLedger() { return this._read(this.ledger); }
 
-  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger]) b.value.dispose?.(); }
+  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData]) b.value.dispose?.(); }
 }

@@ -20,9 +20,11 @@ M (a part-day), L (a part of its own).
 | 13 | Saturation excess has no lateral subsurface flow between cells (TOPMODEL's deficit stands in for it). | decision 44 | A subsurface flow solver, if a later stage needs return flow and baseflow. | L |
 | 14 | Plot-study sources: no verified eastern-US forest against bare plot study; Maetens et al. 2012's per-land-use tables (paywalled); Chow 1959's floodplain n values used from memory. | check 40, decision 43 | Library access, then tighten check 40's bounds. | S (with access) |
 | 15 | Frame time at 2048 x 2048: about 20-21 ms (no limit set; 16 ms at 1024). Most of it is the terrain mesh and water at four times the cells. | checks 07, 42 | Draw the 2048 terrain at half resolution (one vertex per 2 x 2 cells), keep the simulation at full. | M |
-| 16 | Land use is not kept: in the long-term mode (and long storm runs) NLCD's pasture grows back to forest within about 75 years, since the model knows only clearing and planting. | part 4 | A land-use mask (keep as pasture / mown) the plants respect, set from NLCD and by the part 5 brush. | M |
 | 17 | The model against NLCD (check 44): from bare ground it agrees less than calling everything forest (82 % against 86 %, kappa about 0); on natural ground it puts meadow and bare rock on thin soils where NLCD has forest. | check 44, decision 53 | Revisit the soil and steepness limits on forest (`ECO_SOIL_PLANTS_M`, `ECO_STEEP_SLOPE`) against NLCD, as a calibration with its own held-out scene (Moormans). | M |
+| 18 | The plant state (cover, land use, soil moisture) is not saved in scene files: an opened scene starts its plants again from the land cover or suitability. | `saveScene` / `openScene` in `main.js` | Save the cover, wetland, land use and bucket buffers in the .zip (like the water). | S |
+| 19 | The plant brush has no undo (undo covers the ground only). | part 5 | Snapshot the cover and land use at the start of a plant stroke, as the terrain's undo does. | S |
 
 ## Done
 
+- Land use kept (was 16): managed and natural land, set from NLCD and by the plant brush; decision 54, check 46 (part 5).
 - Long-term erodibility by cover (was 9; decision 46): a bounded multiplier on K_sed, decision 51, check 45 (part 4).

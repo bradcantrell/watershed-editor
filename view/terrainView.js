@@ -8,10 +8,10 @@ import {
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
-  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4,
+  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, LITTER, NEAR_M as TREE_NEAR_M, CANOPY_SHADE, MIDSUMMER_DAY } from './plants.js';
+import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, LITTER, NEAR_M as TREE_NEAR_M, CANOPY_SHADE, MIDSUMMER_DAY, SUMMER, COMMUNITY_NAMES } from './plants.js';
 
 // View settings (not physics). All chosen.
 export const DEFAULT_VERTICAL_EXAGGERATION = 2;  // x; chosen so 10 km of gentle relief reads in 3D
@@ -48,10 +48,16 @@ const CUTFILL_NEUTRAL = [0.80, 0.80, 0.78];      // light grey ground; chosen
 // gradients, not hard cell edges (the data is not changed).
 const COVER_BLEND_CELLS = 2;
 const MOTTLE_3D = 0.12, MOTTLE_MAP = 0.04;   // canopy texture: fraction of brightness; chosen
+const COVER_WARP_CELLS = 1.6;                // the cover is sampled at a noise-jittered spot up to this many cells away, so NLCD's 30 m blocks show as ragged field edges, not soft squares (display only); chosen
+const COVER_WARP_SCALE_CELLS = 6;            // the jitter's scale; chosen
+// Plant overlays' colours; chosen.
+const MOIST_RAMP = [[0.86, 0.76, 0.55], [0.55, 0.72, 0.62], [0.16, 0.36, 0.72]];   // dry tan, damp sage, wet blue
+const HEAT_RAMP = [[0.24, 0.42, 0.74], [0.86, 0.84, 0.78], [0.90, 0.48, 0.18]];    // cool, middling, hot
+const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.32], developed: [0.62, 0.60, 0.60] };
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse'];   // 5-8: plant overlays (stage 2 part 5)
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
@@ -276,11 +282,14 @@ export class TerrainView {
     const vDrawn = varying(vec3(px, h.mul(ex), pz), 'vTerrainDrawn');   // drawn position, for haze
     const eco = this.ecology?.drawNodes();
     let cA = vec4(0), cW = float(0);
+    const warp = (o) => int(floor(mx_noise_float(vec3(float(x).div(COVER_WARP_SCALE_CELLS), o, float(y).div(COVER_WARP_SCALE_CELLS))).mul(COVER_WARP_CELLS).add(0.5)));
+    const warpX = warp(0.37), warpY = warp(5.11);
+    const vPlantOv = varying(eco ? this.ecology.overlayNode().element(i) : vec4(0), 'vTerrainPlantOverlay');
     if (eco) {
       const B = COVER_BLEND_CELLS;
       for (const oy of [-1, 0, 1]) for (const ox of [-1, 0, 1]) {
         const wgt = (2 - Math.abs(ox)) * (2 - Math.abs(oy)) / 16;
-        const k = at(x.add(ox * B), y.add(oy * B));
+        const k = at(x.add(ox * B).add(warpX), y.add(oy * B).add(warpY));
         cA = cA.add(eco.cover.element(k).mul(wgt)); cW = cW.add(eco.wetland.element(k).mul(wgt));
       }
     }
@@ -347,9 +356,20 @@ export class TerrainView {
       const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
       // The map is drawn on paper: its ground colour mixed toward MAP_PAPER.
       const onPaper = mix(tinted, v3(MAP_PAPER), select(this.hazeOn.greaterThan(0.5), float(0), select(this.plantsOn.greaterThan(0.5), float(MAP_PAPER_MIX_PLANTS), float(MAP_PAPER_MIX))));
-      const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper));
+      // Plant overlays: what suits best (its community's colour, paler where it suits less), soil
+      // water, heat load, land use (managed land hatched).
+      const ov = vPlantOv, bestIdx = floor(ov.x), bestSuit = fract(ov.x).div(0.99);
+      const commCol = select(bestIdx.equal(0), v3(SUMMER[0]), select(bestIdx.equal(1), v3(SUMMER[1]), select(bestIdx.equal(2), v3(SUMMER[2]), select(bestIdx.equal(3), v3(SUMMER[3]), v3(SUMMER[4])))));
+      const suitsCol = select(bestIdx.lessThan(0), v3(BARE_EARTH), mix(v3([0.85, 0.84, 0.80]), commCol, smoothstep(0.1, 0.9, bestSuit)));
+      const ramp3 = (r, t) => mix(mix(v3(r[0]), v3(r[1]), smoothstep(0, 0.5, t)), v3(r[2]), smoothstep(0.5, 1, t));
+      const moistCol = ramp3(MOIST_RAMP, ov.y), heatCol = ramp3(HEAT_RAMP, ov.z);
+      const managed = ov.w.greaterThan(0.5), developed = managed.and(ov.w.lessThan(1.5));
+      const hatch = smoothstep(0.35, 0.5, abs(fract(vWorld.x.add(vWorld.z).div(60)).sub(0.5)));   // 60 m diagonal stripes
+      const landCol = select(managed, mix(select(developed, v3(LANDUSE_COLOURS.developed), v3(LANDUSE_COLOURS.managed)), v3([0.97, 0.95, 0.90]), hatch.mul(0.35)), v3(LANDUSE_COLOURS.natural));
+      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, landCol)));
+      const surface = select(this.overlay.greaterThan(4), plantOverlay, select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper)));
       // Cut/fill keeps its colours clean: a softer light on it.
-      const lit = surface.mul(select(this.overlay.equal(3), light.mul(0.55).add(0.45), light)).toVar();
+      const lit = surface.mul(select(this.overlay.equal(3).or(this.overlay.greaterThan(4)), light.mul(0.55).add(0.45), light)).toVar();
       // Contours on the map (every this.contours m; 0 = off): thin lines, darker every fifth.
       const ci = max(this.contours, 1e-3), hc = vWorld.y.div(ci);
       // Distance to the nearest contour in screen pixels: |fract - 0.5| in contour units over fwidth.
@@ -489,8 +509,13 @@ export class TerrainView {
 
   // The map's cover legend (null when plant cover is not drawn on the map).
   mapLegend() {
-    if (this.plantsOn.value < 0.5 || this.overlay.value > 2) return null;
-    return legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS);
+    const k = this.overlay.value;
+    if (k === 5) return { title: 'suits best', entries: [...COMMUNITY_NAMES.map((name, q) => ({ name, rgb: SUMMER[q] })), { name: 'nothing suits', rgb: BARE_EARTH }] };
+    if (k === 6) return { title: 'soil water', entries: [{ name: 'dry', rgb: MOIST_RAMP[0] }, { name: 'damp', rgb: MOIST_RAMP[1] }, { name: 'full', rgb: MOIST_RAMP[2] }] };
+    if (k === 7) return { title: 'sun and heat', entries: [{ name: 'cool (north-east)', rgb: HEAT_RAMP[0] }, { name: 'middling', rgb: HEAT_RAMP[1] }, { name: 'hot (south-west)', rgb: HEAT_RAMP[2] }] };
+    if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
+    if (this.plantsOn.value < 0.5 || k > 2) return null;
+    return { title: 'plant cover', entries: legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS) };
   }
   setDayOfYear(d) { this.day.value = ((d % 365) + 365) % 365; }
   render() {
@@ -500,6 +525,7 @@ export class TerrainView {
   }
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
   _preparePlants() {
+    if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
     if (this.plants) {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);

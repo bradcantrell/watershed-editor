@@ -285,3 +285,11 @@ export const ECO_NLCD_COVER = {
 // beyond what a landscape-evolution erodibility can carry with a stable step. Chosen.
 export const ECO_LT_KSED_MULT = [1, 1, 3, 1, 1, 10];
 
+// Land use (stage 2 part 5; decision 54): each cell is natural (plants grow as the model says) or
+// managed (kept as meadow at a set share, the rest bare: grazed or mown pasture, hay, crops, lawns;
+// developed land kept mostly bare). Set from NLCD at load: the meadow share kept, per class; classes
+// not listed are natural. Chosen (from ECO_NLCD_COVER's meadow shares).
+export const ECO_MANAGED_MEADOW = { 21: 0.8, 22: 0.4, 23: 0.15, 24: 0, 81: 1, 82: 0.9 };
+export const ECO_BRUSH_RATE = 6;                 // per s at full strength: how fast the plant brush brings cover to its target (an exponential approach); chosen
+export const ECO_BRUSH_LANDUSE_AT = 0.3;         // brush weight above which the brush sets the land use; chosen
+

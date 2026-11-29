@@ -58,6 +58,31 @@ export const GUIDE_STEPS = [
 <p>The rates were set to match how fast the Blue Ridge is really wearing down, measured from rare atoms that cosmic rays make in quartz.</p>`,
   },
   {
+    id: 'plants', target: ['[data-value="suits"]', '[data-value="moisture"]', '[data-value="heat"]'], title: 'where plants grow',
+    text: `<p>Five kinds of plant cover grow here. Cove hardwoods are the tall tulip poplars, basswood and hemlock of cool, moist hollows. Oak and pine hold the drier, sunnier slopes. Meadow is grasses and wildflowers, streamside woods are sycamore, alder and willow, and wetland is sedges and cattail on soaked ground.</p>
+<p>Each place suits some of them better than others. Water gathers in hollows and on valley floors, and slopes that face south and west get the hot afternoon sun and dry out. <b>suits best</b> shows which kind each place suits, and <b>soil water</b> and <b>sun</b> show why.</p>`,
+  },
+  {
+    id: 'succession', target: '[data-group="plantStart"]', title: 'plants come back',
+    text: `<p>Bare ground does not stay bare. Grasses and wildflowers cover it in a few years, then trees seed in and shade them out, and after about a century it is forest again. Ecologists call this succession.</p>
+<p>Start from <b>bare ground</b> to watch it happen, or from <b>natural</b> to see what would grow here without people. <b>today</b> starts from the land cover mapped from satellites in 2021, with its fields and pasture.</p>`,
+  },
+  {
+    id: 'feedbacks', target: '#infil', title: 'plants change the water',
+    text: `<p>Forest soil is loose and full of roots and old leaves, and it soaks up rain about eight times faster than a grazed pasture. Under forest most storms sink in, and streams run mostly from the valley floors and hollows, where the soil is already full of water.</p>
+<p>Roots also hold the ground, and leaves and stems slow the water down. Water has to push much harder to wear away a forested slope than bare soil. Clear a slope and the same storm sends more water off it, faster, and takes the soil with it.</p>`,
+  },
+  {
+    id: 'landuse', target: ['[data-group="plantBrush"]', '[data-value="landuse"]'], title: 'planting, clearing and pasture',
+    text: `<p>The <b>plant brush</b> paints plants. <b>plant</b> sets out the kind you choose, and <b>clear</b> strips the ground bare, so plants come back on their own. Pasture stays pasture only while it is grazed or mown. <b>keep as pasture</b> marks land that people keep open, and <b>let go wild</b> stops that, so forest can return.</p>
+<p><b>land use</b> shows which land is kept open and which is natural. In the section cut a band over the ground shows the plants, taller where they have been growing longer.</p>`,
+  },
+  {
+    id: 'seasons', target: '#season', title: 'seasons',
+    text: `<p>The forest changes through the year. Leaves come out in April, the hills are deep green in summer, the colour peaks in late October and the branches are bare from November. Pines and hemlock stay green, and pasture turns from green to straw in late summer.</p>
+<p><b>season</b> sets the time of year in the storm view. The long term view always shows midsummer.</p>`,
+  },
+  {
     id: 'hollows', target: null, title: 'why the hollows are filled',
     text: `<p>A height map has small hollows that are not really there. Some are errors in the survey, others are bridges that hide the river beneath them. Water would get stuck in them.</p>
 <p>So before you start, each hollow is cut through to lower ground where a short, shallow cut will do, and the rest are filled to their brim, like a lake. Then rain can always reach an edge.</p>`,

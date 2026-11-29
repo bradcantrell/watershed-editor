@@ -27,13 +27,13 @@ export const COMMUNITY_NAMES = ['cove hardwoods', 'oak-pine', 'meadow', 'streams
 export const SUMMER = [
   [0.08, 0.25, 0.21],   // cove: deep cool blue-green (tulip poplar, basswood, buckeye, hemlock)
   [0.43, 0.45, 0.28],   // oak-pine: warm, light olive (chestnut, white and red oak, pines)
-  [0.74, 0.69, 0.44],   // meadow: straw (summer grasses in seed)
+  [0.60, 0.63, 0.35],   // meadow: green-gold grass in July
   [0.30, 0.48, 0.22],   // riparian: fresh green (sycamore, alder, willow)
   [0.30, 0.44, 0.40],   // wetland: grey teal (sedges, rushes, cattail), with ochre flecks
 ];
 const SPRING = [[0.36, 0.52, 0.28], [0.50, 0.56, 0.31], [0.56, 0.64, 0.34], [0.44, 0.62, 0.29], [0.38, 0.54, 0.40]];
 // Autumn: muted rust, ochre, bronze and olive; each crown (or patch of ground) between two.
-const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.66, 0.57, 0.38], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, straw, ochre, ochre
+const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.70, 0.62, 0.40], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, straw, ochre, ochre
 const AUTUMN_B = [[0.50, 0.37, 0.19], [0.46, 0.40, 0.22], [0.60, 0.50, 0.34], [0.46, 0.44, 0.24], [0.52, 0.46, 0.30]];   // bronze, olive-bronze, ...
 const WINTER = [[0.40, 0.35, 0.32], [0.46, 0.40, 0.34], [0.64, 0.58, 0.44], [0.52, 0.46, 0.40], [0.60, 0.51, 0.38]];
 export const EVERGREEN = [0.12, 0.24, 0.18];        // hemlock and pine crowns, all year
@@ -41,6 +41,8 @@ export const EVERGREEN_SHARE = [0.15, 0.3, 0, 0, 0];   // share of evergreens: h
 export const WETLAND_OCHRE = [0.62, 0.53, 0.30];
 export const BARE_EARTH = [0.56, 0.42, 0.29];       // warm brown
 export const ROCK = [0.64, 0.60, 0.54];
+export const MEADOW_STRAW = [0.74, 0.69, 0.44];    // meadow in late summer: straw (grasses in seed)
+const LATE_SUMMER = [215, 245];                     // days over which meadow goes from green-gold to straw; chosen
 export const LITTER = [0.22, 0.16, 0.11];           // dark brown leaf litter on the forest floor
 const VALUE_SPREAD = 0.16;                          // crowns and patches vary this much in value (fraction); chosen
 // Scattered bright crowns in autumn (trees only): red maple, sourwood, scarlet oak; yellow hickory,
@@ -68,7 +70,9 @@ export function communityColour(q, day, v = float(0), bright = null) {
   const aut = autumnWeight(day);
   let autumn = mix(v3(AUTUMN_A[q]), v3(AUTUMN_B[q]), v.mul(0.5).add(0.5));
   if (bright) autumn = select(bright.greaterThan(1 - AUTUMN_RED_SHARE), v3(AUTUMN_RED), select(bright.lessThan(AUTUMN_YELLOW_SHARE), v3(AUTUMN_YELLOW), autumn));
-  const leafy = mix(mix(v3(SUMMER[q]), v3(SPRING[q]), fresh), autumn, aut);
+  let summer = v3(SUMMER[q]);
+  if (q === 2) summer = mix(summer, v3(MEADOW_STRAW), smoothstep(LATE_SUMMER[0], LATE_SUMMER[1], day));   // grasses go to straw from mid August
+  const leafy = mix(mix(summer, v3(SPRING[q]), fresh), autumn, aut);
   return mix(mix(v3(WINTER[q]), leafy, leafOn), v3(EVERGREEN), EVERGREEN_SHARE[q]).mul(float(1).add(v.mul(VALUE_SPREAD)));
 }
 
@@ -90,7 +94,8 @@ export function communityColourCPU(q, day) {
   const leafOn = ss(GREEN_UP[0], GREEN_UP[1], day) * (1 - ss(LEAF_FALL[0], LEAF_FALL[1], day));
   const fresh = ss(FRESH[0], FRESH[1], day) * (1 - ss(FRESH[2], FRESH[3], day));
   const aut = ss(AUTUMN_DAYS[0], AUTUMN_DAYS[1], day) * (1 - ss(AUTUMN_DAYS[2], AUTUMN_DAYS[3], day));
-  const leafy = lerp(lerp(SUMMER[q], SPRING[q], fresh), lerp(AUTUMN_A[q], AUTUMN_B[q], 0.5), aut);
+  const summer = q === 2 ? lerp(SUMMER[q], MEADOW_STRAW, ss(LATE_SUMMER[0], LATE_SUMMER[1], day)) : SUMMER[q];
+  const leafy = lerp(lerp(summer, SPRING[q], fresh), lerp(AUTUMN_A[q], AUTUMN_B[q], 0.5), aut);
   return lerp(lerp(WINTER[q], leafy, leafOn), EVERGREEN, EVERGREEN_SHARE[q]);
 }
 // Legend entries for the map: name and colour as drawn on the map (mixed toward its paper).

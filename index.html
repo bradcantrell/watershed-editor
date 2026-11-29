@@ -182,6 +182,40 @@
       <input id="annualRain" data-param="annualRain" type="number" min="100" max="4000" step="10" value="1100">
     </div>
 
+    <div class="sect-label">plants</div>
+    <div class="ctrl-row"><label>start the plants from</label></div>
+    <div class="ctrl-toggles" data-group="plantStart">
+      <button data-value="nlcd" title="Today's land cover (the National Land Cover Database, 2021), with its fields and pasture kept as they are">today</button>
+      <button data-value="suitability" title="What would grow here without people: each place's best-suited community, grown for a century">natural</button>
+      <button data-value="bare" title="Bare ground: watch plants come back, meadow first, then forest">bare ground</button>
+    </div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="plants" title="Paint plants with the brush below (P)">plant brush</button>
+    </div>
+    <div class="ctrl-toggles" data-group="plantBrush">
+      <button data-value="plant" class="tg-on" title="Plant the community chosen below">plant</button>
+      <button data-value="clear" title="Clear the ground bare; plants come back on their own">clear</button>
+      <button data-value="pasture" title="Keep as pasture: grazed or mown, it stays meadow and never grows into forest">keep as pasture</button>
+      <button data-value="wild" title="Let it go wild: no more grazing or mowing, so forest can come back">let go wild</button>
+    </div>
+    <div class="ctrl-toggles" data-group="plantKind">
+      <button data-value="cove" title="Cove hardwoods: tall tulip poplar, basswood and hemlock of cool, moist hollows">cove</button>
+      <button data-value="oak" class="tg-on" title="Oak and pine of drier, sunnier slopes">oak-pine</button>
+      <button data-value="meadow" title="Grasses and wildflowers">meadow</button>
+      <button data-value="riparian" title="Streamside woods: sycamore, alder, willow">streamside</button>
+      <button data-value="wetland" title="Sedges, rushes and cattail of soaked ground">wetland</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="season">season <span class="val" id="season-val">July</span></label>
+      <input id="season" data-param="season" type="range" min="1" max="12" step="0.25" value="7">
+    </div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="suits" title="The plant community that suits each place best (paler where it suits less)">suits best</button>
+      <button data-value="moisture" title="How much water the soil holds for plants">soil water</button>
+      <button data-value="heat" title="How much sun and heat the ground gets: cool north-east slopes against hot south-west ones">sun</button>
+      <button data-value="landuse" title="Land kept as pasture or built on, and natural land">land use</button>
+    </div>
+
     <div class="sect-label">scene</div>
     <div class="btns">
       <button data-action="undo" title="Undo the last change to the ground (ctrl+Z)">undo</button>

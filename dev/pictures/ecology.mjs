@@ -43,6 +43,39 @@ export async function run(page) {
       drawMapFurniture(g, 1920, 1080, v.mapMetresPerPixel(cw) * cw / 1920, 1.4, v.mapLegend());
       out.shots['doyles-map'] = c.toDataURL('image/png');
     }
+    // Plant overlays (map, with their legends), and pasture in July against September.
+    {
+      const { drawMapFurniture } = await import('/view/mapFurniture.js');
+      for (const ovn of ['suits', 'moisture', 'heat', 'landuse']) {
+        w.setView('plan'); v.setOverlay(ovn); v.setCursorVisible(false);
+        const px = await v.renderToPixels(1920, 1080);
+        const c = document.createElement('canvas'); c.width = 1920; c.height = 1080;
+        const g = c.getContext('2d');
+        g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), 1920, 1080), 0, 0);
+        const cw = w.renderer.domElement.getBoundingClientRect().width;
+        drawMapFurniture(g, 1920, 1080, v.mapMetresPerPixel(cw) * cw / 1920, 1.4, v.mapLegend());
+        out.shots[`doyles-overlay-${ovn}`] = c.toDataURL('image/png');
+      }
+      v.setOverlay('water');
+      w.setSeasonDay(250); out.shots['doyles-3d-september'] = await grab('orbit'); w.setSeasonDay(196);
+    }
+    // Section cut across Browns Cove with its vegetation band.
+    {
+      const t = w.terrain, L = t.extent, N = t.size, dx = t.cellSize;
+      const lu = await w.ecology.readLanduse();
+      let row = -1; for (let j = Math.floor(N * 0.4); j < N * 0.8 && row < 0; j++) { let m = 0; for (let i = 0; i < N; i++) if (lu[j * N + i] >= 1) m++; if (m > N * 0.2) row = j; }
+      const z = (Math.max(row, N / 2) + 0.5) * dx;
+      const pickAt = (x, zz) => { const o = v.orbitCamera.position.clone().set(x, 1e5, zz); t.pickRay(o, o.clone().set(0, -1, 0)); };
+      pickAt(L * 0.15, z); t.lineBegin(); pickAt(L * 0.85, z); w.section.sample();
+      const data = await w.section.read();
+      const { SectionView } = await import('/view/sectionView.js');
+      const cv = document.createElement('canvas');
+      cv.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:320px;';
+      document.body.appendChild(cv);
+      new SectionView(cv).draw(data, v.exaggeration.value);
+      out.shots['doyles-section-band'] = cv.toDataURL('image/png');
+      cv.remove();
+    }
     // Close up: the camera 1.2 km from a point on the valley side, looking across it.
     const close = async (tx, tz, az, tag) => {
       w.setView('orbit');

@@ -3,6 +3,14 @@
 // (pink band above today's ground) and laid down (green band below it). The ground line is the
 // flume's pink cut line.
 
+import { SUMMER, BARE_EARTH } from './plants.js';
+
+// Vegetation band over the ground line (stage 2 part 5): its colour the dominant community (bare
+// earth where nothing grows; managed land gold, hatched), its height the years since the ground was
+// last disturbed, on a log scale to a century (young growth thin, old forest full height).
+const VEG_BAND_PX = 12;      // CSS px at full height; chosen
+const VEG_FULL_YEARS = 100;  // years since disturbance drawn at full height; chosen
+const MANAGED_GOLD = 'rgb(230,190,82)';
 const SOIL_DRAW_MAX = 50;   // soil drawn at most this many times thicker than it is; chosen
 function maxSoil(a, S) { let m = 0; for (let k = 0; k < S; k++) m = Math.max(m, a[4 * k + 1]); return m; }
 const PINK = '#ff2e93', CYAN = 'rgba(0,229,255,0.85)', GREEN = 'rgba(62,207,142,0.85)';
@@ -52,6 +60,23 @@ export class SectionView {
     g.beginPath();
     for (let k = 0; k < S; k++) if (a[4 * k + 2] > 0.01) { g.rect(X(k) - 0.5, Y(water(k)), (W - pad.l - pad.r) / (S - 1) + 1, Y(ground(k)) - Y(water(k))); }
     g.fillStyle = 'rgba(0,229,255,0.35)'; g.fill();
+    // Vegetation band (plants' age and kind) above the ground line.
+    if (data.veg) {
+      const v = data.veg, bw = (W - pad.l - pad.r) / (S - 1);
+      const rgb = (c) => `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
+      for (let k = 0; k < S; k++) {
+        const since = v[4 * k], land = v[4 * k + 1], dom = v[4 * k + 2], tot = v[4 * k + 3];
+        const managed = land >= 0.5;
+        const age = managed ? 0.35 : Math.min(1, Math.log10(1 + Math.max(0, since)) / Math.log10(1 + VEG_FULL_YEARS));
+        const h = (dom < 0 && !managed ? 0.15 : Math.max(0.2, age)) * VEG_BAND_PX * dpr;
+        g.fillStyle = managed ? MANAGED_GOLD : dom < 0 ? rgb(BARE_EARTH) : rgb(SUMMER[Math.round(dom)]);
+        g.globalAlpha = managed ? 0.95 : 0.35 + 0.6 * Math.min(1, tot);
+        const y0 = Y(ground(k)) - 1.5 * dpr;
+        g.fillRect(X(k) - bw / 2, y0 - h, bw + 0.5, h);
+        if (managed && k % 3 === 0) { g.globalAlpha = 0.9; g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(X(k), y0 - h, 1 * dpr, h); }
+      }
+      g.globalAlpha = 1;
+    }
     // Rock top (thin white) and the ground: the pink cut line.
     path(rock); g.strokeStyle = 'rgba(255,255,255,0.32)'; g.lineWidth = 1 * dpr; g.stroke();
     path(ground); g.strokeStyle = PINK; g.lineWidth = 1.75 * dpr; g.stroke();
@@ -70,6 +95,7 @@ export class SectionView {
     g.fillStyle = CYAN; g.fillText('water', pad.l + 120 * dpr, 13 * dpr);
     g.fillStyle = 'rgba(255,46,147,0.9)'; g.fillText('worn away', pad.l + 180 * dpr, 13 * dpr);
     g.fillStyle = GREEN; g.fillText('laid down', pad.l + 270 * dpr, 13 * dpr);
+    if (data.veg) { g.fillStyle = 'rgba(160,200,140,0.9)'; g.fillText('plants (taller: older)', pad.l + 360 * dpr, 13 * dpr); g.fillStyle = MANAGED_GOLD; g.fillText('kept as pasture', pad.l + 540 * dpr, 13 * dpr); }
     g.fillStyle = 'rgba(255,255,255,0.35)';
     g.fillText(soilScale > 1.05 ? `soil drawn ${Math.round(soilScale)}x thicker` : '', W - pad.r - 190 * dpr, 13 * dpr);
   }

@@ -22,11 +22,13 @@ import { makeZip, readZip } from './interface/zip.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
 const LINE_TOOLS = new Set(['wall', 'channel']);
-const STROKE_TOOLS = new Set([...SCULPT_TOOLS, ...LINE_TOOLS, 'rain', 'section']);
-const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring']);
+const STROKE_TOOLS = new Set([...SCULPT_TOOLS, ...LINE_TOOLS, 'rain', 'section', 'plants']);
+const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring', 'plants']);
 const PICK_TOOLS = new Set([...CURSOR_TOOLS, ...LINE_TOOLS, 'section']);
 const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'wall', 'channel', 'rain', 'spring'];   // keys 1-9
-const TOOLS = [...TOOL_KEYS, 'section'];
+const TOOLS = [...TOOL_KEYS, 'section', 'plants'];
+const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];   // the plant brush's communities, in the model's order
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const SCENES = {   // the landscape menu's real places (tools/rivanna_*.py)
   doyles: 'scenes/rivanna-doyles/scene.json',
   moormans: 'scenes/rivanna-moormans/scene.json',
@@ -45,6 +47,7 @@ async function start() {
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
+    plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
   };
 
@@ -141,6 +144,7 @@ async function start() {
       longTerm = new LongTerm(renderer, terrain, erosion, water);
       section = new Section(renderer, terrain, water);
       ecology = new Ecology(renderer, terrain, water, longTerm);
+      section.attachEcology(ecology);
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -174,16 +178,22 @@ async function start() {
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
-    const start = plants ?? (loaded?.landcover ? 'nlcd' : 'suitability');
-    if (start === 'nlcd') {
-      if (!loaded?.landcover) throw new Error('newLandscape: this landscape has no land cover to start the plants from');
-      await ecology.startFromLandcover(loaded.landcover);
-    } else if (start === 'bare' || start === 'suitability') ecology.start({ bare: start === 'bare' });
-    else throw new Error(`newLandscape: unknown plant start "${start}"`);
-    state.plantStart = start;
     state.landcover = loaded?.landcover ?? null;
+    await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
     state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind) };
+  }
+
+  // Start the plants again on the same ground: 'nlcd' (today's cover and land use, scenes with land
+  // cover), 'suitability' (natural: each place's best-suited community) or 'bare'.
+  async function startPlants(start, { fresh = false } = {}) {
+    if (!['nlcd', 'suitability', 'bare'].includes(start)) throw new Error(`unknown plant start "${start}"`);
+    if (start === 'nlcd' && !state.landcover) throw new Error('this landscape has no land cover map: start the plants as natural or from bare ground');
+    if (!fresh) { ecology.reset(); await ecology.refreshWetness(); }
+    if (start === 'nlcd') { await ecology.startFromLandcover(state.landcover); ecology.setLanduseFromLandcover(state.landcover); }
+    else ecology.start({ bare: start === 'bare' });
+    state.plantStart = start;
+    sidebar?.show('plantStart', start);
   }
 
   function setTool(t) {
@@ -361,6 +371,9 @@ async function start() {
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
       else if (group === 'groundMode') setGroundMode(v);
+      else if (group === 'plantBrush') { state.plantBrush = v; if (state.tool !== 'plants') setTool('plants'); }
+      else if (group === 'plantKind') { state.plantKind = v; state.plantBrush = 'plant'; sidebar.show('plantBrush', 'plant'); if (state.tool !== 'plants') setTool('plants'); }
+      else if (group === 'plantStart') startPlants(v).catch((e) => { sidebar.showFatal(String(e.message || e)); });
       else if (group === 'start') {
         const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
         p.catch((e) => sidebar.showFatal(String(e.message || e)));
@@ -380,6 +393,7 @@ async function start() {
       else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
       else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
       else if (name === 'speedup') { erosionSettings.speedup = v; applyErosionLaw(); showSpeed(); }
+      else if (name === 'season') { setSeasonDay((v - 0.5) * 365 / 12); sidebar.showText('season', MONTHS[Math.round(v) - 1] ?? ''); }
       else if (name === 'annualRain') { erosionSettings.annualRainMm = v; erosion.setAnnualRainfall(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
@@ -397,6 +411,7 @@ async function start() {
     keys: {
       ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
       x: () => setTool('section'),
+      p: () => setTool('plants'),
       v: () => setView(view.mode === 'plan' ? 'orbit' : 'plan'),
       t: () => setRain(!waterSettings.rainOn),
       l: () => setGroundMode(state.groundMode === 'longterm' ? 'storm' : 'longterm'),
@@ -413,6 +428,7 @@ async function start() {
       '.': () => setBrush({ strength: terrain.brush.strength + 0.1 }),
     },
   });
+  sidebar.showText('season', MONTHS[6]);
   const guide = new Guide(document, GUIDE_STEPS);
   document.getElementById('guide-btn').addEventListener('click', () => guide.toggle());
   document.getElementById('open-file').addEventListener('change', async (e) => {
@@ -458,6 +474,7 @@ async function start() {
         else if (LINE_TOOLS.has(state.tool)) terrain.lineStep(state.tool);
         else if (state.tool === 'rain') water.paintRain(dt);
         else if (state.tool === 'section') section.sample();
+        else if (state.tool === 'plants') ecology.applyBrush(state.plantBrush, PLANT_KINDS.indexOf(state.plantKind), dt);
       }
     }
     if (state.waterRunning) {

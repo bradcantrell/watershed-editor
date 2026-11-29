@@ -29,14 +29,15 @@ export function drawMapFurniture(ctx, w, h, metresPerPixel, scale = 1, legend = 
   ctx.beginPath(); ctx.moveTo(ax, ay - 4 * s); ctx.lineTo(ax + 7 * s, ay + 18 * s); ctx.lineTo(ax, ay + 13 * s); ctx.lineTo(ax - 7 * s, ay + 18 * s); ctx.closePath(); ctx.fill();
   ctx.fillText('N', ax - 4 * s, ay + 34 * s);
   // Plant cover legend, bottom right: a swatch per community as drawn on the map.
-  if (legend?.length) {
-    const row = 18 * s, pad = 10 * s, sw = 22 * s, bw = 196 * s, bh = pad * 2 + row * (legend.length + 1);
+  const entries = legend?.entries ?? legend;
+  if (entries?.length) {
+    const row = 18 * s, pad = 10 * s, sw = 22 * s, bw = 196 * s, bh = pad * 2 + row * (entries.length + 1);
     const bx = w - bw - 16 * s, by = h - bh - 16 * s;
     ctx.fillStyle = 'rgba(8,8,16,0.62)';
     ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.fillText('plant cover', bx + pad, by + pad + 12 * s);
-    legend.forEach((e, k) => {
+    ctx.fillText(legend.title ?? 'plant cover', bx + pad, by + pad + 12 * s);
+    entries.forEach((e, k) => {
       const y = by + pad + row * (k + 1);
       ctx.fillStyle = `rgb(${e.rgb.map((c) => Math.round(Math.min(1, c) * 255)).join(',')})`;
       ctx.fillRect(bx + pad, y + 3 * s, sw, 12 * s);
