@@ -342,4 +342,12 @@ while building inside an approved step and reported afterwards.
 - **Date:** 2026-11-29
 - **Decision:** not yet. The plan has K_sed and creep vary with cover in the long-term mode (Istanbulluoglu and Bras 2005), but the long-term K was fitted to Doyles's measured rates under its forest, and scaling it by the USLE cover factor would make bare soil about 900 times more erodible: the long-term sub-step is set by the largest K, so every run would slow by that factor. Needs a per-cell stable step or a verified source for a gentler law; revisit with part 4 (NLCD brings pasture, where this matters most).
 - **Alternatives:** a cap on the multiplier (an unsourced fudge).
-- **Who:** Claude (build); to confirm with Claude (hub).
+- **Who:** Claude (build); confirmed by Claude (hub), delegated by Brad: revisit in part 4 with a bounded cover multiplier on K (bare up to about 10 times forest, cited or chosen) and a per-cell or implicit stable step, rather than raw USLE C ratios; log the alternatives then.
+
+### 47. No rain-splash detachment (a known gap)
+- **Date:** 2026-11-29
+- **Decision:** the erosion model detaches soil only by flowing water (excess shear); raindrop splash is not modelled. Under forest and meadow, sheet flow stays below the critical shear, so the plots in check 40 lose no soil at all, and their soil-loss ratios to bare ground (0) sit below the USLE cover factors (forest 0.0001-0.001, pasture 0.003-0.013), which include splash. The check asserts those as upper bounds and says why.
+- **Alternatives:** a splash term (rate from rain intensity, reduced by canopy and litter cover; e.g. the forms reviewed by Gyssels et al. 2005), for a later stage.
+- **Who:** Claude (build); the caveat kept at Claude (hub)'s request.
+- **Revisit:** check 40; `model/erosion.js`.
+

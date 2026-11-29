@@ -107,7 +107,8 @@ source exists), drawn so a student can read them in the guide.
 ## Not in stage 2
 
 Fire, grazing and land use beyond clearing and planting; individual species; animals; climate
-change scenarios; groundwater beyond the soil-moisture bucket.
+change scenarios; groundwater beyond the soil-moisture bucket (and TOPMODEL's saturation deficit,
+part 2); rain-splash detachment (decision 47).
 
 ## Decisions (2026-11-29, Claude (hub), delegated by Brad)
 
