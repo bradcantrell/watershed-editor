@@ -199,7 +199,9 @@ export class Ecology {
       const on = this.u.act.greaterThan(0.5);
       const n0 = C.MANNING_N_S_PER_M_1_3;
       SF.element(i).assign(select(on, vec4(ksat, mean(C.ECO_N_SHEET), mean(C.ECO_N_DEEP), tauc), vec4(1, n0, n0, 1)));
+      this.longTerm.kMult.element(i).assign(select(on, mean(C.ECO_LT_KSED_MULT), float(1)));
     });
+    this.k.touchCover = Fn(() => { this.suit.element(0).assign(this.cover[0].element(0).add(vec4(this.coverW[0].element(0)))); })().compute(1);
     this.k.setCover = perCell((i) => { this.cover[0].element(i).assign(u.setA); this.coverW[0].element(i).assign(u.setW); });
     this.k.bare = [0, 1].map((s) => perCell((i) => { this.cover[s].element(i).assign(vec4(0)); this.coverW[s].element(i).assign(0); }));
     this.k.reset = perCell((i, x, y) => {
@@ -222,6 +224,35 @@ export class Ecology {
     if (this.side !== 0) throw new Error('Ecology.setUniformCover: cover is not in buffer 0');
     this.u.setA.value.set(f[0], f[1], f[2], f[3]); this.u.setW.value = f[4];
     this.renderer.compute([this.k.setCover, this.k.effects]);
+  }
+
+  // Start from a land cover map (NLCD class codes, one byte per cell): suitability first (it splits
+  // NLCD's forest between cove and oak-pine), then the cover from ECO_NLCD_COVER, uploaded.
+  async startFromLandcover(codes) {
+    const n = this.terrain.cellCount;
+    if (codes.length !== n) throw new Error(`Ecology.startFromLandcover: ${codes.length} classes for ${n} cells`);
+    if (this.side !== 0) throw new Error('Ecology.startFromLandcover: cover is not in buffer 0');
+    this.u.years.value = 0;
+    this.renderer.compute(this.k.env);
+    const S = await this._read(this.suit);
+    const a = new Float32Array(4 * n), w = new Float32Array(n);
+    const unknown = new Set();
+    for (let i = 0; i < n; i++) {
+      const m = C.ECO_NLCD_COVER[codes[i]];
+      if (m === undefined) { unknown.add(codes[i]); continue; }
+      if (m === 'forest') {
+        // NLCD's forest is cove, oak-pine or streamside woods, by their suitability here.
+        const sc = S[4 * i], so = S[4 * i + 1], sr = S[4 * i + 3], t = sc + so + sr;
+        if (t > 1e-6) { a[4 * i] = sc / t; a[4 * i + 1] = so / t; a[4 * i + 3] = sr / t; } else a[4 * i + 1] = 1;
+      } else { for (let k = 0; k < 4; k++) a[4 * i + k] = m[k]; w[i] = m[4]; }
+    }
+    if (unknown.size) throw new Error(`Ecology.startFromLandcover: unknown land cover classes ${[...unknown].join(', ')}`);
+    // Upload (three.js sends a changed buffer when a kernel next uses it: use it now).
+    const A = this.cover[0].value, W = this.coverW[0].value;
+    A.array.set(a); A.needsUpdate = true; W.array.set(w); W.needsUpdate = true;
+    // The suitability buffer is scratch for the touch; recompute it after.
+    this.renderer.compute([this.k.touchCover, this.k.env, this.k.effects]);
+    this.years = 0;
   }
 
   reset() { this.renderer.compute(this.k.reset); this.years = 0; }

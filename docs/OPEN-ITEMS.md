@@ -14,14 +14,15 @@ M (a part-day), L (a part of its own).
 | 6 | Generated hills: the erosion-grown generator (pre-ageing offline, then shipped as a starting landscape). | stage 1 look, decision 29 | A long, heavy GPU run (needs the GPU lease; ask Claude (hub) when ready). | M |
 | 7 | Speed streaks: they drift along the flow at its speed in the "water" look, but not in the "depth" overlay; the stage 1 plan pairs them ("coloured by depth, with speed shown as streaks"). | `view/terrainView.js` (streaks), stage 1 plan | Add the same streaks over the depth colours. | S |
 | 8 | No rain-splash detachment: forest and meadow plots lose no soil, below the USLE cover factors (decision 47). | check 40 | A splash term from rain intensity, reduced by canopy and litter cover (e.g. the forms reviewed by Gyssels et al. 2005). | M |
-| 9 | Long-term erodibility by cover (decision 46). | plan, part 2 | Part 4: a bounded multiplier on K (bare up to about 10 x forest) with a per-cell or implicit stable step. | M |
 | 10 | Meadow grass and wetland reeds have no geometry (ground colour only). | close-ups of meadow and wetland | Instanced tufts and blades near the camera, as the trees. | M |
 | 11 | Plant cover is close to all-or-nothing per cell (competition picks one community), so stands have crisp edges. | close-ups (cove clusters) | A little coexistence in the cover model (niche overlap), or accept as a model choice. | M |
 | 12 | Storm water ledgers drift by about 2e-4 over very long runs (float32 per cell; check 40 allows 1e-3). | check 40 | Compensated (Kahan) sums, or periodic flushing of the ledgers into a double total on the CPU. | S-M |
 | 13 | Saturation excess has no lateral subsurface flow between cells (TOPMODEL's deficit stands in for it). | decision 44 | A subsurface flow solver, if a later stage needs return flow and baseflow. | L |
 | 14 | Plot-study sources: no verified eastern-US forest against bare plot study; Maetens et al. 2012's per-land-use tables (paywalled); Chow 1959's floodplain n values used from memory. | check 40, decision 43 | Library access, then tighten check 40's bounds. | S (with access) |
 | 15 | Frame time at 2048 x 2048: about 20-21 ms (no limit set; 16 ms at 1024). Most of it is the terrain mesh and water at four times the cells. | checks 07, 42 | Draw the 2048 terrain at half resolution (one vertex per 2 x 2 cells), keep the simulation at full. | M |
+| 16 | Land use is not kept: in the long-term mode (and long storm runs) NLCD's pasture grows back to forest within about 75 years, since the model knows only clearing and planting. | part 4 | A land-use mask (keep as pasture / mown) the plants respect, set from NLCD and by the part 5 brush. | M |
+| 17 | The model against NLCD (check 44): from bare ground it agrees less than calling everything forest (82 % against 86 %, kappa about 0); on natural ground it puts meadow and bare rock on thin soils where NLCD has forest. | check 44, decision 53 | Revisit the soil and steepness limits on forest (`ECO_SOIL_PLANTS_M`, `ECO_STEEP_SLOPE`) against NLCD, as a calibration with its own held-out scene (Moormans). | M |
 
 ## Done
 
-(none yet)
+- Long-term erodibility by cover (was 9; decision 46): a bounded multiplier on K_sed, decision 51, check 45 (part 4).

@@ -4786,5 +4786,28 @@
       703776.697068588,
       4222073.522468754
     ]
-  ]
+  ],
+  "landcover": {
+    "file": "landcover.u8",
+    "format": "uint8, NLCD class codes, row-major, row 0 north, column 0 west",
+    "source": "National Land Cover Database 2021 (USGS / MRLC), 30 m, CONUS Albers; MRLC web coverage service, coverage mrlc_download__NLCD_2021_Land_Cover_L48",
+    "toGrid": "reprojected to the scene grid by nearest class (no blending)",
+    "share": {
+      "11 open water": 0.0032,
+      "21 developed, open space": 0.0383,
+      "22 developed, low": 0.0093,
+      "23 developed, medium": 0.0011,
+      "24 developed, high": 0.0002,
+      "31 barren": 0.0001,
+      "41 deciduous forest": 0.5756,
+      "42 evergreen forest": 0.0255,
+      "43 mixed forest": 0.1696,
+      "52 shrub / scrub": 0.0039,
+      "71 grassland / herbaceous": 0.0059,
+      "81 pasture / hay": 0.164,
+      "82 cultivated crops": 0.0028,
+      "90 woody wetlands": 0.0004,
+      "95 emergent herbaceous wetlands": 0.0001
+    }
+  }
 }

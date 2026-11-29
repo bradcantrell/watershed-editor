@@ -95,7 +95,15 @@ async function start() {
     if (!hr.ok) throw new Error(`scene ${url}: heights ${hr.status}${hr.status === 404 ? ' (not in the repository; build it with tools/rivanna_scenes.py or tools/rivanna_overview.py)' : ''}`);
     const heights = new Float32Array(await hr.arrayBuffer());
     if (heights.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${heights.length} heights for a ${meta.size} grid`);
-    return { meta, heights };
+    // Land cover (NLCD), if the scene has it (stage 2 part 4).
+    let landcover = null;
+    if (meta.landcover) {
+      const lr = await fetch(new URL(meta.landcover.file, base));
+      if (!lr.ok) throw new Error(`scene ${url}: land cover ${lr.status}${lr.status === 404 ? ' (not in the repository; build it with tools/rivanna_nlcd.py)' : ''}`);
+      landcover = new Uint8Array(await lr.arrayBuffer());
+      if (landcover.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${landcover.length} land cover cells for a ${meta.size} grid`);
+    }
+    return { meta, heights, landcover };
   }
 
   // Age generated hills with the long-term mode, erosion sped up, then bake the result into the heights.
@@ -112,7 +120,9 @@ async function start() {
   }
 
   // kind: generated | flat | scene (a URL) | heights (from a saved file: { heights, size, cellSize }).
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null } = {}) {
+  // plants: 'nlcd' (real scenes with land cover: today's cover; the default there), 'suitability'
+  // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
     if (kind === 'scene') { loaded = await loadScene(scene); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
@@ -164,7 +174,14 @@ async function start() {
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
-    ecology.start();
+    const start = plants ?? (loaded?.landcover ? 'nlcd' : 'suitability');
+    if (start === 'nlcd') {
+      if (!loaded?.landcover) throw new Error('newLandscape: this landscape has no land cover to start the plants from');
+      await ecology.startFromLandcover(loaded.landcover);
+    } else if (start === 'bare' || start === 'suitability') ecology.start({ bare: start === 'bare' });
+    else throw new Error(`newLandscape: unknown plant start "${start}"`);
+    state.plantStart = start;
+    state.landcover = loaded?.landcover ?? null;
     view.setPlants(true);
     state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind) };
   }

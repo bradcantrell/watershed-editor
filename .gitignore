@@ -9,3 +9,6 @@ __pycache__/
 # Scene heights are tracked only for scenes in use (the check scene; the main scene once Brad picks it).
 /scenes/*/heights.f32
 !/scenes/rivanna-doyles/heights.f32
+# Land cover (NLCD) likewise: tracked for the check scene, rebuilt with tools/rivanna_nlcd.py for the rest.
+/scenes/*/landcover.u8
+!/scenes/rivanna-doyles/landcover.u8

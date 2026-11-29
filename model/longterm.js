@@ -37,6 +37,7 @@ export class LongTerm {
     this.sA = instancedArray(n, 'float'); this.sB = instancedArray(n, 'float');      // sediment flux leaving (m^3/yr), ping-pong
     this.ero = instancedArray(n, 'vec4');            // x: bedrock erosion rate with the new soil (m/yr), y: omega_sed, z: omega_br, w: new soil (provisional)
     this.ledger = instancedArray(n, 'float');        // m^3 of sediment that reached each open-edge cell (left the map)
+    this.kMult = instancedArray(n, 'float');         // loose-soil erodibility multiplier from the plant cover (1 without plants' effects; model/ecology.js writes it)
     this.fillA = instancedArray(n, 'float'); this.fillB = instancedArray(n, 'float');   // filled surface for routing (m), ping-pong
     this.u = {
       runoff: uniform(C.ANNUAL_RAINFALL_DEFAULT_MM * 1e-3), dt: uniform(C.LT_DT_YEARS), uplift: uniform(C.LT_UPLIFT_M_PER_YR),
@@ -45,6 +46,7 @@ export class LongTerm {
     this.years = 0;
     this.cold = true;
     this._build();
+    this.renderer.compute(this.k.kNeutral);
     this.reset();
   }
 
@@ -138,7 +140,7 @@ export class LongTerm {
       const qsIn = gather(from, x, y).toVar();
       const Sn = nExp === 1 ? S : pow(S, nExp);
       const qm = m === 0.5 ? sqrt(q) : pow(q, m);
-      const omSed = u.kSed.mul(qm).mul(Sn).toVar(), omBr = u.kBr.mul(qm).mul(Sn).toVar();
+      const omSed = u.kSed.mul(this.kMult.element(i)).mul(qm).mul(Sn).toVar(), omBr = u.kBr.mul(qm).mul(Sn).toVar();   // plants hold the loose soil (decision 51)
       const flooded = S.lessThanEqual(0);
       const Es = select(flooded, float(0), omSed.mul(float(1).sub(exp(H.div(-Hs)))));
       const Er = select(flooded, float(0), omBr.mul(exp(H.div(-Hs))));
@@ -205,6 +207,7 @@ export class LongTerm {
         this.fillA.element(i).assign(3.4e38); this.fillB.element(i).assign(3.4e38);
       }),
     ];
+    this.k.kNeutral = perCell((i) => { this.kMult.element(i).assign(1); });
     this.k.clearLedger = perCell((i) => { LG.element(i).assign(0); });
   }
 
@@ -269,5 +272,5 @@ export class LongTerm {
   readSedimentFlux() { return this._read(this.sA); }
   readLedger() { return this._read(this.ledger); }
 
-  dispose() { for (const b of [this.fillA, this.fillB, this.weights, this.slope, this.qA, this.qB, this.sA, this.sB, this.ero, this.ledger]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.fillA, this.fillB, this.weights, this.slope, this.qA, this.qB, this.sA, this.sB, this.ero, this.ledger, this.kMult]) b.value.dispose?.(); }
 }

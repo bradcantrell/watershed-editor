@@ -379,3 +379,22 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** shrinking trees in the fade band (dark specks and bare trunks on the skyline); crowns lit by their own shape only (they ignored the slope and did not match the ground on slopes away from the sun).
 - **Who:** Claude (build), on Claude (hub)'s review.
 - **Revisit:** `view/plants.js`; `CANOPY_SHADE`, `LITTER` use in `view/terrainView.js`; check 42.
+
+### 51. Long-term mode: plants hold the loose soil (decision 46 revisited)
+- **Date:** 2026-11-29
+- **Decision:** SPACE's loose-soil erodibility K_sed (fitted to Doyles River under its forest) times a cover-weighted multiplier: forest, riparian and wetland 1, meadow 3, bare ground 10 (Claude (hub)'s bound: bare up to about 10 x forest), bedrock K unchanged. The knickpoint Courant step (set by the largest K) is unchanged: measured stable on Doyles started from NLCD over 10,000 years (largest cell standing out from its neighbours 1.23 m, 1.25 m with plants off), sediment conserved to 7.6e-7. Doyles's pasture then loses 12.4 cm in 10,000 years against 4.0 cm without (forest 11.1 cm either way).
+- **Alternatives:** raw USLE cover-factor ratios (forest 0.0001-0.001 against bare 1: bare soil hundreds to thousands of times more erodible, which would need hundreds of times more long-term sub-steps); a per-cell stable step (not needed at a bound of 10); Istanbulluoglu and Bras 2005's exponential law (coefficients not verified).
+- **Who:** Claude (build), within Claude (hub)'s bound.
+- **Revisit:** `ECO_LT_KSED_MULT`; `kMult` in `model/longterm.js`; check 45.
+
+### 52. Real scenes start from NLCD 2021
+- **Date:** 2026-11-29
+- **Decision:** `tools/rivanna_nlcd.py` fetches NLCD 2021 (30 m) from MRLC's web coverage service and puts it on each scene's grid by nearest class (`landcover.u8`, tracked for Doyles, rebuilt for the rest). Each class becomes cover (`ECO_NLCD_COVER`): pasture, hay, grassland and crops meadow; developed open space (lawns, road verges) mostly meadow; developed land little or none; woody wetland riparian; emergent wetland wetland; evergreen forest oak-pine (pines); shrub young oak-pine and meadow; deciduous and mixed forest split between cove, oak-pine and streamside woods by their suitability (NLCD does not tell them apart, and its woody wetland class misses narrow streamside woods). Doyles starts 18 % cove, 64 % oak-pine, 13 % meadow (Browns Cove's pasture and the road verges), 4 % riparian. Options: start from suitability (potential natural vegetation) or from bare ground.
+- **Who:** Claude (build).
+- **Revisit:** `tools/rivanna_nlcd.py`, `ECO_NLCD_COVER`, `Ecology.startFromLandcover`; check 43.
+
+### 53. The model against NLCD: what the agreement score says
+- **Date:** 2026-11-29
+- **Decision:** reported, not tuned (check 44). From bare ground on Doyles, after 100 years each cell's dominant group (woody, herbaceous, wetland, none) agrees with NLCD on 82 % of cells (calling every cell woody: 86 %), kappa about 0; on NLCD's natural classes only, 94 % (every cell woody: 99 %). After 30 years the land is still meadow (succession) and agrees on 16 %. Reading: the model grows potential natural vegetation, so it cannot place land use (Doyles's pasture and roads), and on natural ground it adds meadow and bare rock on thin soils where NLCD has forest; NLCD's few natural non-woody cells (0.8 %) are not where the model puts them. Both are reported as the model's limits, not tuned.
+- **Who:** Claude (build).
+- **Revisit:** check 44; open items.

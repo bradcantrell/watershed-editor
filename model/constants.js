@@ -254,3 +254,34 @@ export const ECO_N_DEEP = [0.10, 0.10, 0.035, 0.10, 0.06, 0.035];  // Manning's 
 export const ECO_TAUC_PA = [70, 70, 40, 125, 17, 2.3];   // Pa, critical shear stress (Fischenich 2001, ERDC TN-EMRRP-SR-29, table 2): hardwood tree plantings 20-120 (forests, mid 70), short native and bunch grass 34-45 (meadow, 40), live willow stakes 101-148 (riparian, 125), reed plantings 5-29 (wetland, 17), silty loam 2.2-2.4 (bare, 2.3). Stage 1's single 50 Pa stands for vegetated ground; with plants on, it scales these (a cell's tau_c = these x CRITICAL_SHEAR_PA setting / 50)
 export const ECO_TOPMODEL_M = 0.02;              // m; TOPMODEL's scaling depth: how much less room a cell has per unit of wetness index above the map's mean (applications use about 0.01-0.05 m; Beven 2012, Rainfall-Runoff Modelling); chosen
 export const ECO_SATURATION_SMOOTH_M = 0.005;    // m of deficit over which infiltration closes as the soil saturates (avoids flicker); chosen
+
+// Real scenes start from the National Land Cover Database 2021 (stage 2 part 4; decision 35). Each
+// NLCD class (Homer et al. 2020 / MRLC class definitions) as cover of the five communities: cove,
+// oak-pine, meadow, riparian, wetland (the rest bare). 'forest' is split between cove, oak-pine and
+// riparian in proportion to their suitability (NLCD does not tell them apart; its woody wetland class
+// misses most narrow streamside woods). Chosen.
+export const ECO_NLCD_COVER = {
+  11: [0, 0, 0, 0, 0],          // open water
+  21: [0, 0, 0.8, 0, 0],        // developed, open space: lawns, parks
+  22: [0, 0, 0.4, 0, 0],        // developed, low intensity
+  23: [0, 0, 0.15, 0, 0],       // developed, medium
+  24: [0, 0, 0, 0, 0],          // developed, high
+  31: [0, 0, 0, 0, 0],          // barren
+  41: 'forest',                 // deciduous forest
+  42: [0, 1, 0, 0, 0],          // evergreen forest: pines (oak-pine)
+  43: 'forest',                 // mixed forest
+  52: [0, 0.35, 0.6, 0, 0],     // shrub / scrub: young woods in old fields
+  71: [0, 0, 1, 0, 0],          // grassland / herbaceous
+  81: [0, 0, 1, 0, 0],          // pasture / hay
+  82: [0, 0, 0.9, 0, 0],        // cultivated crops
+  90: [0, 0, 0, 1, 0],          // woody wetlands: riparian
+  95: [0, 0, 0, 0, 1],          // emergent herbaceous wetlands
+};
+// Long-term mode: plants hold the loose soil (decision 51). SPACE's K_sed (fitted to Doyles River
+// under its forest) times this, per community (cove, oak-pine, meadow, riparian, wetland, bare),
+// cover-weighted. Bounded, after Claude (hub)'s guidance (bare up to about 10 x forest): the USLE
+// cover factors (Wischmeier and Smith 1978: undisturbed forest 0.0001-0.001, pasture with good sod
+// 0.003-0.01, bare fallow 1) would make bare soil hundreds to thousands of times more erodible,
+// beyond what a landscape-evolution erodibility can carry with a stable step. Chosen.
+export const ECO_LT_KSED_MULT = [1, 1, 3, 1, 1, 10];
+
