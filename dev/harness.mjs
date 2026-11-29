@@ -2,7 +2,7 @@
 // runs every check in dev/checks/. Usage:
 //
 //   npm install            (once; installs playwright-core, no browser download)
-//   node dev/harness.mjs [name-filter] [--headed]
+//   node dev/harness.mjs [name-filter] [--headed] [--gpu=<adapter text>]
 //
 // Each check module exports { name, viewport?, run(page) }. run() throws to
 // fail and may return measurements, which are printed and written to
@@ -23,6 +23,9 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
 const args = process.argv.slice(2);
 const headed = args.includes('--headed');
 const filter = args.find((a) => !a.startsWith('--'));
+// --gpu=<text>: fail unless the adapter's description contains this text (e.g. the vendor of the
+// discrete GPU), so timings are never taken on the wrong GPU by accident.
+const requiredGpu = args.find((a) => a.startsWith('--gpu='))?.slice(6);
 
 function serve() {
   const server = http.createServer(async (req, res) => {
@@ -75,7 +78,9 @@ if (checks.length === 0) {
 
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ channel: 'msedge', headless: !headed, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] });
+// On machines with two GPUs (integrated + discrete) the browser may pick either; ask for the fast one.
+const browser = await chromium.launch({ channel: 'msedge', headless: !headed, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--force_high_performance_gpu'] });
+process.env.WATERSHED_REQUIRED_GPU = requiredGpu ?? '';
 const results = [];
 let failed = 0;
 

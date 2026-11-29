@@ -16,7 +16,12 @@ export const GEN_RELIEF_M = 380;             // m; chosen, amplitude of the ridg
 export const GEN_NOISE_WAVELENGTH_M = 2600;  // m; chosen, size of the largest ridges
 export const GEN_OCTAVES = 6;                // count; chosen, finest detail ~2600/2^5 = 80 m
 export const GEN_PERSISTENCE = 0.36;         // amplitude ratio between octaves; chosen (0.5 read as crumpled paper at 10 m cells)
-export const GEN_FILL_DEPRESSIONS = true;    // fill pits after generating so every cell drains to an open edge (Barnes et al. 2014)
+export const GEN_FILL_DEPRESSIONS = true;    // make every cell drain to an open edge after generating: breach, then fill (Lindsay 2016; Barnes et al. 2014)
+// Breaching limits (Lindsay 2016, constrained least-cost breaching). Chosen from check 09's
+// measurements on seeds 1, 7, 23: at 10 m / 100 cells about 80 % of pits are cut through and
+// 24-28 basins over 1 ha stay as lakes (fill alone left 93-108); length hardly matters (50-200).
+export const BREACH_MAX_DEPTH_M = 10;        // m; deepest cut allowed along a breach path; chosen
+export const BREACH_MAX_LENGTH_CELLS = 100;  // cells (1 km at 10 m); longest breach path; chosen
 export const DEFAULT_SEED = 1;               // chosen
 
 // Height range the picker searches (m). Chosen generously; terrain outside

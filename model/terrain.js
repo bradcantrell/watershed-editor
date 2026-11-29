@@ -12,7 +12,7 @@ import {
 } from 'three/tsl';
 import { Vector3 } from 'three';
 import * as C from './constants.js';
-import { fillDepressions, ALL_EDGES_OPEN } from './fill.js';
+import { conditionDem, ALL_EDGES_OPEN } from './fill.js';
 
 const NO_HIT = 0xffffffff;
 
@@ -212,7 +212,7 @@ export class Terrain {
     this.lastFill = null;
     if (!fill) return;
     const h = await this.readHeights();
-    this.lastFill = fillDepressions(h, this.size, this.openEdges);
+    this.lastFill = conditionDem(h, this.size, this.openEdges, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
     this.setHeights(h);
   }
 

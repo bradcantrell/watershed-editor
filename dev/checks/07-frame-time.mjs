@@ -78,8 +78,9 @@ export async function run(page) {
   for (const [k, m] of [['drawing', r.view], ['sculpting', r.sculpt], ['raining', r.rain]]) {
     if (!(m.median < LIMIT_MS)) throw new Error(`${k}: median frame ${m.median.toFixed(2)} ms, limit ${LIMIT_MS} ms`);
   }
+  const adapter = await page.evaluate(() => { const i = window.watershed.adapterInfo; return `${i.vendor} ${i.architecture}`.trim(); });
   return {
-    canvas: r.size, waterStepsPerFrame: r.steps,
+    adapter, canvas: r.size, waterStepsPerFrame: r.steps,
     drawing: fmt(r.view), sculpting: fmt(r.sculpt), raining: fmt(r.rain), raining2048: fmt(r.rain2048),
   };
 }

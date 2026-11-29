@@ -126,3 +126,90 @@ export function countUndrained(h, N, open = ALL_EDGES_OPEN) {
   }
   return stuck;
 }
+
+// The next float32 below x (x finite).
+export function nextDown32(x) { return -nextUp32(-x); }
+
+// Least-cost breaching (Lindsay 2016, "Efficient hybrid breaching-filling sink
+// removal methods for flow path enforcement in digital elevation models",
+// Hydrological Processes 30), constrained: from each pit, look for the path to
+// a lower cell (or an open edge) whose deepest cut is smallest; if that cut is
+// no deeper than maxDepth and the path no longer than maxLength cells, carve
+// the path so it falls steadily from the pit to that cell. Pits that cannot
+// be breached within the limits (real basins) are left for the fill.
+// 4 neighbours, as the water pipes. Changes h in place.
+export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLength }) {
+  if (!(maxDepth >= 0) || !(maxLength >= 1)) throw new Error('breachDepressions: maxDepth (m) and maxLength (cells) are required');
+  const isPit = (c) => {
+    const i = c % N, j = (c - i) / N;
+    if (onOpenEdge(i, j, N, open)) return false;
+    const z = h[c];
+    return !((i > 0 && h[c - 1] < z) || (i < N - 1 && h[c + 1] < z) || (j > 0 && h[c - N] < z) || (j < N - 1 && h[c + N] < z));
+  };
+  const pits = [];
+  for (let c = 0; c < N * N; c++) if (isPit(c)) pits.push(c);
+  pits.sort((a, b) => h[a] - h[b]);
+
+  const stamp = new Int32Array(N * N), cost = new Float32Array(N * N), len = new Int32Array(N * N), parent = new Int32Array(N * N);
+  const heap = new Heap(N * N);
+  const LEN_TIE = 1e-4;   // m per step; prefers the shorter of two equally deep paths
+  let breached = 0, unbreached = 0, cells = 0, maxCut = 0, run = 0;
+  const path = [];
+
+  for (const p of pits) {
+    if (!isPit(p)) continue;   // an earlier breach already drained it
+    run++;
+    const zp = h[p];
+    heap.n = 0;
+    stamp[p] = run; cost[p] = 0; len[p] = 0; parent[p] = -1;
+    heap.push(0, p);
+    let target = -1;
+    while (heap.n > 0) {
+      const c = heap.pop();
+      const ci = c % N, cj = (c - ci) / N;
+      if (c !== p && (h[c] < zp || onOpenEdge(ci, cj, N, open))) { target = c; break; }
+      const nl = len[c] + 1;
+      if (nl > maxLength) continue;
+      for (let k = 0; k < 4; k++) {
+        const ni = ci + (k === 0 ? -1 : k === 1 ? 1 : 0), nj = cj + (k === 2 ? -1 : k === 3 ? 1 : 0);
+        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+        const n = nj * N + ni;
+        const nc = Math.max(cost[c], h[n] - zp);
+        if (nc > maxDepth) continue;
+        if (stamp[n] === run && (cost[n] < nc || (cost[n] === nc && len[n] <= nl))) continue;
+        stamp[n] = run; cost[n] = nc; len[n] = nl; parent[n] = c;
+        heap.push(nc + nl * LEN_TIE, n);
+      }
+    }
+    if (target < 0) { unbreached++; continue; }
+    path.length = 0;
+    for (let c = target; c !== -1; c = parent[c]) path.push(c);   // target ... p
+    const L = path.length - 1;
+    const zt = h[target] < zp ? h[target] : nextDown32(nextDown32(zp));
+    if (h[target] > zt) { const cut = h[target] - zt; maxCut = Math.max(maxCut, cut); h[target] = zt; cells++; }
+    for (let k = 1; k < L; k++) {          // path[k] is k steps from the target
+      const c = path[k];
+      const want = Math.fround(zt + (zp - zt) * k / L);
+      if (h[c] > want) { maxCut = Math.max(maxCut, h[c] - want); h[c] = want; cells++; }
+    }
+    breached++;
+  }
+  return { pits: pits.length, breached, unbreached, cellsCut: cells, maxCut };
+}
+
+// Make a DEM drain: breach what can be breached within the limits, then fill
+// what is left (Lindsay 2016's hybrid). Shared by generated terrain and DEM import.
+// Returns the share of cells changed and the largest cut and fill against the input.
+export function conditionDem(h, N, open = ALL_EDGES_OPEN, breach = null) {
+  const before = Float32Array.from(h);
+  const b = breach ? breachDepressions(h, N, open, breach) : null;
+  const f = fillDepressions(h, N, open);
+  let changed = 0, cut = 0, fill = 0, cutCells = 0, fillCells = 0;
+  for (let k = 0; k < h.length; k++) {
+    const d = h[k] - before[k];
+    if (d !== 0) changed++;
+    if (d < 0) { cutCells++; if (-d > cut) cut = -d; }
+    if (d > 0) { fillCells++; if (d > fill) fill = d; }
+  }
+  return { breach: b, fill: f, changed, cutCells, fillCells, maxCut: cut, maxFill: fill, share: changed / h.length };
+}

@@ -13,5 +13,7 @@ export async function run(page) {
   const desc = `${i.vendor} ${i.architecture} ${i.device} ${i.description}`;
   if (!i.vendor) throw new Error(`adapter reports no vendor: ${JSON.stringify(i)}`);
   if (/swiftshader|basic render|llvmpipe|warp/i.test(desc)) throw new Error(`software adapter: ${desc}`);
+  const want = process.env.WATERSHED_REQUIRED_GPU;
+  if (want && !desc.toLowerCase().includes(want.toLowerCase())) throw new Error(`adapter is "${desc.trim()}", but --gpu=${want} was asked for`);
   return { adapter: desc.trim(), gpuTimestamps: r.timestamps };
 }
