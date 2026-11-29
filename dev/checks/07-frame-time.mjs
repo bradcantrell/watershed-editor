@@ -50,8 +50,14 @@ export async function run(page) {
     w.pointer.stroking = false;
     w.pointer.ndc = null;
     w.setTool('look');
-    t.generate(w.constants.DEFAULT_SEED);
-    return { size, view, sculpt };
+
+    // The 2048 x 2048 option, for information only (the plan sets no limit for it).
+    w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 2048 });
+    if (w.terrain.size !== 2048) throw new Error('could not switch to the 2048 grid');
+    const view2048 = await measure();
+    w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED, size: 1024 });
+    if (w.terrain.size !== 1024) throw new Error('could not switch back to the 1024 grid');
+    return { size, view, sculpt, view2048 };
   }, { WARMUP, FRAMES });
 
   const fmt = (m) => `median ${m.median.toFixed(2)} ms, p95 ${m.p95.toFixed(2)}, max ${m.max.toFixed(2)}` +
@@ -59,5 +65,5 @@ export async function run(page) {
   for (const [k, m] of [['drawing', r.view], ['sculpting', r.sculpt]]) {
     if (!(m.median < LIMIT_MS)) throw new Error(`${k}: median frame ${m.median.toFixed(2)} ms, limit ${LIMIT_MS} ms`);
   }
-  return { canvas: r.size, drawing: fmt(r.view), sculpting: fmt(r.sculpt) };
+  return { canvas: r.size, drawing: fmt(r.view), sculpting: fmt(r.sculpt), drawing2048: fmt(r.view2048) };
 }

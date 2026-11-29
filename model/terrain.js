@@ -7,7 +7,7 @@
 import {
   Fn, If, Loop, instancedArray, storage, uniform, instanceIndex,
   int, uint, float, vec2, vec3, vec4,
-  floor, fract, mix, clamp, abs, pow, cos, exp, max, min, select,
+  floor, fract, mix, clamp, abs, pow, cos, sin, dot, max, select,
   atomicMin, atomicLoad, atomicStore, PI,
 } from 'three/tsl';
 import { Vector3 } from 'three';
@@ -90,13 +90,18 @@ export class Terrain {
       h = h.bitXor(h.shiftRight(uint(15)));
       return float(h.shiftRight(uint(8))).mul(1 / 16777216);
     };
-    const valueNoise = (p, seed) => {
+    // Gradient noise (Perlin style): a random direction at each lattice corner,
+    // quintic fade. Value noise was tried first and gave square, grid-aligned blocks.
+    // Returns roughly -0.7 .. 0.7.
+    const gradNoise = (p, seed) => {
       const i = floor(p), f = fract(p);
-      const s = f.mul(f).mul(f.mul(-2).add(3));
+      const s = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10));
       const ix = int(i.x), iy = int(i.y);
-      const a = hash(ix, iy, seed), b = hash(ix.add(1), iy, seed);
-      const c = hash(ix, iy.add(1), seed), d = hash(ix.add(1), iy.add(1), seed);
-      return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+      const corner = (ox, oy) => {
+        const a = hash(ix.add(ox), iy.add(oy), seed).mul(2 * Math.PI);
+        return dot(vec2(cos(a), sin(a)), f.sub(vec2(ox, oy)));
+      };
+      return mix(mix(corner(0, 0), corner(1, 0), s.x), mix(corner(0, 1), corner(1, 1), s.x), s.y);
     };
 
     this.k = {};
@@ -111,8 +116,12 @@ export class Terrain {
       const q = p.div(C.GEN_NOISE_WAVELENGTH_M).add(vec2(37.1, 11.7));
       let ridged = float(0), amp = 0.5, freq = 1, norm = 0;
       for (let o = 0; o < C.GEN_OCTAVES; o++) {
-        const n = valueNoise(q.mul(freq).add(o * 17.3), u.seed.add(uint(o)));
-        const r = float(1).sub(abs(n.mul(2).sub(1)));
+        // Turn each octave by a different angle so no lattice lines up with the grid.
+        const ang = 0.6 + o * 1.17, ca = Math.cos(ang), sa = Math.sin(ang);
+        const qo = q.mul(freq);
+        const rq = vec2(qo.x.mul(ca).sub(qo.y.mul(sa)), qo.x.mul(sa).add(qo.y.mul(ca))).add(o * 17.3);
+        const n = gradNoise(rq, u.seed.add(uint(o)));
+        const r = float(1).sub(abs(n).mul(1.4));       // ridges where the noise crosses zero
         ridged = ridged.add(r.mul(r).mul(amp));
         norm += amp; amp *= 0.5; freq *= 2;
       }
