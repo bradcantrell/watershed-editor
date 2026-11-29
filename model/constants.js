@@ -94,10 +94,29 @@ export const ROCK_ERODIBILITY = 1e-4;             // fraction of the soil rate; 
 export const REPOSE_ANGLE_DEG = 33;               // degrees; chosen, loose soil and sand stand at about 30-35 degrees
 export const ROCK_FAILURE_ANGLE_DEG = 60;          // degrees; chosen, bare rock steeper than this over a 10 m cell falls, and lands as loose soil (talus)
 export const SLUMP_RATE = 0.25;                   // fraction of the excess moved per water step; chosen
-// Morphological factor (Roelvink 2006, Coastal Engineering 53; as in XBeach): the ground changes
-// this many times faster than the water clock, shown as years per minute.
+// Morphological factor (Roelvink 2006, Coastal Engineering 53; as in XBeach): each storm changes
+// the ground this many times more than it would. The erosion rates above are still chosen, not
+// calibrated (a comparison with Landlab comes in part 4).
 export const MORPH_FACTOR_DEFAULT = 200;          // chosen
 export const MORPH_FACTOR_MAX = 2000;             // chosen
+// Ground clock. The rain in the sandbox falls as one long storm, so ground time is counted in rain,
+// not in hours: years = rain depth delivered x morphological factor / annual rainfall. (Dry spells
+// change little, so a year of ground change is about a year's rain.)
+export const ANNUAL_RAINFALL_DEFAULT_MM = 1100;   // mm/yr; Charlottesville, Virginia: NOAA 1991-2020 normals give 1,057 mm (airport) to 1,224-1,233 mm (town stations)
+export const ANNUAL_RAINFALL_MIN_MM = 100;        // mm/yr; chosen, a dry steppe
+export const ANNUAL_RAINFALL_MAX_MM = 4000;       // mm/yr; chosen, a very wet climate
+
+// Hillslope creep: soil moves downhill in proportion to slope, dz/dt = D laplacian(z) (Culling
+// 1960; Roering, Kirchner and Dietrich 1999), on loose soil only and no faster than the soil there.
+// D for humid temperate hillslopes is about 0.001-0.01 m^2/yr (MIT OCW 12.163, hillslope notes);
+// estimates for the Appalachian Plateau are 0.0008-0.0021 m^2/yr (GSA 2022 abstract 379230).
+export const CREEP_DIFFUSIVITY_M2_PER_YR = 0.002; // m^2/yr; within those ranges
+// The Laplacian uses the isotropic 9-point stencil (Patra and Karttunen 2006, Numerical Methods
+// for PDEs 22): (4 x sum of the 4 axis neighbours + sum of the 4 diagonal ones - 20 z) / (6 dx^2).
+export const CREEP_MAX_STEP = 0.1;                // largest D dt / dx^2 per creep step (explicit diffusion with this stencil is stable below 0.15); chosen
+// Creep moves very little per step (micrometres), less than float32 can add to a ground height, so it
+// collects in its own buffer and moves into the ground once it reaches this much.
+export const CREEP_FLUSH_M = 1e-4;                // m; chosen
 export const SECONDS_PER_YEAR = 31557600;         // s; Julian year
 
 // Compute dispatch

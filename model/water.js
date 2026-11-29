@@ -1,16 +1,19 @@
-// Water on the terrain: depth per cell, outflow through four virtual pipes
-// per cell, rain (everywhere or painted), springs, infiltration, evaporation
+// Water on the terrain: depth per cell, outflow through eight virtual pipes
+// per cell (four along the axes, four diagonal; see model/pipes.js), rain (everywhere or painted), springs, infiltration, evaporation
 // and open edges. Everything lives in GPU storage buffers; the small
 // readouts (outlet discharge, totals) are summed on the GPU first.
 //
 // Units: depth in m, pipe flows in m^3/s, rates in m/s inside the model.
-// Pipe order in the flux vec4: x = west (-x), y = east (+x), z = north (-z), w = south (+z).
+// Pipe flows: two vec4 per cell in one buffer (one buffer keeps kernels within WebGPU's default
+// of 8 storage buffers): element 2i = axis (W, E, N, S), 2i + 1 = diagonal (NW, NE, SW, SE);
+// west is -x, north -z.
 
 import {
   Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4,
-  max, min, select, pow, clamp, floor, storage,
+  max, min, select, cbrt, clamp, floor, storage,
 } from 'three/tsl';
 import * as C from './constants.js';
+import { PIPES, pipeInside } from './pipes.js';
 
 const MM_PER_H = 1e-3 / 3600;     // m/s per mm/h
 const MM_PER_DAY = 1e-3 / 86400;  // m/s per mm/day
@@ -21,8 +24,8 @@ export class Water {
     this.terrain = terrain;
     const n = terrain.cellCount;
     this.depth = instancedArray(n, 'float');
-    this.flux = instancedArray(n, 'vec4');
-    this.flux2 = instancedArray(n, 'vec4');      // the step's new flows, before they replace flux
+    this.flux = instancedArray(2 * n, 'vec4');   // m^3/s, axis then diagonal pipes of each cell
+    this.flux2 = instancedArray(2 * n, 'vec4');  // the step's new flows, before they replace flux
     this.velocity = instancedArray(n, 'vec2');
     this.ledger = instancedArray(n, 'vec4');     // per cell, since the last reset, in m of water: x in (rain + springs), y infiltrated, z evaporated, w out through an edge
     this.rainMap = instancedArray(n, 'float');   // 0..1, where rain falls
@@ -69,56 +72,68 @@ export class Water {
     this.k = {};
 
     // 1. New pipe outflows from the difference in water-surface height, written to F2
-    //    (neighbours' old flows are read from F, so the two must be separate).
+    //    (neighbours' old flows are read from F, so the two must be separate). A pipe of width b
+    //    and length l feels the surface slope over l on a cross-section of flow depth times b
+    //    (Bates et al. 2010, per unit width q = Q / b).
     const F2 = this.flux2;
+    const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
     this.k.flux = perCell((i, x, y) => {
-      const z = t._ground(i), d = D.element(i), eta = z.add(d);
-      const old = F.element(i);
-      // de Almeida et al. 2012: the old flow through a pipe is a weighted mean of its own
-      // and the same pipe in the two neighbours along the flow (theta = 1 is plain Bates 2010).
-      const th = u.theta, side = float(1).sub(th).mul(0.5);
-      const along = (comp, ox, oy, inLo, inHi) => {
-        const lo = select(inLo, F.element(idx(x.add(-ox), y.add(-oy)))[comp], old[comp]);
-        const hi = select(inHi, F.element(idx(x.add(ox), y.add(oy)))[comp], old[comp]);
-        return old[comp].mul(th).add(lo.add(hi).mul(side));
-      };
-      const inWx = x.greaterThan(0), inEx = x.lessThan(N - 1), inNy = y.greaterThan(0), inSy = y.lessThan(N - 1);
-      const pipe = (nx, ny, inside, openFlag, fOld) => {
-        const j = idx(nx, ny);
-        const zn = select(inside, t._ground(j), z);
-        const etan = select(inside, zn.add(D.element(j)), z);   // outside an open edge: dry ground at the same height
-        const hflow = max(max(eta, etan).sub(max(z, zn)), 0);
-        const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M);
-        const pushed = max(fOld.add(hflow.mul(eta.sub(etan)).mul(dt * g)), 0);
-        const friction = float(1).add(fOld.mul(dt * g * n2).div(pow(hf, 7 / 3).mul(dx)));
+      const z = t._ground(i).toVar(), d = D.element(i).toVar(), eta = z.add(d).toVar();
+      const th = u.theta, side = float(1).sub(th).mul(0.5).toVar();
+      const out = PIPES.map((p) => {
+        const { ix, iy, inside } = pipeInside(p, x, y, N);
+        const back = pipeInside(PIPES[p.opp], x, y, N).inside;
+        const own = F.element(slot(i, p))[p.c].toVar();
+        // de Almeida et al. 2012: the old flow through a pipe is a weighted mean of its own and
+        // the same pipe in the two neighbours along it (theta = 1 is plain Bates 2010).
+        const lo = select(back, F.element(slot(idx(x.sub(p.ox), y.sub(p.oy)), p))[p.c], own);
+        const hi = select(inside, F.element(slot(idx(x.add(p.ox), y.add(p.oy)), p))[p.c], own);
+        const fOld = own.mul(th).add(lo.add(hi).mul(side)).toVar();
+        // Through an edge only if every edge the pipe crosses is open.
+        const xs = ix ? ix.or((p.ox < 0 ? open.w : open.e).greaterThan(0.5)) : null;
+        const ys = iy ? iy.or((p.oy < 0 ? open.n : open.s).greaterThan(0.5)) : null;
+        const passable = xs && ys ? xs.and(ys) : (xs ?? ys);
+        const j = idx(x.add(p.ox), y.add(p.oy));
+        const zn = select(inside, t._ground(j), z).toVar();
+        const etan = select(inside, zn.add(D.element(j)), z).toVar();   // outside an open edge: dry ground at the same height
+        const hflow = max(max(eta, etan).sub(max(z, zn)), 0).toVar();
+        const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M).toVar();
+        const b = p.width * dx;
+        const pushed = max(fOld.add(hflow.mul(eta.sub(etan)).mul(dt * g * p.bl)), 0);
+        const friction = float(1).add(fOld.mul(dt * g * n2 / b).div(hf.mul(hf).mul(cbrt(hf))));   // hf^(7/3)
         // Froude limit: no faster than froudeMax times the shallow-water wave speed (off when 0).
-        const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(dx), float(3.4e38));
-        const ok = inside.or(openFlag.greaterThan(0.5)).and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
-        return select(ok, min(pushed.div(friction), fCap), float(0));
-      };
-      const fW = pipe(x.sub(1), y, inWx, open.w, along('x', 1, 0, inWx, inEx));
-      const fE = pipe(x.add(1), y, inEx, open.e, along('y', 1, 0, inWx, inEx));
-      const fN = pipe(x, y.sub(1), inNy, open.n, along('z', 0, 1, inNy, inSy));
-      const fS = pipe(x, y.add(1), inSy, open.s, along('w', 0, 1, inNy, inSy));
-      const sum = fW.add(fE).add(fN).add(fS);
+        const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(b), float(3.4e38));
+        const ok = passable.and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
+        return select(ok, min(pushed.div(friction), fCap), float(0)).toVar();
+      });
+      const sum = out.reduce((a, q) => a.add(q)).toVar();
       // Never send out more water than the cell holds (Mei et al. 2007).
       const k = select(sum.greaterThan(0), min(float(1), d.mul(area).div(sum.mul(dt))), float(1));
-      F2.element(i).assign(vec4(fW, fE, fN, fS).mul(k));
+      F2.element(i.mul(2)).assign(vec4(out[0], out[1], out[2], out[3]).mul(k));
+      F2.element(i.mul(2).add(1)).assign(vec4(out[4], out[5], out[6], out[7]).mul(k));
     });
 
     // 2. Depth from the flows in and out, then rain, springs, infiltration, evaporation.
     //    Reads the new flows from F2 and, at the end, copies this cell's into F.
     this.k.depth = perCell((i, x, y) => {
-      const own = F2.element(i);
-      const inW = select(x.greaterThan(0), F2.element(idx(x.sub(1), y)).y, float(0));
-      const inE = select(x.lessThan(N - 1), F2.element(idx(x.add(1), y)).x, float(0));
-      const inN = select(y.greaterThan(0), F2.element(idx(x, y.sub(1))).w, float(0));
-      const inS = select(y.lessThan(N - 1), F2.element(idx(x, y.add(1))).z, float(0));
-      F.element(i).assign(own);
-      const fin = inW.add(inE).add(inN).add(inS);
-      const fout = own.x.add(own.y).add(own.z).add(own.w);
-      const edgeOut = select(x.equal(0), own.x, float(0)).add(select(x.equal(N - 1), own.y, float(0)))
-        .add(select(y.equal(0), own.z, float(0))).add(select(y.equal(N - 1), own.w, float(0)));
+      const ownA = F2.element(i.mul(2)).toVar(), ownD = F2.element(i.mul(2).add(1)).toVar();
+      F.element(i.mul(2)).assign(ownA);
+      F.element(i.mul(2).add(1)).assign(ownD);
+      let fin = float(0), fout = float(0), edgeOut = float(0), qx = float(0), qz = float(0);
+      for (const p of PIPES) {
+        const own = (p.buf === 'A' ? ownA : ownD)[p.c].toVar();
+        // Water arriving moving along p: from the neighbour behind, through its own pipe p.
+        const back = pipeInside(PIPES[p.opp], x, y, N).inside;
+        const arriving = select(back, F2.element(slot(idx(x.sub(p.ox), y.sub(p.oy)), p))[p.c], float(0)).toVar();
+        // Water leaving through p toward the neighbour, which arrives there through its pipe opp.
+        fin = fin.add(arriving);
+        fout = fout.add(own);
+        edgeOut = edgeOut.add(select(pipeInside(p, x, y, N).inside, float(0), own));
+        // Flux vector sum(Q l e) / dx^2, averaging the flow out and the flow in along each direction.
+        const both = own.add(arriving).mul(0.5);
+        if (p.ox) qx = qx.add(both.mul(p.ox));
+        if (p.oy) qz = qz.add(both.mul(p.oy));
+      }
       const d0 = D.element(i);
       const d1 = max(d0.add(fin.sub(fout).mul(dt / area)), 0);
       const src = u.rain.mul(this.rainMap.element(i)).mul(dt).add(this.spring.element(i).mul(dt / area));
@@ -128,15 +143,13 @@ export class Water {
       const ev = min(d3, u.evaporation.mul(dt));
       D.element(i).assign(d3.sub(ev));
       Lg.element(i).addAssign(vec4(src, inf, ev, edgeOut.mul(dt / area)));
-      // Speed at the cell centre: mean of the flows through its two faces on each axis.
-      const qx = inW.sub(own.x).add(own.y).sub(inE).mul(0.5);
-      const qz = inN.sub(own.z).add(own.w).sub(inS).mul(0.5);
+      // Speed at the cell centre: the flux vector over the mean depth (l e = (ox, oy) dx).
       const dm = d0.add(d1).mul(0.5);
       V.element(i).assign(select(dm.greaterThan(C.WATER_VELOCITY_MIN_DEPTH_M), vec2(qx, qz).div(dm.mul(dx)), vec2(0, 0)));
     });
 
     this.k.reset = perCell((i) => {
-      D.element(i).assign(0); F.element(i).assign(vec4(0)); F2.element(i).assign(vec4(0)); V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
+      D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
     });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); });
@@ -171,8 +184,12 @@ export class Water {
         const a = part.mul(per).add(k);
         // edge 0 west (x = 0), 1 east, 2 north (y = 0), 3 south
         const cell = select(edge.equal(0), a.mul(N), select(edge.equal(1), a.mul(N).add(N - 1), select(edge.equal(2), a, a.add((N - 1) * N))));
-        const f = F.element(cell);
-        s.addAssign(select(edge.equal(0), f.x, select(edge.equal(1), f.y, select(edge.equal(2), f.z, f.w))));
+        const f = F.element(cell.mul(2)), fd = F.element(cell.mul(2).add(1));
+        // Diagonal pipes leaving across this edge; a corner pipe that crosses two edges counts on west or east.
+        const west = f.x.add(fd.x).add(fd.z), east = f.y.add(fd.y).add(fd.w);
+        const north = f.z.add(select(a.greaterThan(0), fd.x, float(0))).add(select(a.lessThan(N - 1), fd.y, float(0)));
+        const south = f.w.add(select(a.greaterThan(0), fd.z, float(0))).add(select(a.lessThan(N - 1), fd.w, float(0)));
+        s.addAssign(select(edge.equal(0), west, select(edge.equal(1), east, select(edge.equal(2), north, south))));
       });
       this.gauge.element(tid).assign(s);
     })().compute(4 * P, [64]);
@@ -217,7 +234,8 @@ export class Water {
   // ---- actions ---------------------------------------------------------------
 
   // Other models that move with the water (erosion) add kernels to each step:
-  // afterFlux runs between the new flows and the new depths, afterDepth at the end.
+  // afterFlux runs between the new flows and the new depths, afterDepth at the end;
+  // afterBatch(waterSeconds) is called once after each call to step().
   setCoupled(coupled) {
     this.coupled = coupled;   // { afterFlux: [...], afterDepth: [...] } or null
     this._batchN = -1;
@@ -234,6 +252,7 @@ export class Water {
     }
     this.renderer.compute(this._batch);
     this.time += n * this.dt;
+    this.coupled?.afterBatch?.(n * this.dt);
   }
   reset() { this.renderer.compute(this.k.reset); this.time = 0; }
   // Rain-paint step of dt seconds with the terrain's brush at its last pick (strength sets the rate).

@@ -133,7 +133,13 @@
       <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
       <span class="val" id="morph-val"></span>
     </div>
-    <div class="note">Fast water picks up loose soil and carries it; slow water drops it. Bare rock wears away far more slowly. Valleys take years to change, so the ground runs faster than the water: the number shows how many years of change you see in a minute. Steep loose slopes slide down until they stand at about 33 degrees.</div>
+    <div class="ctrl-row">
+      <label for="annualRain">Rain in a year</label>
+      <input id="annualRain" data-param="annualRain" type="number" min="100" max="4000" step="10" value="1100">
+      <span class="val">mm</span>
+    </div>
+    <div class="note">Fast water picks up loose soil and carries it; slow water drops it. Bare rock wears away far more slowly. Steep loose slopes slide down until they stand at about 33 degrees, and soil on every slope creeps slowly downhill.</div>
+    <div class="note">The ground clock counts rain, not hours. Here the rain falls as one long storm, so a year of ground change is the rain of one average year (about 1,100 mm around Charlottesville, Virginia). Ground speed makes each storm change the ground that many times more; the number shows the years of change you see in a minute while it rains. With the rain off, the ground clock stops.</div>
 
     <div class="sect-label">New landscape</div>
     <div class="ctrl-toggles" data-group="start">

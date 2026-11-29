@@ -9,13 +9,13 @@ const SLOPE = 0.02;            // m/m; chosen
 const ROUGHNESS_M = 0.05;      // m; chosen, +/- random bumps on the plane
 const RAIN_MM_PER_H = 50;      // chosen
 const MORPH = 200;             // the default; chosen
-const STEPS = 40000;           // 10000 s of water, 0.06 years of ground at MORPH 200
+const STEPS = 40000;           // 10000 s of water: 139 mm of rain, 25 years of ground at MORPH 200 and 1,100 mm a year
 const MIN_CHANNELS = 3;        // chosen
 const CHANNEL_DEPTH_M = 0.3;   // m; a channel is a cut at least this deep below its banks; chosen
 
 export async function run(page) {
   return await page.evaluate(async (P) => {
-    const { fail, rng } = await import('/dev/lib/helpers.js');
+    const { fail, rng, channelSteps } = await import('/dev/lib/helpers.js');
     const W = await import('/dev/lib/water-helpers.js');
     const w = window.watershed, t = w.terrain, water = w.water, e = w.erosion, N = t.size, dx = t.cellSize, L = t.extent;
     const once = async (seed) => {
@@ -26,8 +26,11 @@ export async function run(page) {
       e.reset(); e.setMorphFactor(P.MORPH); e.setEnabled(true);
       water.setRain({ on: true, mmPerH: P.RAIN_MM_PER_H });
       await W.run(water, P.STEPS, 500);
-      return t.readChange();
+      const z = await t.readChange();
+      last = { ground: await t.readGround(), z, years: e.years };
+      return z;
     };
+    let last = null;
     // Channels across a row: cuts at least CHANNEL_DEPTH_M below the higher of the banks 10 cells either side.
     const channels = (z, j) => {
       let n = 0, deepest = 0;
@@ -44,6 +47,7 @@ export async function run(page) {
     const t0 = performance.now();
     const a = await once(5);
     const ms = performance.now() - t0;
+    const steps = channelSteps(last.ground, a, N, P.CHANNEL_DEPTH_M), years = last.years;
     const b = await once(5), c = await once(6);
     let nan = 0, cut = 0, fill = 0, minZ = 0;
     for (const v of a) { if (!Number.isFinite(v)) nan++; if (v < -0.01) cut++; if (v > 0.01) fill++; minZ = Math.min(minZ, v); }
@@ -66,12 +70,13 @@ export async function run(page) {
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), 1024, 1024), 0, 0);
     const png = cv.toDataURL('image/png');
     w.view.setOverlay('water'); w.setView('orbit');
-    const years = P.STEPS * water.dt * P.MORPH / w.constants.SECONDS_PER_YEAR;
     W.restore(w);
     await t.generate(w.constants.DEFAULT_SEED);
     return {
       groundYears: +years.toFixed(1), gpuWall_s: +(ms / 1000).toFixed(1),
       channels: rows.map((r) => `row ${r.j}: ${r.n} (deepest ${r.deepest.toFixed(2)} m)`).join('; '),
+      channelSpacing_m: rows.map((r) => r.n ? Math.round((N - 20) * dx / r.n) : null).join(', '),
+      channelCells: steps.cells, axisAlignedSteps: `${(100 * steps.axisShare).toFixed(1)} %`,
       cutCells: `${(100 * cut / a.length).toFixed(1)} %`, fillCells: `${(100 * fill / a.length).toFixed(1)} %`, deepestCut_m: +minZ.toFixed(2),
       sameSeedDifferences: same, otherSeedDifferences: other, channelsContinuing: `${(continued * 100).toFixed(0)} %`, png,
     };

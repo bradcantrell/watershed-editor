@@ -2,12 +2,15 @@
 //
 // Each water step, in order (water.setCoupled):
 //   water flows (new pipe flows F2)
-//   1. transport: sediment moves with the water through the same pipes
+//   1. transport: sediment moves with the water through the same eight pipes
 //   water depths
 //   2. exchange:  below capacity the flow picks up soil (rock far more slowly), above it drops sediment
 //   3. apply:     the bed change of step 2 goes into terrain.change
 //   4. slumpOut:  where the ground is steeper than the angle of repose, soil slides to the lower neighbour
 //   5. slumpIn:   the slid soil arrives
+// and after each batch of water steps (water.step):
+//   6. creep:     soil creeps downhill, dz/dt = D laplacian(z), over the ground time that the
+//                 batch's rain stands for (see ANNUAL_RAINFALL in constants.js)
 // Every stage that reads its neighbours writes to a separate buffer, so results do not depend
 // on the order the GPU runs cells in (the same seed gives the same landscape, bit for bit).
 //
@@ -23,6 +26,7 @@
 
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, clamp, sqrt } from 'three/tsl';
 import * as C from './constants.js';
+import { PIPES, pipeInside } from './pipes.js';
 
 export class Erosion {
   constructor(renderer, terrain, water) {
@@ -35,7 +39,12 @@ export class Erosion {
     this.step = instancedArray(n, 'float');     // m, this step's bed change from exchange
     this.slump = instancedArray(n, 'vec4');     // m, soil sliding to W, E, N, S this step
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
-    this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT) };
+    this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
+    this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
+    this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M) };
+    this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
+    this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
+    this.years = 0;                                 // ground time since the last reset
     this.enabled = false;
     this._build();
     this.reset();
@@ -57,16 +66,18 @@ export class Erosion {
 
     // 1. Transport with the water (reads the old depths; the depth kernel runs after this).
     this.k.transport = perCell((i, x, y) => {
-      const own = F2.element(i), c = conc(i);
-      const inW = select(x.greaterThan(0), F2.element(idx(x.sub(1), y)).y.mul(conc(idx(x.sub(1), y))), float(0));
-      const inE = select(x.lessThan(N - 1), F2.element(idx(x.add(1), y)).x.mul(conc(idx(x.add(1), y))), float(0));
-      const inN = select(y.greaterThan(0), F2.element(idx(x, y.sub(1))).w.mul(conc(idx(x, y.sub(1)))), float(0));
-      const inS = select(y.lessThan(N - 1), F2.element(idx(x, y.add(1))).z.mul(conc(idx(x, y.add(1)))), float(0));
-      const out = own.x.add(own.y).add(own.z).add(own.w).mul(c);
-      const edgeOut = select(x.equal(0), own.x, float(0)).add(select(x.equal(N - 1), own.y, float(0)))
-        .add(select(y.equal(0), own.z, float(0))).add(select(y.equal(N - 1), own.w, float(0))).mul(c);
-      S2.element(i).assign(max(S.element(i).add(inW.add(inE).add(inN).add(inS).sub(out).mul(dt / area)), 0));
-      LG.element(i).addAssign(edgeOut.mul(dt / area));
+      const c = conc(i), ownA = F2.element(i.mul(2)), ownD = F2.element(i.mul(2).add(1));
+      let fin = float(0), fout = float(0), edgeOut = float(0);
+      for (const p of PIPES) {
+        const own = (p.buf === 'A' ? ownA : ownD)[p.c];
+        const back = pipeInside(PIPES[p.opp], x, y, N).inside;
+        const k = idx(x.sub(p.ox), y.sub(p.oy));
+        fin = fin.add(select(back, F2.element(k.mul(2).add(p.buf === 'A' ? 0 : 1))[p.c].mul(conc(k)), float(0)));
+        fout = fout.add(own);
+        edgeOut = edgeOut.add(select(pipeInside(p, x, y, N).inside, float(0), own));
+      }
+      S2.element(i).assign(max(S.element(i).add(fin.sub(fout.mul(c)).mul(dt / area)), 0));
+      LG.element(i).addAssign(edgeOut.mul(c).mul(dt / area));
     });
 
     // 2. Exchange with the bed (reads the new depths and speeds).
@@ -127,7 +138,47 @@ export class Erosion {
       T.element(i).assign(max(T.element(i).sub(fout), 0).add(fin));   // what leaves takes soil first; what arrives is loose
     });
 
+    // 6. Creep. Each cell sends soil to every lower neighbour, D w (z_i - z_j) / dx^2 dt with
+    // w = 4/6 (axis) or 1/6 (diagonal), which adds up to D times the 9-point Laplacian; no more
+    // than the soil it has. kappa = D dt / dx^2. Amounts collect in creepAcc (see CREEP_FLUSH_M).
+    const CF = this.creepFlow, CA = this.creepAcc, kappa = this.u.kappa;
+    const gc = (k) => ground(k).add(CA.element(k));
+    this.k.creepOut = perCell((i, x, y) => {
+      const z = gc(i).toVar();
+      const out = PIPES.map((p) => {
+        const { inside } = pipeInside(p, x, y, N);
+        const wt = p.diag ? 1 / 6 : 4 / 6;
+        return select(inside, max(z.sub(gc(idx(x.add(p.ox), y.add(p.oy)))), 0).mul(kappa).mul(wt), float(0)).toVar();
+      });
+      const sum = out.reduce((a, q) => a.add(q)).toVar();
+      const have = max(T.element(i).add(CA.element(i)), 0);
+      const k = select(sum.greaterThan(have), have.div(max(sum, 1e-30)), float(1));
+      CF.element(i.mul(2)).assign(vec4(out[0], out[1], out[2], out[3]).mul(k));
+      CF.element(i.mul(2).add(1)).assign(vec4(out[4], out[5], out[6], out[7]).mul(k));
+    });
+    this.k.creepIn = perCell((i, x, y) => {
+      const ownA = CF.element(i.mul(2)), ownD = CF.element(i.mul(2).add(1));
+      let fin = float(0);
+      for (const p of PIPES) {
+        // Soil arriving from the neighbour on side p, through its pipe pointing back here.
+        const q = PIPES[p.opp];
+        const from = idx(x.add(p.ox), y.add(p.oy)).mul(2).add(q.buf === 'A' ? 0 : 1);
+        fin = fin.add(select(pipeInside(p, x, y, N).inside, CF.element(from)[q.c], float(0)));
+      }
+      const fout = ownA.x.add(ownA.y).add(ownA.z).add(ownA.w).add(ownD.x).add(ownD.y).add(ownD.z).add(ownD.w);
+      CA.element(i).addAssign(fin.sub(fout));
+    });
+    this.k.creepFlush = perCell((i) => {
+      const a = CA.element(i).toVar();
+      If(a.abs().greaterThanEqual(this.u.flushAt), () => {
+        Z.element(i).addAssign(a);
+        T.element(i).assign(max(T.element(i).add(a), 0));
+        CA.element(i).assign(0);
+      });
+    });
+
     this.k.reset = perCell((i) => {
+      CA.element(i).assign(0);
       S.element(i).assign(0); S2.element(i).assign(0); dZ.element(i).assign(0); SL.element(i).assign(vec4(0)); LG.element(i).assign(0);
     });
   }
@@ -135,15 +186,42 @@ export class Erosion {
   // Erosion on: the water step carries sediment and changes the bed. Off: the bed stays put.
   setEnabled(on) {
     this.enabled = !!on;
-    this.water.setCoupled(this.enabled ? { afterFlux: [this.k.transport], afterDepth: [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn] } : null);
+    this.water.setCoupled(this.enabled ? {
+      afterFlux: [this.k.transport], afterDepth: [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
+      afterBatch: (waterSeconds) => this._afterBatch(waterSeconds),
+    } : null);
   }
   setMorphFactor(m) { this.u.morph.value = Math.min(C.MORPH_FACTOR_MAX, Math.max(1, m)); }
   get morphFactor() { return this.u.morph.value; }
-  // Years of landscape change per minute of watching, at the given water seconds per frame and frames per second.
-  yearsPerMinute(waterSecondsPerFrame, framesPerSecond) {
-    return this.u.morph.value * waterSecondsPerFrame * framesPerSecond * 60 / C.SECONDS_PER_YEAR;
+  setAnnualRainfall(mm) { this.annualRainfallMm = Math.min(C.ANNUAL_RAINFALL_MAX_MM, Math.max(C.ANNUAL_RAINFALL_MIN_MM, mm)); }
+  setCreepDiffusivity(d) { this.creepD = Math.max(0, d); }
+  // Ground years that this many seconds of the current rain stand for.
+  yearsFor(waterSeconds) {
+    const rainDepthM = this.water.u.rain.value * waterSeconds;   // u.rain is m/s, 0 when rain is off
+    return rainDepthM * this.u.morph.value / (this.annualRainfallMm * 1e-3);
   }
-  reset() { this.renderer.compute(this.k.reset); }
+  // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
+  yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
+  _afterBatch(waterSeconds) {
+    const y = this.yearsFor(waterSeconds);
+    this.years += y;
+    if (y > 0) this.creep(y);
+  }
+  // Creep for this many years (in stable steps), then move what has collected into the ground
+  // (all of it with flushAll, otherwise only where it has reached CREEP_FLUSH_M).
+  creep(years, { flushAll = false } = {}) {
+    const dx = this.terrain.cellSize, total = this.creepD * years / (dx * dx);
+    if (total > 0) {
+      const n = Math.ceil(total / C.CREEP_MAX_STEP);
+      this.u.kappa.value = total / n;
+      const b = [];
+      for (let s = 0; s < n; s++) b.push(this.k.creepOut, this.k.creepIn);
+      this.renderer.compute(b);
+    }
+    this.u.flushAt.value = flushAll ? 0 : C.CREEP_FLUSH_M;
+    this.renderer.compute(this.k.creepFlush);
+  }
+  reset() { this.renderer.compute(this.k.reset); this.years = 0; }
   // Slumping alone, n times, with no water (checks, and after big sculpting).
   slumpOnly(n = 1) {
     const b = [];
@@ -155,5 +233,5 @@ export class Erosion {
   readSuspended() { return this._read(this.sed); }
   readLedger() { return this._read(this.ledger); }
 
-  dispose() { for (const b of [this.sed, this.sed2, this.step, this.slump, this.ledger]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.sed, this.sed2, this.step, this.slump, this.ledger, this.creepFlow, this.creepAcc]) b.value.dispose?.(); }
 }

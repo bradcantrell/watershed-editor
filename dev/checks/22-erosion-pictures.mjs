@@ -23,8 +23,10 @@ export async function run(page) {
     water.setInfiltration(6.8);
     const t0 = performance.now();
     await W.run(water, Math.round(P.WATER_HOURS * 3600 / water.dt), 1000);
-    const ms = performance.now() - t0;
+    const ms = performance.now() - t0, years = e.years;
     const z = await w.terrain.readChange();
+    const { channelSteps } = await import('/dev/lib/helpers.js');
+    const steps = channelSteps(await w.terrain.readGround(), z, w.terrain.size, 0.3);
     let changed = 0, cut = 0, fill = 0;
     for (const x of z) { if (Math.abs(x) > 0.01) changed++; cut = Math.min(cut, x); fill = Math.max(fill, x); }
     v.setCursorVisible(false);
@@ -43,7 +45,7 @@ export async function run(page) {
     v.setOverlay('water'); w.setView(keep);
     W.restore(w);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { shots, changed: changed / z.length, cut, fill, years: P.WATER_HOURS * 3600 * P.MORPH / C.SECONDS_PER_YEAR, ms };
+    return { shots, steps, changed: changed / z.length, cut, fill, years, ms };
   }, { WATER_HOURS, MORPH });
   if (r.changed < 0.01) throw new Error(`only ${(r.changed * 100).toFixed(2)} % of cells changed by more than 1 cm`);
   if (-r.cut > MAX_SANE_CHANGE_M || r.fill > MAX_SANE_CHANGE_M) throw new Error(`ground changed beyond reason: cut ${r.cut} m, fill ${r.fill} m`);
@@ -52,6 +54,7 @@ export async function run(page) {
   return {
     waterHours: WATER_HOURS, morphFactor: MORPH, groundYears: +r.years.toFixed(2), gpuWall_s: +(r.ms / 1000).toFixed(1),
     cellsChangedOver1cm: `${(r.changed * 100).toFixed(1)} %`, deepestCut_m: +r.cut.toFixed(2), thickestFill_m: +r.fill.toFixed(2),
+    channelCells: r.steps.cells, axisAlignedSteps: `${(100 * r.steps.axisShare).toFixed(1)} %`,
     pictures: Object.keys(r.shots).map((f) => `out/${f}`).join(', '),
   };
 }

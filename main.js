@@ -36,7 +36,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   let terrain = null, water = null, erosion = null, sidebar = null;
-  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT };
+  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM };
 
   // Water settings survive a new landscape.
   const waterSettings = {
@@ -73,6 +73,7 @@ async function start() {
     erosion.reset();
     erosion.setEnabled(erosionSettings.on);
     erosion.setMorphFactor(erosionSettings.morph);
+    erosion.setAnnualRainfall(erosionSettings.annualRainMm);
     water.clearSprings();
     state.springMarkers = [];
     view.setSprings([]);
@@ -136,6 +137,7 @@ async function start() {
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
       else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
       else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
+      else if (name === 'annualRain') { erosionSettings.annualRainMm = v; erosion.setAnnualRainfall(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
     onAction: (a) => {
@@ -202,6 +204,7 @@ async function start() {
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
   sidebar.setParam('waterSteps', state.waterSteps, false);
   sidebar.setParam('morph', erosionSettings.morph, false);
+  sidebar.setParam('annualRain', erosionSettings.annualRainMm, false);
   showSpeed();
   setTool('look');
   setView('orbit');
@@ -214,7 +217,7 @@ async function start() {
       `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
-      erosion.enabled ? `ground time <span class="hv">${(water.time * erosion.morphFactor / C.SECONDS_PER_YEAR).toFixed(2)}</span> years (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> years per minute)` : 'erosion off',
+      erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
     ];
     if (r) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);

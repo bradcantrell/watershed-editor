@@ -43,3 +43,24 @@ export function rng(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// Direction of channels: in cells cut at least minCut m, the step of steepest descent of the
+// ground to one of the 8 neighbours (drop over distance). Returns how many such cells there are
+// and the share whose step runs along a grid axis rather than a diagonal. Channels that ignore the
+// grid give about 0.5 when their directions are spread evenly; a share near 1 on a plane tilted
+// at 45 degrees, or near 0 on one tilted along an axis, would show the grid steering the water.
+export function channelSteps(ground, change, N, minCut) {
+  let cells = 0, axis = 0;
+  for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+    const k = j * N + i;
+    if (!(change[k] <= -minCut)) continue;
+    let best = 0, bestAxis = false;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      if (!ox && !oy) continue;
+      const s = (ground[k] - ground[k + oy * N + ox]) / Math.hypot(ox, oy);
+      if (s > best) { best = s; bestAxis = !ox || !oy; }
+    }
+    if (best > 0) { cells++; if (bestAxis) axis++; }
+  }
+  return { cells, axisShare: cells ? axis / cells : NaN };
+}
