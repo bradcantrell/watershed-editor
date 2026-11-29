@@ -457,3 +457,10 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** grown seed 2 (decision 60's first choice): a clean single watershed, but stylised, and with plants it shows large tan patches of bare ground and meadow on sun-facing slopes (open item 21); the noise hills (the opening scene until decision 60).
 - **Who:** Claude (hub).
 - **Revisit:** the start in `main.js` (the end of the start-up); check 48.
+
+### 62. A separate project from the sediment interfaces
+- **Date:** 2026-11-29
+- **Decision:** the Watershed Editor is its own project. It does not join the sediment interfaces' tab bar (SITE_TABS), and its public README does not present it as part of that family. Its interface keeps the conventions it borrowed (decision 23), which are a design starting point, not a tie.
+- **Alternatives:** a fourth tab beside river, coast and flume (the option the stage 1 plan left open).
+- **Who:** Brad.
+- **Revisit:** README; a tab would mean adding the site to SITE_TABS in the sediment interface repos.

@@ -37,7 +37,7 @@ Raise, lower, smooth and flatten brushes; dig a channel along a stroke; build a 
 
 ## The interface
 
-Same look and habits as the sediment interfaces: sidebar, key list, tabs, saved scenes, guide, bottom export row. The shared `index.html` is built around a 2D canvas, so stage 1 copies its design and its scene and guide formats rather than vendoring the file. Once both are stable we can decide whether this becomes another tab of the family.
+Same look and habits as the sediment interfaces: sidebar, key list, tabs, saved scenes, guide, bottom export row. The shared `index.html` is built around a 2D canvas, so stage 1 copies its design and its scene and guide formats rather than vendoring the file. The Watershed Editor stays a separate project from the sediment interfaces (Brad, 2026-11-29, decision 62).
 
 ## Checks (run headless on a real GPU)
 

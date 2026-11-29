@@ -2,7 +2,7 @@
 
 A 3D sandbox of a small watershed, about 10 km across, where water, sediment and plants are simulated together. You shape the ground, make it rain, dam and dig channels, and plant or clear land. Then you watch the landscape answer. Runoff gathers into streams, streams cut and fill, and the plant cover follows the water, the soil and each disturbance.
 
-It runs in the browser on the GPU (three.js with WebGPU). It is a sibling of the sediment interfaces ([river](https://github.com/bradcantrell/sediment-interface), [coast](https://github.com/bradcantrell/coastal-sediment-interface), [flume](https://github.com/bradcantrell/flume-interface)) and works the same way, with one page, a sidebar, saved scenes, a guide, and checks that run headless.
+It runs in the browser on the GPU (three.js with WebGPU) as a single page with a sidebar, saved scenes, a guide, and checks that run headless.
 
 ## What is built
 
