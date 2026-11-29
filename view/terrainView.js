@@ -8,9 +8,10 @@ import {
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
-  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2,
+  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, MIDSUMMER_DAY } from './plants.js';
 
 // View settings (not physics). All chosen.
 export const DEFAULT_VERTICAL_EXAGGERATION = 2;  // x; chosen so 10 km of gentle relief reads in 3D
@@ -42,10 +43,12 @@ const FILL_STEPS = [[0.85, 0.94, 0.75], [0.62, 0.84, 0.45], [0.36, 0.67, 0.22], 
 const CUTFILL_STEP_AT = [0.35, 0.45, 0.6, 0.82];   // fractions of full scale where each step is fully on; below the first, neutral grey; chosen
 const CUTFILL_FIRST_FADE = 0.15;                  // the palest step fades in from this fraction (soft, not outlined); chosen
 const CUTFILL_NEUTRAL = [0.80, 0.80, 0.78];      // light grey ground; chosen
-// Plant communities' colours (stage 2): cove hardwoods, oak-pine, meadow, riparian, wetland; chosen
-// to sit with the proxy palette above.
-// Ground colour of each plant community in mid-summer (cove, oak-pine, meadow, riparian, wetland); chosen from summer aerial photographs of the Blue Ridge.
-const PLANT_COLOURS = [[0.12, 0.28, 0.17], [0.27, 0.36, 0.17], [0.56, 0.60, 0.32], [0.27, 0.47, 0.25], [0.36, 0.46, 0.40]];
+// Plant cover (stage 2; colours and seasons in view/plants.js). The cover is averaged over 3 x 3
+// samples COVER_BLEND_CELLS apart (weights 1-2-1) for the colour, so communities meet in soft
+// gradients, not hard cell edges (the data is not changed).
+const COVER_BLEND_CELLS = 2;
+const MOTTLE_3D = 0.12, MOTTLE_MAP = 0.04;   // canopy texture: fraction of brightness; chosen
+const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
 export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
@@ -154,6 +157,8 @@ export class TerrainView {
     this.hazeOn = uniform(1);
     this.time = uniform(0);         // s, for the water's moving streaks
     this.plantsOn = uniform(0);     // 1: ground coloured by the plant model's cover
+    this.day = uniform(MIDSUMMER_DAY);   // day of the year, for the plants' colours (seasons in the storm mode)
+    this.plants = null;
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.mode = 'orbit';
@@ -174,6 +179,12 @@ export class TerrainView {
       this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay, this.time);
       this.waterMesh.visible = this.overlay.value <= 2;
       this.scene.add(this.waterMesh);
+    }
+    if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
+    if (ecology) {
+      this.plants = new Plants({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
+        haze: { near: HAZE_NEAR_M, distance: HAZE_DISTANCE_M, max: HAZE_MAX, colour: HAZE_COLOUR } });
+      this.scene.add(this.plants.group);
     }
     this.setSprings([]);
     this._buildCameras(terrain.extent);
@@ -263,8 +274,17 @@ export class TerrainView {
     const vWet = varying(this.water ? this.water.heightNodes().depth.element(i) : float(0), 'vTerrainWet');
     const vDrawn = varying(vec3(px, h.mul(ex), pz), 'vTerrainDrawn');   // drawn position, for haze
     const eco = this.ecology?.drawNodes();
-    const vCoverA = varying(eco ? eco.cover.element(i) : vec4(0), 'vTerrainCoverA');
-    const vCoverW = varying(eco ? eco.wetland.element(i) : float(0), 'vTerrainCoverW');
+    let cA = vec4(0), cW = float(0);
+    if (eco) {
+      const B = COVER_BLEND_CELLS;
+      for (const oy of [-1, 0, 1]) for (const ox of [-1, 0, 1]) {
+        const wgt = (2 - Math.abs(ox)) * (2 - Math.abs(oy)) / 16;
+        const k = at(x.add(ox * B), y.add(oy * B));
+        cA = cA.add(eco.cover.element(k).mul(wgt)); cW = cW.add(eco.wetland.element(k).mul(wgt));
+      }
+    }
+    const vCoverA = varying(cA, 'vTerrainCoverA');
+    const vCoverW = varying(cW, 'vTerrainCoverW');
 
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = vec3(px, h.mul(ex), pz);
@@ -295,10 +315,9 @@ export class TerrainView {
       const rockiness = smoothstep(ROCK_SLOPE[0], ROCK_SLOPE[1], vSlope);
       const ground = mix(mix(veg, v3(ROCK), rockiness), v3(BARE), smoothstep(BARE_CHANGE_M[0], BARE_CHANGE_M[1], abs(vChange)));
       // With plants: the cells' cover in each community's colour, over the bare ground.
-      const ca = vCoverA, cw = vCoverW, ctot = clamp(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw), 0, 1);
-      const plants = v3(PLANT_COLOURS[0]).mul(ca.x).add(v3(PLANT_COLOURS[1]).mul(ca.y)).add(v3(PLANT_COLOURS[2]).mul(ca.z)).add(v3(PLANT_COLOURS[3]).mul(ca.w)).add(v3(PLANT_COLOURS[4]).mul(cw));
-      const bareGround = mix(v3(BARE), v3(ROCK), rockiness);
-      const withPlants = plants.add(bareGround.mul(float(1).sub(ctot)));
+      const m = mottle(vWorld.xz);
+      const bareGround = mix(v3(BARE_EARTH), v3(ROCK_COLOUR), rockiness);
+      const withPlants = coverColour(vCoverA, vCoverW, bareGround, this.day, m).mul(float(1).add(m.mul(select(this.hazeOn.greaterThan(0.5), float(MOTTLE_3D), float(MOTTLE_MAP)))));
       const covered = select(this.plantsOn.greaterThan(0.5), withPlants, ground);
       const damp = covered.mul(float(1).sub(smoothstep(0.0005, 0.02, vWet).mul(0.25)));
       const tinted = mix(damp, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
@@ -319,7 +338,7 @@ export class TerrainView {
       }
       const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
       // The map is drawn on paper: its ground colour mixed toward MAP_PAPER.
-      const onPaper = mix(tinted, v3(MAP_PAPER), select(this.hazeOn.greaterThan(0.5), float(0), float(MAP_PAPER_MIX)));
+      const onPaper = mix(tinted, v3(MAP_PAPER), select(this.hazeOn.greaterThan(0.5), float(0), select(this.plantsOn.greaterThan(0.5), float(MAP_PAPER_MIX_PLANTS), float(MAP_PAPER_MIX))));
       const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper));
       // Cut/fill keeps its colours clean: a softer light on it.
       const lit = surface.mul(select(this.overlay.equal(3), light.mul(0.55).add(0.45), light)).toVar();
@@ -460,7 +479,26 @@ export class TerrainView {
     return { origin: new Vector3(origin.x, origin.y / e, origin.z), direction: new Vector3(direction.x, direction.y / e, direction.z).normalize() };
   }
 
-  render() { this.time.value = performance.now() / 1000; this.renderer.render(this.scene, this.camera); }
+  // The map's cover legend (null when plant cover is not drawn on the map).
+  mapLegend() {
+    if (this.plantsOn.value < 0.5 || this.overlay.value > 2) return null;
+    return legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS);
+  }
+  setDayOfYear(d) { this.day.value = ((d % 365) + 365) % 365; }
+  render() {
+    this.time.value = performance.now() / 1000;
+    this._preparePlants();
+    this.renderer.render(this.scene, this.camera);
+  }
+  // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
+  _preparePlants() {
+    if (this.plants) {
+      const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
+        && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);
+      this.plants.group.visible = show;
+      if (show) this.plants.update(this.orbitControls.target, this.orbitCamera.position);
+    }
+  }
 
   // Render one frame into an offscreen target and read its pixels (checks only).
   async renderToPixels(w, h) {
@@ -468,6 +506,7 @@ export class TerrainView {
     const keep = [this._w, this._h];
     this._fitCameras(w / h);
     this.renderer.setRenderTarget(rt);
+    this._preparePlants();
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
     const px = await this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h);

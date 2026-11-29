@@ -31,7 +31,38 @@ export async function run(page) {
     await w.newLandscape({ kind: 'scene', scene: '/scenes/rivanna-doyles/scene.json' });
     out.shares.doylesStart = await shares();
     out.shots['doyles-3d'] = await grab('orbit');
-    out.shots['doyles-map'] = await grab('plan');
+    {
+      // The map with its furniture (scale bar, north arrow, plant cover legend), as a saved still.
+      w.setView('plan'); v.setOverlay('water'); v.setCursorVisible(false);
+      const px = await v.renderToPixels(1920, 1080);
+      const c = document.createElement('canvas'); c.width = 1920; c.height = 1080;
+      const g = c.getContext('2d');
+      g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), 1920, 1080), 0, 0);
+      const { drawMapFurniture } = await import('/view/mapFurniture.js');
+      const cw = w.renderer.domElement.getBoundingClientRect().width;
+      drawMapFurniture(g, 1920, 1080, v.mapMetresPerPixel(cw) * cw / 1920, 1.4, v.mapLegend());
+      out.shots['doyles-map'] = c.toDataURL('image/png');
+    }
+    // Close up: the camera 1.2 km from a point on the valley side, looking across it.
+    const close = async (tx, tz, az, tag) => {
+      w.setView('orbit');
+      const cam = v.orbitCamera, ctl = v.orbitControls, L = w.terrain.extent;
+      const hgt = (await w.terrain.readHeights())[Math.floor(tz / w.terrain.cellSize) * w.terrain.size + Math.floor(tx / w.terrain.cellSize)] * v.exaggeration.value;
+      const keepT = ctl.target.clone(), keepP = cam.position.clone();
+      ctl.target.set(tx, hgt, tz);
+      cam.position.set(tx + 1000 * Math.cos(az), hgt + 600, tz + 1000 * Math.sin(az));
+      ctl.update();
+      out.shots[tag] = await grab('orbit');
+      ctl.target.copy(keepT); cam.position.copy(keepP); ctl.update();
+    };
+    await close(w.terrain.extent * 0.45, w.terrain.extent * 0.45, 0.8, 'doyles-close');
+    // Seasons (storm mode): spring green-up, autumn colour, winter.
+    for (const [day, name] of [[118, 'spring'], [292, 'autumn'], [20, 'winter']]) {
+      v.setDayOfYear(day);
+      out.shots[`doyles-3d-${name}`] = await grab('orbit');
+      await close(w.terrain.extent * 0.45, w.terrain.extent * 0.45, 0.8, `doyles-close-${name}`);
+    }
+    v.setDayOfYear(196);
     // A storm on Doyles (30 mm/h for 50 minutes, default infiltration), with the plants acting on
     // the water and without (stage 1's bare physics), in the depth overlay.
     {

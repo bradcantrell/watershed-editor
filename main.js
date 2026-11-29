@@ -9,6 +9,7 @@ import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
+import { MIDSUMMER_DAY } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
@@ -44,6 +45,7 @@ async function start() {
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
+    seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
   };
 
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
@@ -197,8 +199,11 @@ async function start() {
     if (mode !== 'storm' && mode !== 'longterm') throw new Error(`unknown ground mode "${mode}"`);
     state.groundMode = mode;
     if (mode === 'longterm') { water.reset(); longTerm.setAnnualRainfall(erosionSettings.annualRainMm); }
+    view.setDayOfYear(mode === 'longterm' ? MIDSUMMER_DAY : state.seasonDay);   // the long-term mode shows mid-summer (decision 37)
     sidebar.show('groundMode', mode);
   }
+  // The season the plants are drawn in (storm mode), as a day of the year.
+  function setSeasonDay(d) { state.seasonDay = ((Math.round(d) % 365) + 365) % 365; if (state.groundMode !== 'longterm') view.setDayOfYear(state.seasonDay); }
   function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); }
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
@@ -248,7 +253,7 @@ async function start() {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d');
     g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), w, h), 0, 0);
-    if (view.mode === 'plan') drawMapFurniture(g, w, h, view.mapMetresPerPixel(r.width) / k, k);
+    if (view.mode === 'plan') drawMapFurniture(g, w, h, view.mapMetresPerPixel(r.width) / k, k, view.mapLegend());
     return new Promise((resolve) => c.toBlob((b) => { if (save) download(b, `watershed-${stamp()}.png`); resolve({ width: w, height: h, bytes: b.size }); }, 'image/png'));
   }
   // Video of the view as WebM (as the flume: VP9, else VP8; 30 frames/s, 12 Mbit/s).
@@ -471,7 +476,7 @@ async function start() {
     if (furniture.width !== Math.round(r.width * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
     const g = furniture.getContext('2d');
     g.clearRect(0, 0, furniture.width, furniture.height);
-    drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr);
+    drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr, view.mapLegend());
   }
 
   function resize() {
@@ -568,7 +573,7 @@ async function start() {
     get ecology() { return ecology; },
     get state() { return state; },
     get sidebar() { return sidebar; },
-    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame, undo,
+    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

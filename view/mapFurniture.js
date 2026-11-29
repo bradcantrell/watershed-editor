@@ -1,7 +1,7 @@
 // Map furniture for the map view and saved map images: a scale bar and a north arrow, drawn on a
 // 2D canvas (the family's Courier, light on the dark page). North is up in the map view.
 
-export function drawMapFurniture(ctx, w, h, metresPerPixel, scale = 1) {
+export function drawMapFurniture(ctx, w, h, metresPerPixel, scale = 1, legend = null) {
   if (!(metresPerPixel > 0)) return;
   const s = scale;
   // Scale bar: a round length near a fifth of the width, in two halves.
@@ -28,5 +28,22 @@ export function drawMapFurniture(ctx, w, h, metresPerPixel, scale = 1) {
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.beginPath(); ctx.moveTo(ax, ay - 4 * s); ctx.lineTo(ax + 7 * s, ay + 18 * s); ctx.lineTo(ax, ay + 13 * s); ctx.lineTo(ax - 7 * s, ay + 18 * s); ctx.closePath(); ctx.fill();
   ctx.fillText('N', ax - 4 * s, ay + 34 * s);
+  // Plant cover legend, bottom right: a swatch per community as drawn on the map.
+  if (legend?.length) {
+    const row = 18 * s, pad = 10 * s, sw = 22 * s, bw = 196 * s, bh = pad * 2 + row * (legend.length + 1);
+    const bx = w - bw - 16 * s, by = h - bh - 16 * s;
+    ctx.fillStyle = 'rgba(8,8,16,0.62)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillText('plant cover', bx + pad, by + pad + 12 * s);
+    legend.forEach((e, k) => {
+      const y = by + pad + row * (k + 1);
+      ctx.fillStyle = `rgb(${e.rgb.map((c) => Math.round(Math.min(1, c) * 255)).join(',')})`;
+      ctx.fillRect(bx + pad, y + 3 * s, sw, 12 * s);
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1 * s; ctx.strokeRect(bx + pad, y + 3 * s, sw, 12 * s);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillText(e.name, bx + pad + sw + 8 * s, y + 13 * s);
+    });
+  }
   ctx.restore();
 }

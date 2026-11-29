@@ -351,3 +351,17 @@ while building inside an approved step and reported afterwards.
 - **Who:** Claude (build); the caveat kept at Claude (hub)'s request.
 - **Revisit:** check 40; `model/erosion.js`.
 
+
+### 48. Seasons: a setting, not a clock
+- **Date:** 2026-11-29
+- **Decision:** the storm mode draws the plants at a chosen day of the year (mid July by default; part 5 adds the season control); the day does not run with the ground clock. At the default speed one second of water is about 0.9 days of ground time, so a running season would pass a year in under a second of screen time and strobe, which is what decision 37 kept out of the long-term mode. The long-term mode always shows mid-summer. Phenology in `view/plants.js`: leaves out from mid April (day 105-130), fresh green into mid May, autumn colour peaking about 20 October (day 292; a third of the crowns red), bare from early November; hemlock (15 % of cove) and pines (30 % of oak-pine) stay green.
+- **Alternatives:** the season driven by the ground clock (strobes); by the water's own seconds (a storm never sees a season change).
+- **Who:** Claude (build).
+- **Revisit:** `setSeasonDay` in `main.js`; phenology constants in `view/plants.js`; check 42.
+
+### 49. Drawing the plants
+- **Date:** 2026-11-29
+- **Decision:** the ground's colour is the cover-weighted mean of the communities' colours, the cover averaged over 3 x 3 samples 2 cells apart (soft gradients, no hard class edges), with canopy texture at three scales (crown 14 m, groups 56 m, stands 170 m) on stage D's lighting, ambient occlusion and haze. Hues after Claude (hub)'s notes: cove a deep cool blue-green, oak-pine a warm olive, meadow straw, riparian a fresh green, wetland teal with ochre flecks, bare ground warm brown; the north-south contrast is carried by hue, since the north-west sun lights the dark north-facing coves and shades the light south-facing oak. The map keeps more of its colour (22 % paper instead of 62 %) with a plant cover legend. Trees: a candidate every 9 m in a 3.8 km window round the camera's target (176,400), community and evergreen picked from the cell's cover by a stable hash, drawn as broadleaf crowns on trunks and conifers at true size (cove 29 m, oak-pine 21, riparian 17, conifers 19-24), soft shaded, each crown slightly different; full size within 0.9 km of the camera and gone by 1.8 km, where a crown is under a pixel; hidden in the map view. Measured with full forest cover close up: 7.9 ms a frame at 1024 (8.0 raining); 20.8 ms at 2048, the terrain mesh's cost (the trees do not grow with the map).
+- **Alternatives:** trees across the whole map (millions of crowns, all under a pixel from the default view); class colours without blending (posterised).
+- **Who:** Claude (build), on Claude (hub)'s colour notes.
+- **Revisit:** `view/plants.js`; `COVER_BLEND_CELLS`, `MOTTLE_*`, `MAP_PAPER_MIX_PLANTS` in `view/terrainView.js`; check 42.
