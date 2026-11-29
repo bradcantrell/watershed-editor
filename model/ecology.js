@@ -39,6 +39,9 @@ export class Ecology {
     this.bucket = instancedArray(n, 'vec2');         // x: soil water (m), y: the water model's infiltration ledger at the last update (m)
     this.ledger = instancedArray(n, 'vec4');         // m of water: x in (infiltration), y evapotranspiration, z drainage
     this.landuse = instancedArray(n, 'float');       // 0: natural; 1 + f: managed, kept as meadow at share f (the rest bare)
+    // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
+    this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
+    this.hasUndo = false;
     this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), twiMean: uniform(C.ECO_TWI_RANGE[0]), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     this.years = 0;
@@ -240,8 +243,18 @@ export class Ecology {
       const best = select(m.lessThan(0.05), float(-1), select(st.x.equal(m), float(0), select(st.y.equal(m), float(1), select(st.z.equal(m), float(2), select(st.w.equal(m), float(3), float(4))))));
       this.overlayData.element(i).assign(vec4(best.add(m.mul(0.99)), clamp(B.element(i).x.div(C.ECO_BUCKET_M), 0, 1), slopeHeat(x, y).heat, this.landuse.element(i)));
     });
+    this.k.undoSave = perCell((i) => {
+      this.undoCover.element(i).assign(this.cover[0].element(i)); this.undoW.element(i).assign(this.coverW[0].element(i));
+      this.undoLand.element(i).assign(vec2(this.landuse.element(i), E.element(i).x));
+    });
+    this.k.undoLoad = perCell((i) => {
+      this.cover[0].element(i).assign(this.undoCover.element(i)); this.coverW[0].element(i).assign(this.undoW.element(i));
+      const l = this.undoLand.element(i);
+      this.landuse.element(i).assign(l.x); E.element(i).x.assign(l.y);
+    });
     this.k.clearLanduse = perCell((i) => { this.landuse.element(i).assign(0); });
     this.k.touchLanduse = Fn(() => { this.suit.element(0).x.assign(this.landuse.element(0)); })().compute(1);
+    this.k.touchState = Fn(() => { this.suit.element(0).assign(this.cover[0].element(0).add(vec4(this.coverW[0].element(0), this.landuse.element(0), B.element(0).x, E.element(0).x))); })().compute(1);
     this.k.touchCover = Fn(() => { this.suit.element(0).assign(this.cover[0].element(0).add(vec4(this.coverW[0].element(0)))); })().compute(1);
     this.k.setCover = perCell((i) => { this.cover[0].element(i).assign(u.setA); this.coverW[0].element(i).assign(u.setW); });
     this.k.bare = [0, 1].map((s) => perCell((i) => { this.cover[s].element(i).assign(vec4(0)); this.coverW[s].element(i).assign(0); }));
@@ -296,7 +309,7 @@ export class Ecology {
     this.years = 0;
   }
 
-  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); this.years = 0; }
+  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); this.years = 0; this.hasUndo = false; }
 
   // Land use from NLCD class codes (ECO_MANAGED_MEADOW): managed where listed, natural elsewhere.
   setLanduseFromLandcover(codes) {
@@ -319,6 +332,25 @@ export class Ecology {
     this.renderer.compute([this.k.brush, this.k.effects]);
   }
   readLanduse() { return this._read(this.landuse); }
+  // Undo for the plant brush: save at the start of a stroke, load to take it back (one step).
+  saveUndo() { if (this.side !== 0) throw new Error('Ecology.saveUndo: cover is not in buffer 0'); this.renderer.compute(this.k.undoSave); this.hasUndo = true; }
+  undoLast() { if (!this.hasUndo) return false; this.renderer.compute([this.k.undoLoad, this.k.effects]); this.hasUndo = false; return true; }
+  // The whole plant state, for scene files: cover (4 per cell), wetland, land use, soil bucket (2 per
+  // cell), and env (years since disturbance, ground at the last disturbance, wetland suitability,
+  // wetness index; 4 per cell).
+  async readState() {
+    if (this.side !== 0) throw new Error('Ecology.readState: cover is not in buffer 0');
+    const [cover, wetland, landuse, bucket, env] = await Promise.all([this._read(this.cover[0]), this._read(this.coverW[0]), this._read(this.landuse), this._read(this.bucket), this._read(this.env)]);
+    return { cover, wetland, landuse, bucket, env };
+  }
+  setState(s) {
+    const n = this.terrain.cellCount;
+    const put = (node, a, k, name) => { if (!a || a.length !== k * n) throw new Error(`Ecology.setState: ${name} has ${a?.length} values, expected ${k * n}`); node.value.array.set(a); node.value.needsUpdate = true; };
+    put(this.cover[0], s.cover, 4, 'cover'); put(this.coverW[0], s.wetland, 1, 'wetland'); put(this.landuse, s.landuse, 1, 'land use');
+    put(this.bucket, s.bucket, 2, 'bucket'); put(this.env, s.env, 4, 'env');
+    this.side = 0;
+    this.renderer.compute([this.k.touchState, this.k.effects]);
+  }
   // Refresh the plant overlays' data (once a frame while one is shown).
   updateOverlay() { this.renderer.compute(this.k.overlay); }
   overlayNode() { return storage(this.overlayData.value, 'vec4', this.terrain.cellCount).toReadOnly(); }
@@ -365,5 +397,5 @@ export class Ecology {
   readBucket() { return this._read(this.bucket); }
   readLedger() { return this._read(this.ledger); }
 
-  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData]) b.value.dispose?.(); }
+  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData, this.undoCover, this.undoW, this.undoLand]) b.value.dispose?.(); }
 }

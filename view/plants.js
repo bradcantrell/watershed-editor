@@ -25,7 +25,7 @@ export const COMMUNITY_NAMES = ['cove hardwoods', 'oak-pine', 'meadow', 'streams
 // than hue. In summer, cove is darker and cooler and oak-pine lighter and warmer (sunlit dry
 // ridges), so the north-south pattern reads first even against the north-west sun.
 export const SUMMER = [
-  [0.08, 0.25, 0.21],   // cove: deep cool blue-green (tulip poplar, basswood, buckeye, hemlock)
+  [0.08, 0.25, 0.21],   // cove: deep cool blue-green (tulip poplar, basswood, sugar maple, buckeye)
   [0.43, 0.45, 0.28],   // oak-pine: warm, light olive (chestnut, white and red oak, pines)
   [0.60, 0.63, 0.35],   // meadow: green-gold grass in July
   [0.30, 0.48, 0.22],   // riparian: fresh green (sycamore, alder, willow)
@@ -36,8 +36,8 @@ const SPRING = [[0.36, 0.52, 0.28], [0.50, 0.56, 0.31], [0.56, 0.64, 0.34], [0.4
 const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.70, 0.62, 0.40], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, straw, ochre, ochre
 const AUTUMN_B = [[0.50, 0.37, 0.19], [0.46, 0.40, 0.22], [0.60, 0.50, 0.34], [0.46, 0.44, 0.24], [0.52, 0.46, 0.30]];   // bronze, olive-bronze, ...
 const WINTER = [[0.40, 0.35, 0.32], [0.46, 0.40, 0.34], [0.64, 0.58, 0.44], [0.52, 0.46, 0.40], [0.60, 0.51, 0.38]];
-export const EVERGREEN = [0.12, 0.24, 0.18];        // hemlock and pine crowns, all year
-export const EVERGREEN_SHARE = [0.15, 0.3, 0, 0, 0];   // share of evergreens: hemlock in coves, pines in oak-pine; chosen
+export const EVERGREEN = [0.12, 0.24, 0.18];        // pine crowns, all year
+export const EVERGREEN_SHARE = [0.08, 0.3, 0, 0, 0];   // share of evergreens: white pine in coves, pitch, Table Mountain and Virginia pine in oak-pine; chosen. Eastern hemlock, once a large share of the coves, has been largely killed since the 1990s-2000s by the hemlock woolly adelgid (decision 57)
 export const WETLAND_OCHRE = [0.62, 0.53, 0.30];
 export const BARE_EARTH = [0.56, 0.42, 0.29];       // warm brown
 export const ROCK = [0.64, 0.60, 0.54];
@@ -129,7 +129,7 @@ export const CROWN_GAIN = 1.25;         // crowns' light; with CANOPY_SHADE it m
 export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D view, where trees grow: a canopy shades itself; chosen with CROWN_GAIN
 const STAND_M = 45;                     // m; the scale of clumps and gaps in the canopy; chosen
 const GAPS = [-0.85, -0.55];              // stand noise below the first: a gap; above the second: full density; chosen
-const CONIFER_H = [24, 19];    // m; hemlock in coves, pines on dry slopes
+const CONIFER_H = [28, 19];    // m; white pine in coves (tall), pitch and Virginia pine on dry slopes
 export const SLOT_M = 9;       // m between tree candidates (crowns overlap: a closed canopy); chosen
 export const SLOTS_ACROSS = 420;   // slots across the window round the target (3.8 km); chosen for frame time
 const FADE_FROM = 0.75;        // trees thin out from this fraction of the window's half-width; chosen
@@ -192,9 +192,10 @@ export class Plants {
         const g = (x, z) => { const j = at(x, z); return H.element(j).add(Z.element(j)); };
         const h = mix(mix(g(x0, z0), g(x0.add(1), z0), tx), mix(g(x0, z0.add(1)), g(x0.add(1), z0.add(1)), tx), tz);
         // Community by the cover fractions; trees only for cove, oak-pine, riparian.
-        // Picked in proportion to each community's cover over its crown area, so the canopy each
-        // shows (taller, broader cove crowns cover more) matches its cover fraction.
-        const ar = (k) => (TREE[1].r / TREE[k].r) ** 2;
+        // Picked in proportion to each community's cover over its crown area times its height, so the
+        // canopy each shows from above and at an angle (taller, broader cove crowns cover and hide
+        // more) matches its cover fraction.
+        const ar = (k) => (TREE[1].r / TREE[k].r) ** 2 * (TREE[1].h / TREE[k].h);
         const wsum = ca.x.mul(ar(0)).add(ca.y).add(ca.z).add(ca.w.mul(ar(3)));
         const norm = select(wsum.greaterThan(1e-6), ca.x.add(ca.y).add(ca.z).add(ca.w).div(wsum), float(1));
         const u = hash(hx, hz, 2), c0 = ca.x.mul(ar(0)).mul(norm), c1 = c0.add(ca.y.mul(norm)), c2 = c1.add(ca.z.mul(norm)), c3 = c2.add(ca.w.mul(ar(3)).mul(norm));

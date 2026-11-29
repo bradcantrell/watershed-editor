@@ -1,7 +1,8 @@
 // Saving and opening a scene gives the same state (the plan's check): a scene with sculpted
 // ground, erosion, water, a spring, a walled edge and changed controls is saved to a .zip, read
 // back and opened; ground, change, soil, water and springs come back bit for bit, and the
-// controls, walls and clocks are restored.
+// controls, walls and clocks are restored. With the plants (stage 2): cover, wetland, land use,
+// soil water and the plants' record come back bit for bit too, after brushing and growth.
 export const name = 'saving and opening a scene gives the same state';
 
 export async function run(page) {
@@ -18,8 +19,15 @@ export async function run(page) {
     w.setWalls({ north: true });
     sb.setParam('infiltration', 3.4, true); sb.choose('overlay', 'cutfill', true);
     water.step(400);
+    // Plants: plant a patch, keep another as pasture, grow a little.
+    const eco = w.ecology;
+    t.setBrush({ radius: 300, strength: 1 });
+    await pickDown(t, L * 0.3, L * 0.6); for (let k = 0; k < 5; k++) eco.applyBrush('plant', 0, 0.1);
+    await pickDown(t, L * 0.7, L * 0.7); for (let k = 0; k < 5; k++) eco.applyBrush('pasture', 0, 0.1);
+    eco.afterWater(400 * water.dt, 3);
+    t.setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
     await w.renderer.backend.device.queue.onSubmittedWorkDone();
-    const read = async () => Promise.all([t.readHeights(), t.readChange(), t.readSoil(), water.readDepth(), water.readSpringField()]);
+    const read = async () => { const [h, z, s, d, sp, p] = await Promise.all([t.readHeights(), t.readChange(), t.readSoil(), water.readDepth(), water.readSpringField(), w.ecology.readState()]); return [h, z, s, d, sp, p.cover, p.wetland, p.landuse, p.bucket, p.env]; };
     const a = await read();
     const clocks = [water.time, e.years];
     const files = await w.sceneFiles();
@@ -29,7 +37,9 @@ export async function run(page) {
     sb.setParam('infiltration', 6.8, true);
     const scene = await w.openScene(await blob.arrayBuffer());
     const b = await read();
-    const names = ['heights', 'change', 'soil', 'water', 'springs'];
+    const names = ['heights', 'change', 'soil', 'water', 'springs', 'plantCover', 'wetland', 'landuse', 'soilWater', 'plantRecord'];
+    let managed = 0; for (const v of a[7]) if (v >= 1) managed++;
+    if (managed < 100) fail(`only ${managed} managed cells before saving; the land use round trip tests nothing`);
     const diffs = {};
     a.forEach((arr, k) => { let d = 0; for (let i = 0; i < arr.length; i++) if (arr[i] !== b[k][i]) d++; diffs[names[k]] = d; });
     for (const [k, d] of Object.entries(diffs)) if (d) fail(`${k}: ${d} cells differ after saving and opening`);

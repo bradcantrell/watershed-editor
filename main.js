@@ -264,7 +264,11 @@ async function start() {
     view.setCutFillScale(state.cutFillScale, state.fillScale);
     return state.cutFillScale;
   }
-  function undo() { if (terrain.undoLast()) { state.sectionData = null; } }
+  // Undo the last change, to the ground or to the plants, whichever came last.
+  function undo() {
+    if (state.lastEdit === 'plants' && ecology.undoLast()) { state.lastEdit = 'ground'; return; }
+    if (terrain.undoLast()) state.sectionData = null;
+  }
   function restart() {
     const L = state.landscape;
     return newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.size, scene: L.scene });
@@ -327,7 +331,7 @@ async function start() {
   // Scene file: a .zip with scene.json (what the landscape is, every control, walls, springs and
   // the clocks) and the ground, soil, water and springs as float32 grids.
   async function sceneFiles() {
-    const [h, z, soil, depth, springs] = await Promise.all([terrain.readHeights(), terrain.readChange(), terrain.readSoil(), water.readDepth(), water.readSpringField()]);
+    const [h, z, soil, depth, springs, plants] = await Promise.all([terrain.readHeights(), terrain.readChange(), terrain.readSoil(), water.readDepth(), water.readSpringField(), ecology.readState()]);
     const controls = {};
     for (const el of document.querySelectorAll('#sidebar input[data-param], #sidebar select[data-param]')) controls[el.dataset.param] = el.value;
     const L = state.landscape;
@@ -337,9 +341,17 @@ async function start() {
       controls, chosen: { ...sidebar.chosen }, walls: sidebar.flags('walls'), springs: state.springMarkers,
       clocks: { waterSeconds: water.time, groundYears: erosion.years, longTermYears: longTerm.years },
       grids: { heights: 'heights.f32', change: 'change.f32', soil: 'soil.f32', water: 'water.f32', springs: 'springs.f32', format: 'float32 little-endian, row-major, row 0 north, column 0 west' },
+      // The plants (stage 2): cover of cove, oak-pine, meadow, riparian (4 per cell), wetland, land use
+      // (0 natural, 1 + meadow share managed), soil bucket (water m, ledger m), and their record
+      // (years since disturbance, ground at the last disturbance, wetland suitability, wetness index);
+      // the land cover map (NLCD class codes) if the scene has one, for starting the plants again.
+      plants: { start: state.plantStart, season: state.seasonDay, cover: 'plant-cover.f32', wetland: 'plant-wetland.f32', landuse: 'landuse.f32', bucket: 'soil-water.f32', record: 'plant-record.f32', landcover: state.landcover ? 'landcover.u8' : null },
     };
     return [{ name: 'scene.json', data: JSON.stringify(scene, null, 2) },
-      { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs }];
+      { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs },
+      { name: 'plant-cover.f32', data: plants.cover }, { name: 'plant-wetland.f32', data: plants.wetland }, { name: 'landuse.f32', data: plants.landuse },
+      { name: 'soil-water.f32', data: plants.bucket }, { name: 'plant-record.f32', data: plants.env },
+      ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : [])];
   }
   async function saveScene() { download(makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
   async function openScene(buffer) {
@@ -354,11 +366,20 @@ async function start() {
     terrain.setChange(f32('change.f32'));
     terrain.setSoil(f32('soil.f32'));
     water.setDepth(f32('water.f32'));
+    // The plants, if the file has them (scenes saved before stage 2 start their plants from suitability).
+    if (scene.plants) {
+      const fk = (name, k) => { const b = need(name); const a = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(); if (a.length !== k * n * n) throw new Error(`${name}: ${a.length} values for a ${n} grid`); return a; };
+      if (scene.plants.landcover) { const b = need(scene.plants.landcover); state.landcover = b.slice(); }
+      ecology.setState({ cover: fk(scene.plants.cover, 4), wetland: fk(scene.plants.wetland, 1), landuse: fk(scene.plants.landuse, 1), bucket: fk(scene.plants.bucket, 2), env: fk(scene.plants.record, 4) });
+      state.plantStart = scene.plants.start ?? state.plantStart;
+      sidebar.show('plantStart', state.plantStart);
+      if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
+    }
     state.springMarkers = scene.springs ?? [];
     water.setSpringField(f32('springs.f32'), state.springMarkers);
     view.setSprings(state.springMarkers);
     for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
-    for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
+    for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
     water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
     state.landscape.title = scene.landscape.title;
@@ -447,7 +468,8 @@ async function start() {
     wantsClick: () => state.tool === 'spring',
     onStrokeStart: () => {
       pick();
-      if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) terrain.saveUndo();
+      if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) { terrain.saveUndo(); state.lastEdit = 'ground'; }
+      if (state.tool === 'plants') { ecology.saveUndo(); state.lastEdit = 'plants'; }
       if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke();
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },

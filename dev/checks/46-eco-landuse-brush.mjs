@@ -53,6 +53,12 @@ export async function run(page) {
     const lu2 = await e.readLanduse(), afterPasture = await e.readCover();
     if (!inner2.every((i) => lu2[i] >= 1.5)) fail('keep as pasture did not mark the brushed land as managed meadow');
     if (!(meanOn(afterPasture, inner2, meadowOf) > 0.95)) fail('keep as pasture did not make the brushed land meadow');
+    // Undo takes a plant stroke back exactly.
+    const beforeStroke = await e.readState();
+    e.saveUndo(); brush('clear');
+    if (!e.undoLast()) fail('the plant brush has nothing to undo');
+    const afterUndo = await e.readState();
+    for (const k of ['cover', 'wetland', 'landuse']) { let d = 0; for (let i = 0; i < beforeStroke[k].length; i++) if (beforeStroke[k][i] !== afterUndo[k][i]) d++; if (d) fail(`undo left ${d} values of ${k} changed`); }
     brush('wild');
     const lu3 = await e.readLanduse();
     if (!inner2.every((i) => lu3[i] === 0)) fail('let go wild did not return the brushed land to natural');

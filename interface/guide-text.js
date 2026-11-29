@@ -59,13 +59,13 @@ export const GUIDE_STEPS = [
   },
   {
     id: 'plants', target: ['[data-value="suits"]', '[data-value="moisture"]', '[data-value="heat"]'], title: 'where plants grow',
-    text: `<p>Five kinds of plant cover grow here. Cove hardwoods are the tall tulip poplars, basswood and hemlock of cool, moist hollows. Oak and pine hold the drier, sunnier slopes. Meadow is grasses and wildflowers, streamside woods are sycamore, alder and willow, and wetland is sedges and cattail on soaked ground.</p>
+    text: `<p>Five kinds of plant cover grow here. Cove hardwoods are the tulip poplar, basswood, sugar maple and buckeye of cool, moist hollows. Oak and pine hold the drier, sunnier slopes. Meadow is grasses and wildflowers, streamside woods are sycamore, alder and willow, and wetland is sedges and cattail on soaked ground.</p>
 <p>Each place suits some of them better than others. Water gathers in hollows and on valley floors, and slopes that face south and west get the hot afternoon sun and dry out. <b>suits best</b> shows which kind each place suits, and <b>soil water</b> and <b>sun</b> show why.</p>`,
   },
   {
     id: 'succession', target: '[data-group="plantStart"]', title: 'plants come back',
     text: `<p>Bare ground does not stay bare. Grasses and wildflowers cover it in a few years, then trees seed in and shade them out, and after about a century it is forest again. Ecologists call this succession.</p>
-<p>Start from <b>bare ground</b> to watch it happen, or from <b>natural</b> to see what would grow here without people. <b>today</b> starts from the land cover mapped from satellites in 2021, with its fields and pasture.</p>`,
+<p>Start from <b>bare ground</b> to watch it happen, or from <b>natural</b> to see what would grow here without people. <b>today</b> starts from the National Land Cover Database for 2021, mapped from satellite images, with its fields and pasture.</p>`,
   },
   {
     id: 'feedbacks', target: '#infil', title: 'plants change the water',
@@ -79,7 +79,7 @@ export const GUIDE_STEPS = [
   },
   {
     id: 'seasons', target: '#season', title: 'seasons',
-    text: `<p>The forest changes through the year. Leaves come out in April, the hills are deep green in summer, the colour peaks in late October and the branches are bare from November. Pines and hemlock stay green, and pasture turns from green to straw in late summer.</p>
+    text: `<p>The forest changes through the year. Leaves come out in April, the hills are deep green in summer, the colour peaks in late October and the branches are bare from November. Pines stay green, and pasture turns from green to straw in late summer.</p>
 <p><b>season</b> sets the time of year in the storm view. The long term view always shows midsummer.</p>`,
   },
   {
@@ -93,7 +93,7 @@ export const GUIDE_STEPS = [
   },
   {
     id: 'scene', target: '.btns', title: 'keeping your work',
-    text: `<p><b>undo</b> takes back the last change you made to the ground. <b>save</b> keeps the whole scene in a file, and <b>open</b> brings it back. <b>save image</b> and <b>record video</b> keep what you see.</p>
+    text: `<p><b>undo</b> takes back the last change you made to the ground or the plants. <b>save</b> keeps the whole scene in a file, and <b>open</b> brings it back. <b>save image</b> and <b>record video</b> keep what you see.</p>
 <p>The keys are listed under the view whenever the water is paused. Press <b>?</b> to see this guide again.</p>`,
   },
 ];

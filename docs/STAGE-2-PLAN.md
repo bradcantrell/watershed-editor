@@ -76,7 +76,7 @@ source exists), drawn so a student can read them in the guide.
 - Seasons: colour from a day-of-year phenology for Blue Ridge deciduous forest (green-up in
   April, full summer green, autumn colour peaking in mid to late October, bare from November),
   following satellite phenology for the region (e.g. MODIS land-surface phenology). Evergreens
-  (pines, hemlock) keep their colour.
+  (pines) keep their colour (hemlock, largely lost to the hemlock woolly adelgid, is left out: decision 57).
 - Overlays: each community's cover, suitability, soil moisture, and the heat load index.
 
 ## Real scenes

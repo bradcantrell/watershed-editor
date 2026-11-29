@@ -9,7 +9,7 @@ M (a part-day), L (a part of its own).
 | 2 | Close autumn: the red crowns are a touch saturated. | `after/doyles-close-autumn.png` | Lower `AUTUMN_RED` saturation (toward rust). | S |
 | 3 | Close views: crowns read as low-poly facets. | close-ups | Smooth crown normals (from the ellipsoid, not the faces), or more segments for trees nearest the camera. | S-M |
 | 4 | Close views: the distant slope beyond the trees reads as a brown-olive smear, not blue-grey aerial haze. | close-ups, autumn most | Haze by distance from the camera within the close view too (start nearer, cooler), or more value contrast in the ground's canopy texture at that range. | S |
-| 5 | Check 42's canopy-against-ground match is within 14.5 levels in summer on the generated hills (limit 15): close to the limit. | check 42 report | Recalibrate `CROWN_GAIN` / `CANOPY_SHADE` against more views and scenes. | S |
+| 5 | Check 42's canopy-against-ground match: 12.1 levels on the generated hills (limit 15) after weighting the crown pick by height (it reached 15.4 when the cove evergreens changed). | check 42 report | Recalibrate `CROWN_GAIN` / `CANOPY_SHADE` against more views and scenes. | S |
 | 6 | Generated hills: the erosion-grown generator (pre-ageing offline, then shipped as a starting landscape). | stage 1 look, decision 29 | A long, heavy GPU run (needs the GPU lease; ask Claude (hub) when ready). | M |
 | 7 | Speed streaks: they drift along the flow at its speed in the "water" look, but not in the "depth" overlay; the stage 1 plan pairs them ("coloured by depth, with speed shown as streaks"). | `view/terrainView.js` (streaks), stage 1 plan | Add the same streaks over the depth colours. | S |
 | 8 | No rain-splash detachment: forest and meadow plots lose no soil, below the USLE cover factors (decision 47). | check 40 | A splash term from rain intensity, reduced by canopy and litter cover (e.g. the forms reviewed by Gyssels et al. 2005). | M |
@@ -20,11 +20,11 @@ M (a part-day), L (a part of its own).
 | 14 | Plot-study sources: no verified eastern-US forest against bare plot study; Maetens et al. 2012's per-land-use tables (paywalled); Chow 1959's floodplain n values used from memory. | check 40, decision 43 | Library access, then tighten check 40's bounds. | S (with access) |
 | 15 | Frame time at 2048 x 2048: about 20-21 ms (no limit set; 16 ms at 1024). Most of it is the terrain mesh and water at four times the cells. | checks 07, 42 | Draw the 2048 terrain at half resolution (one vertex per 2 x 2 cells), keep the simulation at full. | M |
 | 17 | The model against NLCD (check 44): from bare ground it agrees less than calling everything forest (82 % against 86 %, kappa about 0); on natural ground it puts meadow and bare rock on thin soils where NLCD has forest. | check 44, decision 53 | Revisit the soil and steepness limits on forest (`ECO_SOIL_PLANTS_M`, `ECO_STEEP_SLOPE`) against NLCD, as a calibration with its own held-out scene (Moormans). | M |
-| 18 | The plant state (cover, land use, soil moisture) is not saved in scene files: an opened scene starts its plants again from the land cover or suitability. | `saveScene` / `openScene` in `main.js` | Save the cover, wetland, land use and bucket buffers in the .zip (like the water). | S |
-| 19 | The plant brush has no undo (undo covers the ground only). | part 5 | Snapshot the cover and land use at the start of a plant stroke, as the terrain's undo does. | S |
+| 20 | Scene files are large: about 71 MB at 1024 x 1024 with the plants (entries stored, not compressed). | check 32 | Deflate the entries with the browser's CompressionStream (zip method 8). | S |
 
 ## Done
 
+- Plant state in scene files (was 18) and undo for the plant brush (was 19): decision 58, checks 32 and 46.
 - Whole-map view olive and muddy (was 1): haze measured from the camera's target, and the screen drawn as the stills (it was paler than every picture reviewed); decision 56 (part 5 follow-up).
 - Land use kept (was 16): managed and natural land, set from NLCD and by the plant brush; decision 54, check 46 (part 5).
 - Long-term erodibility by cover (was 9; decision 46): a bounded multiplier on K_sed, decision 51, check 45 (part 4).

@@ -420,3 +420,18 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** convert the stills to sRGB instead (tried: they then matched the screen, but the screen was the washed look; every palette would have needed redoing in linear light).
 - **Who:** Claude (build); the haze change confirmed by Claude (hub).
 - **Revisit:** `HAZE_BEYOND_TARGET_M` and `hazeStart` in `view/terrainView.js`; `outputColorSpace` in `main.js`.
+
+### 57. No hemlock in today's coves
+- **Date:** 2026-11-29
+- **Decision:** the cove community's evergreen is white pine at 8 % of its crowns (it was hemlock at 15 %). Eastern hemlock has been largely killed in the Blue Ridge since the 1990s-2000s by the hemlock woolly adelgid, so a hemlock share would draw objection for today's scenes (Claude (hub)'s review of the guide). The guide and the brush's tooltip name tulip poplar, basswood, sugar maple and buckeye.
+- **Alternatives:** a "historical" option with hemlock's pre-adelgid role in the coves (a larger evergreen share, darker coves), for scenes set before about 1990; not built.
+- **Who:** Claude (hub) on review; Claude (build) for the share.
+- **Revisit:** `EVERGREEN_SHARE`, `CONIFER_H` in `view/plants.js`; `interface/guide-text.js`.
+
+### 58. Scene files keep the plants; undo covers the plant brush
+- **Date:** 2026-11-29
+- **Decision:** a saved scene now holds the plants: cover (four per cell), wetland, land use, soil water (the bucket) and the plants' record (years since disturbance, ground at the last disturbance, wetland suitability, wetness index), all float32, and the NLCD land cover map if the scene has one (so "today" still works after opening); the plant start and season too. Opening restores them bit for bit (check 32; the plant start is restored as a setting, not replayed, since replaying it would start the plants again). Undo (ctrl+Z) takes back the last change to the ground or the plants, whichever came last: the plant brush keeps one step on the GPU (cover, wetland, land use, years since disturbance), taken at the start of each stroke (check 46). Scene files grow to about 71 MB at 1024 x 1024 (open item 20).
+- **Who:** Claude (hub) asked for both before part 6; Claude (build).
+- **Revisit:** `sceneFiles`, `openScene`, `undo` in `main.js`; `Ecology.readState`, `setState`, `saveUndo`, `undoLast`.
+- **Also:** the drawn trees' community pick is now weighted by crown area times height (decision 50 weighted by area only), so mixed cove and oak-pine cells show each in its cover share from an angle too (check 42: 12.1 levels, was 14.5 and 15.4 after decision 57).
+
