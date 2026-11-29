@@ -88,6 +88,13 @@ export const CAPACITY_MAX_CONCENTRATION = 0.2;    // volume fraction; chosen, ab
 export const CAPACITY_MIN_SIN_SLOPE = 0.001;      // chosen; flat water still carries a little (Stava et al. 2008 use a minimum tilt)
 export const EROSION_MIN_DEPTH_M = 0.001;         // m; chosen, thinner water neither erodes nor carries
 export const CAPACITY_DEPTH_LIMIT_M = 1;          // m; chosen, water deeper than this carries no more (Stava et al. 2008 also limit capacity by depth)
+// Capacity by excess shear stress (law 1; part 4 B3). Thin sheet flow on forested hillslopes
+// stays mostly below the critical shear stress; deeper channel flow exceeds it.
+export const CAPACITY_LAW = 0;                    // 0: Mei/Stava (above); 1: excess shear stress
+export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
+export const CRITICAL_SHEAR_PA = 50;              // Pa; placeholder, calibrated in part 4 B3. Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa
+export const SHEAR_TRANSPORT_COEFF = 1e-6;        // m^2/s per Pa^1.5; placeholder, calibrated in part 4 B3
+export const SHEAR_CAPACITY_MIN_SPEED_M_PER_S = 0.01;   // m/s; chosen, keeps q_s / speed finite in still water
 export const EROSION_RATE_PER_S = 0.02;           // 1/s; chosen, how fast water picks up soil toward its capacity
 export const DEPOSITION_RATE_PER_S = 0.05;        // 1/s; chosen, about the settling speed of fine sand (~1 cm/s) over a 20 cm deep flow
 export const ROCK_ERODIBILITY = 1e-4;             // fraction of the soil rate; chosen, "soil erodes much faster than rock". 0.01 cut 5-8 m into rock in 0.06 years on the test plane; 0.001 cut a 79 m canyon in the 12 h run at M = 1000
@@ -98,7 +105,7 @@ export const SLUMP_RATE = 0.25;                   // fraction of the excess move
 // the ground this many times more than it would. The erosion rates above are still chosen, not
 // calibrated (a comparison with Landlab comes in part 4).
 export const MORPH_FACTOR_DEFAULT = 200;          // chosen
-export const MORPH_FACTOR_MAX = 2000;             // chosen
+export const MORPH_FACTOR_MAX = 2000;             // chosen; above this the bed changes faster than the water can follow (a 10x larger factor gave 45x the lowering, part 4 B3)
 // Ground clock. The rain in the sandbox falls as one long storm, so ground time is counted in rain,
 // not in hours: years = rain depth delivered x morphological factor / annual rainfall. (Dry spells
 // change little, so a year of ground change is about a year's rain.)

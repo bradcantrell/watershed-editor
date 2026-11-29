@@ -41,7 +41,8 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
-    this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M) };
+    this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
+      law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
     this.years = 0;                                 // ground time since the last reset
@@ -90,8 +91,18 @@ export class Erosion {
       const gz = eta(idx(x, y.add(1))).sub(eta(idx(x, y.sub(1)))).div(2 * dx);
       const g = sqrt(gx.mul(gx).add(gz.mul(gz)));
       const sinA = max(g.div(sqrt(g.mul(g).add(1))), C.CAPACITY_MIN_SIN_SLOPE);
-      const cCap = min(speed.mul(sinA).mul(C.CAPACITY_COEFF_S_PER_M), C.CAPACITY_MAX_CONCENTRATION);
-      const cap = select(d.greaterThan(C.EROSION_MIN_DEPTH_M), cCap.mul(min(d, C.CAPACITY_DEPTH_LIMIT_M)), float(0));
+      // Capacity, two laws (switch u.law):
+      // 0: concentration = coeff x speed x sin(slope), times min(depth, 1 m) (Mei et al. 2007; Stava et al. 2008)
+      // 1: excess shear stress. tau = rho g h S on the water-surface slope; sediment flux per unit
+      //    width the flow can carry q_s = K_t (tau - tau_c)^1.5 (the Meyer-Peter and Mueller 1948
+      //    form), held in the water as q_s / speed (m of sediment per cell area).
+      const cCap = min(speed.mul(sinA).mul(this.u.capCoeff), C.CAPACITY_MAX_CONCENTRATION);
+      const capMei = cCap.mul(min(d, C.CAPACITY_DEPTH_LIMIT_M));
+      const tau = d.mul(g).mul(C.WATER_DENSITY_KG_PER_M3 * C.GRAVITY_M_PER_S2);
+      const excess = max(tau.sub(this.u.tauC), 0);
+      const qs = excess.mul(excess.sqrt()).mul(this.u.kT);
+      const capShear = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION));
+      const cap = select(d.greaterThan(C.EROSION_MIN_DEPTH_M), select(this.u.law.greaterThan(0.5), capShear, capMei), float(0));
       const s = S2.element(i), soil = T.element(i);
       const want = cap.sub(s).mul(C.EROSION_RATE_PER_S * dt);                       // > 0: pick up
       const eSoil = min(max(want, 0), soil.div(M));
@@ -195,6 +206,14 @@ export class Erosion {
   get morphFactor() { return this.u.morph.value; }
   setAnnualRainfall(mm) { this.annualRainfallMm = Math.min(C.ANNUAL_RAINFALL_MAX_MM, Math.max(C.ANNUAL_RAINFALL_MIN_MM, mm)); }
   setCreepDiffusivity(d) { this.creepD = Math.max(0, d); }
+  // Sediment capacity coefficient (s/m), for calibration runs; the default is CAPACITY_COEFF_S_PER_M.
+  setCapacityCoeff(c) { this.u.capCoeff.value = Math.max(0, c); }
+  // Capacity law and its constants (calibration runs): law 0 Mei/Stava, 1 excess shear stress.
+  setCapacityLaw({ law, tauC, kT } = {}) {
+    if (law !== undefined) this.u.law.value = law;
+    if (tauC !== undefined) this.u.tauC.value = Math.max(0, tauC);
+    if (kT !== undefined) this.u.kT.value = Math.max(0, kT);
+  }
   // Ground years that this many seconds of the current rain stand for.
   yearsFor(waterSeconds) {
     const rainDepthM = this.water.u.rain.value * waterSeconds;   // u.rain is m/s, 0 when rain is off

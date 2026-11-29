@@ -39,6 +39,8 @@ export function restore(w) {
   w.erosion.setMorphFactor(C.MORPH_FACTOR_DEFAULT);
   w.erosion.setAnnualRainfall(C.ANNUAL_RAINFALL_DEFAULT_MM);
   w.erosion.setCreepDiffusivity(C.CREEP_DIFFUSIVITY_M2_PER_YR);
+  w.erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M);
+  w.erosion.setCapacityLaw({ law: C.CAPACITY_LAW, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
   water.clearSprings();
   water.setRain({ on: false, mmPerH: C.RAIN_DEFAULT_MM_PER_H });
   water.setRainWhere('everywhere');
