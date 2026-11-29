@@ -39,7 +39,7 @@ export class SectionView {
       const z = a[4 * k], d = a[4 * k + 2], ch = a[4 * k + 3];
       lo = Math.min(lo, z - a[4 * k + 1], z - Math.max(ch, 0)); hi = Math.max(hi, z + d, z - Math.min(ch, 0));
     }
-    const pad = { l: 46 * dpr, r: 12 * dpr, t: 20 * dpr, b: 22 * dpr };
+    const pad = { l: 46 * dpr, r: 12 * dpr, t: (data.veg ? 34 : 20) * dpr, b: 22 * dpr };
     const span = Math.max(hi - lo, 1);
     lo -= span * 0.08; hi += span * 0.08;
     const X = (k) => pad.l + (W - pad.l - pad.r) * k / (S - 1);
@@ -95,7 +95,7 @@ export class SectionView {
     g.fillStyle = CYAN; g.fillText('water', pad.l + 120 * dpr, 13 * dpr);
     g.fillStyle = 'rgba(255,46,147,0.9)'; g.fillText('worn away', pad.l + 180 * dpr, 13 * dpr);
     g.fillStyle = GREEN; g.fillText('laid down', pad.l + 270 * dpr, 13 * dpr);
-    if (data.veg) { g.fillStyle = 'rgba(160,200,140,0.9)'; g.fillText('plants (taller: older)', pad.l + 360 * dpr, 13 * dpr); g.fillStyle = MANAGED_GOLD; g.fillText('kept as pasture', pad.l + 540 * dpr, 13 * dpr); }
+    if (data.veg) { g.fillStyle = 'rgba(160,200,140,0.9)'; g.fillText('plants, taller where older', pad.l + 6 * dpr, 27 * dpr); g.fillStyle = MANAGED_GOLD; g.fillText('kept as pasture', pad.l + 230 * dpr, 27 * dpr); }
     g.fillStyle = 'rgba(255,255,255,0.35)';
     g.fillText(soilScale > 1.05 ? `soil drawn ${Math.round(soilScale)}x thicker` : '', W - pad.r - 190 * dpr, 13 * dpr);
   }
