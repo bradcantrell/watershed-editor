@@ -93,7 +93,7 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   const eta = (xx, yy) => { const k = at(xx, yy); return H.element(k).add(Z.element(k)).add(depth.element(k)); };
   const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
   const vDepth = varying(d, 'vWaterDepth');
-  const vel = velocity.element(i);
+  const vel = velocity.element(i).xy;
   const vVel = varying(vel, 'vWaterVel');
   const vSpeed = varying(vel.length(), 'vWaterSpeed');
   const kx = ex.div(2 * dx);

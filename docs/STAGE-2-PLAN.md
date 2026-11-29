@@ -124,3 +124,12 @@ change scenarios; groundwater beyond the soil-moisture bucket.
    and sediment ratios), with no tuning to pass.
 6. Part 5 adds a plant / clear brush with a community choice, and the time since disturbance as a
    thin vegetation band on top of the section cut.
+
+## Notes from the part 1 review (2026-11-29, Claude (hub))
+
+For part 3 (drawing):
+- Blend the ground colour continuously by cover fraction, with no hard class edges, on top of stage D's lighting, ambient occlusion and haze (part 1's cover colours look flat and posterised).
+- Distinct, harmonious hues: cove a deep cool blue-green, oak-pine a warmer olive or grey-green, riparian a fresh bright green, wetland teal with ochre, meadow straw, bare earth warm brown. On Doyles the north/south slope contrast should be the first thing you see.
+- Map view: a cover legend and a stronger palette that still prints.
+
+For part 4 (real scenes): Doyles started from suitability has no meadow, which is right for potential natural vegetation, but the real valley (Browns Cove) has pasture, which NLCD brings in. The cover-agreement check reports both: model against NLCD, and the potential vegetation against NLCD's natural classes.

@@ -23,6 +23,7 @@
 
 import { storage } from 'three/tsl';
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep } from 'three/tsl';
+import { Vector4 } from 'three';
 import * as C from './constants.js';
 
 export const COMMUNITIES = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
@@ -37,7 +38,7 @@ export class Ecology {
     this.env = instancedArray(n, 'vec4');            // x: years since disturbance, y: ground at the last update (m), z: wetland suitability, w: topographic wetness index
     this.bucket = instancedArray(n, 'vec2');         // x: soil water (m), y: the water model's infiltration ledger at the last update (m)
     this.ledger = instancedArray(n, 'vec4');         // m of water: x in (infiltration), y evapotranspiration, z drainage
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1) };
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), twiMean: uniform(C.ECO_TWI_RANGE[0]), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     this.years = 0;
     this._build();
@@ -178,6 +179,28 @@ export class Ecology {
       this.cover[s].element(i).assign(vec4(pick(st.x), pick(st.y), pick(st.z), pick(st.w)));
       this.coverW[s].element(i).assign(pick(sw));
     }));
+    // 6. What the cover does to the water and the ground: water.surface, the cover-weighted mean of
+    // each community's value with bare ground for the rest (cover is always in buffer 0 between
+    // steps). Neutral, (1, n, n, 1), with feedbacks off.
+    // Saturation excess, in TOPMODEL's form (Beven and Kirkby 1979): a cell's saturation deficit is
+    // its bucket's room less m (its wetness index - the map's mean), so hollows and valley floors,
+    // fed by water moving downslope under the surface, fill first; where the deficit is gone the
+    // soil takes no more rain and it runs off (the variable source areas found at Coweeta, Hewlett
+    // and Hibbert 1967). Runs after every bucket update.
+    const SF = this.water.surface;
+    this.k.effects = perCell((i) => {
+      const deficit = max(float(C.ECO_BUCKET_M).sub(B.element(i).x).sub(E.element(i).w.sub(u.twiMean).mul(C.ECO_TOPMODEL_M)), 0);
+      const open = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, deficit);
+      const ca = this.cover[0].element(i).toVar(), cw = this.coverW[0].element(i).toVar();
+      const bare = max(float(1).sub(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw)), 0).toVar();
+      const mean = (v) => ca.x.mul(v[0]).add(ca.y.mul(v[1])).add(ca.z.mul(v[2])).add(ca.w.mul(v[3])).add(cw.mul(v[4])).add(bare.mul(v[5]));
+      const ksat = mean(C.ECO_KSAT_MM_PER_H).div(C.INFILTRATION_DEFAULT_MM_PER_H).mul(open);
+      const tauc = mean(C.ECO_TAUC_PA).div(C.CRITICAL_SHEAR_PA);
+      const on = this.u.act.greaterThan(0.5);
+      const n0 = C.MANNING_N_S_PER_M_1_3;
+      SF.element(i).assign(select(on, vec4(ksat, mean(C.ECO_N_SHEET), mean(C.ECO_N_DEEP), tauc), vec4(1, n0, n0, 1)));
+    });
+    this.k.setCover = perCell((i) => { this.cover[0].element(i).assign(u.setA); this.coverW[0].element(i).assign(u.setW); });
     this.k.bare = [0, 1].map((s) => perCell((i) => { this.cover[s].element(i).assign(vec4(0)); this.coverW[s].element(i).assign(0); }));
     this.k.reset = perCell((i, x, y) => {
       E.element(i).assign(vec4(C.ECO_START_SINCE_YR, ground(i), 0, 0));
@@ -187,9 +210,19 @@ export class Ecology {
   }
 
   get coverNode() { return this.cover[this.side]; }
+  // Plants act on the water and the ground (stage 1's checks of the bare physics switch this off).
+  setFeedbacks(on) { this.u.act.value = on ? 1 : 0; this.renderer.compute(this.k.effects); }
+  get feedbacks() { return this.u.act.value > 0.5; }
   // Read-only views for the terrain's shader (always buffer 0; see grow).
   drawNodes() { const n = this.terrain.cellCount; return { cover: storage(this.cover[0].value, 'vec4', n).toReadOnly(), wetland: storage(this.coverW[0].value, 'float', n).toReadOnly() }; }
   get coverWNode() { return this.coverW[this.side]; }
+
+  // The same cover everywhere, fractions in the order of COMMUNITIES (for checks and plot studies).
+  setUniformCover(f) {
+    if (this.side !== 0) throw new Error('Ecology.setUniformCover: cover is not in buffer 0');
+    this.u.setA.value.set(f[0], f[1], f[2], f[3]); this.u.setW.value = f[4];
+    this.renderer.compute([this.k.setCover, this.k.effects]);
+  }
 
   reset() { this.renderer.compute(this.k.reset); this.years = 0; }
   // Flow routing for the wetness index (the long-term mode's sweeps), then the index itself.
@@ -197,6 +230,10 @@ export class Ecology {
     this.u.runoff.value = this.longTerm.u.runoff.value = this.longTerm.erosion.annualRainfallMm * 1e-3;
     this.longTerm.route();
     this.renderer.compute(this.k.twi);
+    // The map's mean wetness index, for the saturation deficits (read back once per landscape).
+    const env = await this._read(this.env);
+    let s = 0; for (let k = 3; k < env.length; k += 4) s += env[k];
+    this.u.twiMean.value = s / (env.length / 4);
   }
   // Suitability now (no time passes), and cover set from it or cleared.
   // From suitability, the cover then settles for ECO_START_SINCE_YR years so neighbours mix at
@@ -205,11 +242,12 @@ export class Ecology {
     this.u.years.value = 0;
     this.renderer.compute([this.k.env, (bare ? this.k.bare : this.k.fromSuit)[this.side]]);
     if (!bare) { this.grow(C.ECO_START_SINCE_YR, C.ECO_LT_STEP_YR); this.years = 0; }
+    else this.renderer.compute(this.k.effects);
   }
   // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.
   afterWater(seconds, years) {
     this.u.seconds.value = seconds;
-    this.renderer.compute(this.k.bucket[this.side]);
+    this.renderer.compute([this.k.bucket[this.side], this.k.effects]);
     if (years > 0) this.grow(years);
   }
   // Plant change over this many years, in steps of at most maxStep years.
@@ -219,6 +257,7 @@ export class Ecology {
     this.u.years.value = years / n;
     const b = [];
     for (let k = 0; k < n; k++) { b.push(this.k.env, this.k.grow[this.side]); this.side = 1 - this.side; }
+    b.push(this.k.effects);
     this.renderer.compute(b);
     this.years += years;
   }

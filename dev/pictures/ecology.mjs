@@ -32,6 +32,23 @@ export async function run(page) {
     out.shares.doylesStart = await shares();
     out.shots['doyles-3d'] = await grab('orbit');
     out.shots['doyles-map'] = await grab('plan');
+    // A storm on Doyles (30 mm/h for 50 minutes, default infiltration), with the plants acting on
+    // the water and without (stage 1's bare physics), in the depth overlay.
+    {
+      const W = await import('/dev/lib/water-helpers.js');
+      const grabDepth = async () => { w.setView('plan'); v.setOverlay('depth'); v.setCursorVisible(false); const px = await v.renderToPixels(1920, 1080); const c = document.createElement('canvas'); c.width = 1920; c.height = 1080; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), 1920, 1080), 0, 0); return c.toDataURL('image/png'); };
+      for (const act of [true, false]) {
+        W.quiet(w.water);
+        w.ecology.setFeedbacks(act);
+        w.water.setInfiltration(C.INFILTRATION_DEFAULT_MM_PER_H);
+        w.water.setRain({ on: true, mmPerH: 30 });
+        await W.run(w.water, 12000, 1000);
+        const t = await W.totals(w.water);
+        out.shares[act ? 'stormPlantsActing' : 'stormBarePhysics'] = `left the map ${(100 * t.out / t.rainIn).toFixed(1)} %, soaked in ${(100 * t.infiltrated / t.rainIn).toFixed(1)} %, on the ground ${(100 * t.stored / t.rainIn).toFixed(1)} % of the rain`;
+        out.shots[act ? 'doyles-storm-plants-acting-depth' : 'doyles-storm-bare-physics-depth'] = await grabDepth();
+      }
+      W.restore(w);
+    }
     // Long-term from bare ground: 1,000 years (5 long-term steps), plants on the ground clock.
     const e = w.ecology, lt = w.longTerm;
     lt.reset();

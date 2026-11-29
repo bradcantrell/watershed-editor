@@ -55,6 +55,7 @@ export const WATER_DT_S = 0.25;                    // s; chosen. Bates et al. 20
 export const WATER_STEPS_PER_FRAME = 16;           // count; chosen default (4 s of water per frame, 240x real time at 60 frames/s)
 export const WATER_MAX_STEPS_PER_FRAME = 64;       // count; chosen
 export const MANNING_N_S_PER_M_1_3 = 0.035;        // s/m^(1/3); natural stream with some stones and weeds (Chow 1959, Open-Channel Hydraulics, table 5-6)
+export const SURFACE_SHEET_DEPTH_M = 0.03;         // m; below about this depth flow is sheet flow among litter and stems, with the sheet-flow Manning's n (TR-55 limits sheet flow to shallow depths, about 3 cm); deeper, n fades to the deeper-flow value; chosen
 // Weight of a pipe's own old flow against the same pipe in its two neighbours along the flow
 // (de Almeida, Bates, Freer and Souvignet 2012, Water Resources Research 48, W05528; they used
 // 0.7-1). 1 is plain Bates 2010, which pulsed in surges in steep narrow channels (check 16).
@@ -243,3 +244,13 @@ export const ECO_MAX_STEP_YR = 0.1;              // yr; longest plant step in th
 export const ECO_LT_STEP_YR = 10;                // yr per plant step in the long-term mode (the step is stable at any size; 10 yr keeps forest succession, ~30-60 yr, in several steps); chosen
 export const ECO_TOTAL_BISECTIONS = 24;          // bisection steps for the implicit total cover in each plant step (2^-24 of the bracket); chosen
 export const ECO_START_SINCE_YR = 100;           // yr since disturbance on a new landscape; chosen
+
+// Plants acting on the water and the ground (stage 2 part 2; model/ecology.js, effects). One value
+// per community, in the order cove, oak-pine, meadow, riparian, wetland, bare ground; a cell's
+// value is the cover-weighted mean (the rest of the cell is bare).
+export const ECO_KSAT_MM_PER_H = [63, 63, 8, 63, 6.8, 6.8];   // mm/h, field-saturated hydraulic conductivity of the top 25 cm: forest 63 and pasture 8 (geometric means, 30 sites each, southern Blue Ridge; Price, Jackson and Parker 2010, J. Hydrology 383, table 5); riparian as forest, chosen; wetland and bare ground the soil matrix's 6.8 (Rawls et al. 1982, as stage 1; Price et al.'s compacted lawns, 7)
+export const ECO_N_SHEET = [0.80, 0.40, 0.24, 0.80, 0.24, 0.05];   // Manning's n for sheet flow (USDA NRCS TR-55, 1986, table 3-1): woods with dense underbrush 0.80 (cove, riparian), light underbrush 0.40 (oak-pine), dense grasses 0.24 (meadow; wetland sedges, chosen), fallow without residue 0.05 (bare)
+export const ECO_N_DEEP = [0.10, 0.10, 0.035, 0.10, 0.06, 0.035];  // Manning's n once flow is deeper than the litter (Chow 1959, Open-Channel Hydraulics, table 5-6, floodplains, normal values): heavy stand of timber 0.100 (forests), high grass 0.035 (meadow), medium to dense brush in summer 0.100 (riparian), light brush and trees in summer 0.060 (wetland, chosen), bare as stage 1's 0.035
+export const ECO_TAUC_PA = [70, 70, 40, 125, 17, 2.3];   // Pa, critical shear stress (Fischenich 2001, ERDC TN-EMRRP-SR-29, table 2): hardwood tree plantings 20-120 (forests, mid 70), short native and bunch grass 34-45 (meadow, 40), live willow stakes 101-148 (riparian, 125), reed plantings 5-29 (wetland, 17), silty loam 2.2-2.4 (bare, 2.3). Stage 1's single 50 Pa stands for vegetated ground; with plants on, it scales these (a cell's tau_c = these x CRITICAL_SHEAR_PA setting / 50)
+export const ECO_TOPMODEL_M = 0.02;              // m; TOPMODEL's scaling depth: how much less room a cell has per unit of wetness index above the map's mean (applications use about 0.01-0.05 m; Beven 2012, Rainfall-Runoff Modelling); chosen
+export const ECO_SATURATION_SMOOTH_M = 0.005;    // m of deficit over which infiltration closes as the soil saturates (avoids flicker); chosen

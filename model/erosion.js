@@ -84,7 +84,7 @@ export class Erosion {
 
     // 2. Exchange with the bed (reads the new depths and speeds).
     this.k.exchange = perCell((i, x, y) => {
-      const d = D.element(i), speed = V.element(i).length();
+      const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length();
       // Slope of the water surface, not of the bed: in a pool the surface is flat, so a pool
       // fills in instead of digging itself deeper (with the bed slope, pits ran away).
       // A dry neighbour has no water surface: it counts as level with this cell's (otherwise a
@@ -103,7 +103,7 @@ export class Erosion {
       const cCap = min(speed.mul(sinA).mul(this.u.capCoeff), C.CAPACITY_MAX_CONCENTRATION);
       const capMei = cCap.mul(min(d, C.CAPACITY_DEPTH_LIMIT_M));
       const tau = d.mul(g).mul(C.WATER_DENSITY_KG_PER_M3 * C.GRAVITY_M_PER_S2);
-      const excess = max(tau.sub(this.u.tauC), 0);
+      const excess = max(tau.sub(this.u.tauC.mul(vv.z)), 0);   // tau_c raised or lowered by plants' roots (water.surface.w, passed on in the velocity buffer)
       const qs = excess.mul(excess.sqrt()).mul(this.u.kT);
       const capShear = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION));
       // "Faster than nature" multiplies the capacity (capped like the rest at CAPACITY_MAX_CONCENTRATION x depth).

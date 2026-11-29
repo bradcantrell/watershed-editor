@@ -10,7 +10,7 @@
 
 import {
   Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4,
-  max, min, select, cbrt, clamp, floor, storage,
+  max, min, select, cbrt, clamp, floor, storage, mix, exp,
 } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
@@ -26,7 +26,11 @@ export class Water {
     this.depth = instancedArray(n, 'float');
     this.flux = instancedArray(2 * n, 'vec4');   // m^3/s, axis then diagonal pipes of each cell
     this.flux2 = instancedArray(2 * n, 'vec4');  // the step's new flows, before they replace flux
-    this.velocity = instancedArray(n, 'vec2');
+    this.velocity = instancedArray(n, 'vec4');   // xy: speed (m/s, x east, y south); z: the critical-shear multiplier passed on to the erosion kernel (kept here: that kernel is at WebGPU's 8 storage buffers)
+    // The ground's surface as plants set it (stage 2 part 2): x infiltration multiplier, y Manning's n
+    // for sheet flow, z Manning's n for deeper flow (s/m^(1/3)), w critical-shear multiplier.
+    // Neutral, (1, n, n, 1), when plants do not act on the water.
+    this.surface = instancedArray(n, 'vec4');
     this.ledger = instancedArray(n, 'vec4');     // per cell, since the last reset, in m of water: x in (rain + springs), y infiltrated, z evaporated, w out through an edge
     this.rainMap = instancedArray(n, 'float');   // 0..1, where rain falls
     this.spring = instancedArray(n, 'float');    // m^3/s added in each cell
@@ -51,13 +55,14 @@ export class Water {
     this._build();
     this.setOpenEdges(terrain.openEdges);
     this.reset();
+    this.setSurfaceNeutral();
     this.setRainWhere('everywhere');
   }
 
   _build() {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, dt = this.dt;
     const B = t.height, D = this.depth, F = this.flux, V = this.velocity, Lg = this.ledger;
-    const u = this.u, g = C.GRAVITY_M_PER_S2, n2 = C.MANNING_N_S_PER_M_1_3 ** 2, area = dx * dx;
+    const u = this.u, g = C.GRAVITY_M_PER_S2, area = dx * dx, SF = this.surface;
     const wg = [C.WORKGROUP_SIZE];
     // Open edges as four 0/1 uniforms: west, east, north, south.
     this.openU = { w: uniform(1), e: uniform(1), n: uniform(1), s: uniform(1) };
@@ -79,6 +84,7 @@ export class Water {
     const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
     this.k.flux = perCell((i, x, y) => {
       const z = t._ground(i).toVar(), d = D.element(i).toVar(), eta = z.add(d).toVar();
+      const sf = SF.element(i).toVar();
       const th = u.theta, side = float(1).sub(th).mul(0.5).toVar();
       const out = PIPES.map((p) => {
         const { ix, iy, inside } = pipeInside(p, x, y, N);
@@ -100,7 +106,10 @@ export class Water {
         const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M).toVar();
         const b = p.width * dx;
         const pushed = max(fOld.add(hflow.mul(eta.sub(etan)).mul(dt * g * p.bl)), 0);
-        const friction = float(1).add(fOld.mul(dt * g * n2 / b).div(hf.mul(hf).mul(cbrt(hf))));   // hf^(7/3)
+        // Manning's n: the sheet-flow value in shallow flow, fading to the deeper-flow value as the
+        // water rises over the litter and stems (SURFACE_SHEET_DEPTH_M).
+        const n = mix(sf.z, sf.y, exp(hf.div(-C.SURFACE_SHEET_DEPTH_M)));
+        const friction = float(1).add(fOld.mul(n.mul(n)).mul(dt * g / b).div(hf.mul(hf).mul(cbrt(hf))));   // hf^(7/3)
         // Froude limit: no faster than froudeMax times the shallow-water wave speed (off when 0).
         const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(b), float(3.4e38));
         const ok = passable.and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
@@ -138,18 +147,21 @@ export class Water {
       const d1 = max(d0.add(fin.sub(fout).mul(dt / area)), 0);
       const src = u.rain.mul(this.rainMap.element(i)).mul(dt).add(this.spring.element(i).mul(dt / area));
       const d2 = d1.add(src);
-      const inf = min(d2, u.infiltration.mul(dt));
+      const sf = SF.element(i).toVar();
+      const inf = min(d2, u.infiltration.mul(sf.x).mul(dt));
       const d3 = d2.sub(inf);
       const ev = min(d3, u.evaporation.mul(dt));
       D.element(i).assign(d3.sub(ev));
       Lg.element(i).addAssign(vec4(src, inf, ev, edgeOut.mul(dt / area)));
       // Speed at the cell centre: the flux vector over the mean depth (l e = (ox, oy) dx).
       const dm = d0.add(d1).mul(0.5);
-      V.element(i).assign(select(dm.greaterThan(C.WATER_VELOCITY_MIN_DEPTH_M), vec2(qx, qz).div(dm.mul(dx)), vec2(0, 0)));
+      const vel = select(dm.greaterThan(C.WATER_VELOCITY_MIN_DEPTH_M), vec2(qx, qz).div(dm.mul(dx)), vec2(0, 0));
+      V.element(i).assign(vec4(vel.x, vel.y, sf.w, 0));
     });
 
+    this.k.surfaceNeutral = perCell((i) => { SF.element(i).assign(vec4(1, C.MANNING_N_S_PER_M_1_3, C.MANNING_N_S_PER_M_1_3, 1)); });
     this.k.reset = perCell((i) => {
-      D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
+      D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec4(0, 0, 1, 0)); Lg.element(i).assign(vec4(0));
     });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
     this.k.touchSpring = Fn(() => { this.sumDepth.element(0).assign(this.spring.element(0)); })().compute(1);
@@ -281,7 +293,11 @@ export class Water {
 
   async _read(node, Type = Float32Array) { return new Type(await this.renderer.getArrayBufferAsync(node.value)); }
   readDepth() { return this._read(this.depth); }
-  readVelocity() { return this._read(this.velocity); }
+  // Bare stage 1 ground: no plant effects on infiltration, roughness or critical shear.
+  setSurfaceNeutral() { this.renderer.compute(this.k.surfaceNeutral); }
+  // Speeds as (x, y) pairs per cell.
+  async readVelocity() { const v = await this._read(this.velocity), out = new Float32Array(v.length / 2); for (let k = 0; k < out.length / 2; k++) { out[2 * k] = v[4 * k]; out[2 * k + 1] = v[4 * k + 1]; } return out; }
+  readSurface() { return this._read(this.surface); }
   readLedger() { return this._read(this.ledger); }
   readRainMap() { return this._read(this.rainMap); }
   setDepth(array) {
@@ -310,12 +326,12 @@ export class Water {
     const n = this.terrain.cellCount;
     return {
       depth: storage(this.depth.value, 'float', n).toReadOnly(),
-      velocity: storage(this.velocity.value, 'vec2', n).toReadOnly(),
+      velocity: storage(this.velocity.value, 'vec4', n).toReadOnly(),
       rainMap: storage(this.rainMap.value, 'float', n).toReadOnly(),
     };
   }
 
   dispose() {
-    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.ledger, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
+    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
   }
 }

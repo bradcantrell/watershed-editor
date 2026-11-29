@@ -318,3 +318,28 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** per-step thresholds (slow change never counted; long floods removed cover once per step, so the loss depended on the step).
 - **Who:** Claude (build).
 - **Revisit:** `env` and `grow` in `model/ecology.js`; `ECO_DISTURB_M`, `ECO_LOSS`, `ECO_FLOOD_M`, `ECO_FLOOD_LOSS_PER_YR`; check 38.
+
+### 43. Plants act on the water through a per-cell surface
+- **Date:** 2026-11-29
+- **Decision:** each cell carries what its cover does to the water (the cover-weighted mean of each community, bare ground for the rest): saturated hydraulic conductivity (forest 63 mm/h, pasture 8: Price, Jackson and Parker 2010, southern Blue Ridge; wetland and bare the soil matrix's 6.8), Manning's n for sheet flow (TR-55 table 3-1: woods 0.40-0.80, dense grass 0.24, fallow 0.05) fading over the first 3 cm of depth to a deeper-flow n (Chow 1959 floodplains: timber and brush 0.10, high grass 0.035, light brush 0.06), and critical shear (Fischenich 2001 table 2: hardwoods 70 Pa, short grass 40, willow 125, reeds 17, silty loam 2.3), as multiples of stage 1's settings so the sliders still scale them. Evapotranspiration was already per community (part 1, FAO-56). The erosion kernel already used WebGPU's 8 storage buffers, so the critical-shear multiplier reaches it in the spare lanes of the water's velocity buffer.
+- **Alternatives:** absolute values replacing the sliders; one roughness for all depths (litter n of 0.8 in a flooding channel would stall it).
+- **Who:** Claude (build); sources found and read by a research agent.
+- **Revisit:** `ECO_KSAT_MM_PER_H`, `ECO_N_SHEET`, `ECO_N_DEEP`, `ECO_TAUC_PA`, `SURFACE_SHEET_DEPTH_M`; `effects` in `model/ecology.js`; checks 40-41.
+
+### 44. Saturation excess (TOPMODEL) so forested ground still makes streams
+- **Date:** 2026-11-29
+- **Decision:** a cell stops taking rain when its soil is saturated; its saturation deficit is its bucket's room less m (wetness index - the map's mean), m = 0.02 m (TOPMODEL, Beven and Kirkby 1979; applications use about 0.01-0.05 m). Valley floors start saturated and the saturated area spreads up the slopes during a storm (variable source areas, Hewlett and Hibbert 1967, Coweeta). Without it, forest soils (63 mm/h) took every storm up to 63 mm/h and Doyles made no streams at the default 30 mm/h: true for infiltration-excess runoff (Price et al. 2010) but not how forested Blue Ridge catchments make their storm flow.
+- **Alternatives:** a bucket that saturates everywhere at once (no hollows first); lateral subsurface flow between cells (more faithful, a new solver).
+- **Who:** Claude (build).
+- **Revisit:** `ECO_TOPMODEL_M`, `ECO_SATURATION_SMOOTH_M`; check 41.
+
+### 45. Stage 1's checks keep testing the bare physics
+- **Date:** 2026-11-29
+- **Decision:** the water checks' "quiet" setting switches the plants' effects off (stage 1's uniform infiltration, roughness and critical shear), so stage 1's checks still test its mechanisms against their references; the app, the pictures and the plant checks run with the plants acting.
+- **Who:** Claude (build).
+
+### 46. Long-term erodibility by cover: deferred
+- **Date:** 2026-11-29
+- **Decision:** not yet. The plan has K_sed and creep vary with cover in the long-term mode (Istanbulluoglu and Bras 2005), but the long-term K was fitted to Doyles's measured rates under its forest, and scaling it by the USLE cover factor would make bare soil about 900 times more erodible: the long-term sub-step is set by the largest K, so every run would slow by that factor. Needs a per-cell stable step or a verified source for a gentler law; revisit with part 4 (NLCD brings pasture, where this matters most).
+- **Alternatives:** a cap on the multiplier (an unsourced fudge).
+- **Who:** Claude (build); to confirm with Claude (hub).
