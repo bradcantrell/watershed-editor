@@ -76,7 +76,7 @@ def run(name):
         "toGrid": "reprojected to the scene grid by nearest class (no blending)",
         "share": share,
     }
-    path.write_text(json.dumps(meta, indent=2) + "\n")
+    path.write_text(json.dumps(meta, indent=2) + "\n", newline="\n")
     print(f"{name}: " + ", ".join(f"{k} {v * 100:.1f} %" for k, v in share.items()))
 
 
