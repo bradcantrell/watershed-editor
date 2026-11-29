@@ -1,8 +1,9 @@
-// Runs the page headless in Microsoft Edge with WebGPU on the real GPU and
+// Runs the page headless in Playwright's Chromium with WebGPU on the real GPU and
 // runs every check in dev/checks/. Usage:
 //
-//   npm install            (once; installs playwright-core, no browser download)
-//   node dev/harness.mjs [name-filter] [--headed] [--gpu=<adapter text>]
+//   npm install                        (once; installs playwright-core)
+//   npx playwright-core install chromium   (once; downloads Playwright's Chromium)
+//   node dev/harness.mjs [name-filter] [--headed] [--gpu=<adapter text>] [--logon-guard=external]
 //
 // Each check module exports { name, viewport?, run(page) }. run() throws to
 // fail and may return measurements, which are printed and written to
@@ -13,6 +14,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,9 +58,12 @@ async function loadChecks() {
   return checks.filter((c) => !filter || c.file.includes(filter) || c.name.includes(filter));
 }
 
-async function openPage(browser, base, viewport) {
-  const context = await browser.newContext({ viewport: viewport ?? { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
+// One browser and one persistent profile for the whole run (see the launch below); each check
+// gets a fresh page. The page keeps no browser storage, so pages cannot leak state through it.
+async function openPage(context, base, viewport) {
+  await context.clearCookies();
   const page = await context.newPage();
+  await page.setViewportSize(viewport ?? { width: 1600, height: 1000 });
   const problems = [];
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console error: ${m.text()}`); });
@@ -67,7 +72,32 @@ async function openPage(browser, base, viewport) {
   const err = await page.evaluate(() => window.watershedError);
   if (err) throw new Error(`page failed to start: ${err}`);
   await page.evaluate(() => window.watershed.pause());   // checks drive frames themselves
-  return { context, page, problems };
+  return { page, problems };
+}
+
+// Chromium on Windows checks whether the account's password is blank by calling LogonUser with
+// an empty password, which Windows logs as a failed logon (event 4625); enough of them lock the
+// account. It caches the answer in Local State, and skips the call while the cached
+// os_password_last_changed is not older than the account's last password change
+// (CheckBlankPasswordWithPrefs in chrome/browser/password_manager/password_manager_util_win.cc;
+// pref names in components/password_manager/core/common/password_manager_pref_names.h).
+// So: a fixed profile folder reused on every run, with that cache filled in before the first
+// launch ("not blank", changed now), so the check never calls LogonUser.
+// Never launch a browser here with a fresh or temporary profile: one failed logon per launch
+// locked the account after a few runs.
+const PROFILE_DIR = path.join(ROOT, 'out', 'chromium-profile');
+const WINDOWS_EPOCH_OFFSET_US = 11644473600000000n;   // microseconds from 1601-01-01 to 1970-01-01 (base::Time internal value)
+async function prepareProfile() {
+  await fs.mkdir(PROFILE_DIR, { recursive: true });
+  const file = path.join(PROFILE_DIR, 'Local State');
+  let state = {};
+  try { state = JSON.parse(await fs.readFile(file, 'utf8')); } catch { /* new profile */ }
+  const pm = (state.password_manager ??= {});
+  if (pm.os_password_last_changed === undefined) {
+    pm.os_password_blank = false;
+    pm.os_password_last_changed = String(BigInt(Date.now()) * 1000n + WINDOWS_EPOCH_OFFSET_US);
+    await fs.writeFile(file, JSON.stringify(state));
+  }
 }
 
 const checks = await loadChecks();
@@ -76,15 +106,54 @@ if (checks.length === 0) {
   process.exit(1);
 }
 
+// Failed-logon guard (Windows only). Count Security event 4625 before the run and after every
+// check; any new one stops the run with a failure. Reading the Security log needs admin rights
+// or the Event Log Readers group. If it cannot be read the run refuses to start, unless
+// --logon-guard=external says someone else is counting before and after.
+const externalGuard = args.includes('--logon-guard=external');
+function failedLogons() {
+  if (process.platform !== 'win32') return 0;
+  const ps = "try { (Get-WinEvent -LogName Security -FilterXPath '*[System[EventID=4625]]' -ErrorAction Stop | Measure-Object).Count } " +
+    "catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { 0 } else { 'UNREADABLE' } }";
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' });
+  const n = Number(r.stdout.trim());
+  return Number.isFinite(n) && r.stdout.trim() !== '' ? n : null;
+}
+const logonsBefore = failedLogons();
+if (logonsBefore === null) {
+  if (!externalGuard) {
+    console.error('Cannot read the Windows Security log to count failed logons (event 4625), so the run will not start.\n' +
+      'Run from an elevated shell, join Event Log Readers, or pass --logon-guard=external when someone else counts before and after.');
+    process.exit(1);
+  }
+  console.log('WARNING: failed-logon guard is external; this run does not count event 4625 itself.');
+} else console.log(`failed logons (4625) before the run: ${logonsBefore}`);
+function newFailedLogons() {
+  if (logonsBefore === null) return 0;
+  const now = failedLogons();
+  if (now === null) throw new Error('failed-logon guard: the Security log became unreadable');
+  return now - logonsBefore;
+}
+
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
+// Playwright's own Chromium (not an installed browser), launched once per run with the fixed
+// profile above. channel 'chromium' is the full browser in new headless mode, which has WebGPU.
 // On machines with two GPUs (integrated + discrete) the browser may pick either; ask for the fast one.
-const browser = await chromium.launch({ channel: 'msedge', headless: !headed, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--force_high_performance_gpu'] });
+await prepareProfile();
+const browser = await chromium.launchPersistentContext(PROFILE_DIR, {
+  channel: 'chromium', headless: !headed, viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1,
+  args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--force_high_performance_gpu'],
+});
+for (const p of browser.pages()) await p.close();
 process.env.WATERSHED_REQUIRED_GPU = requiredGpu ?? '';
 const results = [];
 let failed = 0;
+let logonAlarm = 0;
 
 for (const check of checks) {
+  logonAlarm = newFailedLogons();
+  if (logonAlarm > 0) break;
   const t0 = Date.now();
   let ctx;
   try {
@@ -100,12 +169,17 @@ for (const check of checks) {
     results.push({ check: check.name, file: check.file, pass: false, ms: Date.now() - t0, error: String(e?.message || e) + extra });
     console.log(`FAIL  ${check.name}\n        ${String(e?.message || e).split('\n').join('\n        ')}${extra}`);
   } finally {
-    await ctx?.context.close();
+    await ctx?.page.close();
   }
 }
 
 await browser.close();
 server.close();
+if (!logonAlarm) logonAlarm = newFailedLogons();
+if (logonAlarm > 0) {
+  console.error(`STOPPED: ${logonAlarm} new failed logon(s) (event 4625) appeared during the run. Do not run again until this is understood.`);
+  failed++;
+} else if (logonsBefore !== null) console.log('failed logons (4625): none new during the run');
 await fs.mkdir(path.join(ROOT, 'out'), { recursive: true });
 await fs.writeFile(path.join(ROOT, 'out', 'checks.json'), JSON.stringify({ when: new Date().toISOString(), results }, null, 2));
 console.log(`\n${results.length - failed} passed, ${failed} failed`);

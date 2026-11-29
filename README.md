@@ -10,4 +10,4 @@ Status: stage 1 parts 1-3 (terrain, views, sculpt brushes, water, erosion and de
 
 Serve this folder with any static server and open `index.html` in a browser with WebGPU (recent Chrome or Edge). There is no build step.
 
-Checks: `npm install` once (dev tooling only), then `node dev/harness.mjs`. It runs the page headless in Microsoft Edge on the real GPU and runs every check in `dev/checks/`.
+Checks: `npm install` once (dev tooling only), then `node dev/harness.mjs`. It runs the page headless in Playwright's Chromium (`npx playwright-core install chromium` once) on the real GPU and runs every check in `dev/checks/`.
