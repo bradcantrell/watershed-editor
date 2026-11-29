@@ -37,10 +37,16 @@ def load(name, n=1024):
 
 def main():
     c = sys.argv[1]
-    runs = json.loads((A / "ours-erosion.json").read_text())
     sp = json.loads((A / "space.json").read_text())
-    ours = load(f"ours-lowering-{c}.f32") / runs[c]["years"] * 1e6
-    noc = load(f"ours-lowering-{c}-nocreep.f32") / runs[f"{c}-nocreep"]["years"] * 1e6
+    if c.startswith("lt-"):   # long-term mode run (dev/analysis/doyles-longterm.mjs), no creep-free twin
+        years = sp["run_years"]
+        ours = load(f"lt-lowering-{c[3:]}.f32") / years * 1e6
+        noc = ours.copy()
+        runs = {c: {"years": years}}
+    else:
+        runs = json.loads((A / "ours-erosion.json").read_text())
+        ours = load(f"ours-lowering-{c}.f32") / runs[c]["years"] * 1e6
+        noc = load(f"ours-lowering-{c}-nocreep.f32") / runs[f"{c}-nocreep"]["years"] * 1e6
     space = load("space-lowering.f32") / sp["run_years"] * 1e6
     area = load("space-area.f32")
     m = np.zeros_like(area, bool); m[BORDER:-BORDER, BORDER:-BORDER] = True
@@ -62,7 +68,9 @@ def main():
     creep = ours - noc
     res = {
         "run": c,
-        "basinRate_m_per_Myr": {"ours": round(float(ours[m].mean()), 2), "space": round(float(space[m].mean()), 2), "target_Duxbury2015": "10 (3.0-16)"},
+        "basinRate_m_per_Myr": {"ours": round(float(ours.mean()), 2), "space": round(float(space.mean()), 2), "target_Duxbury2015": "10 (3.0-16)",
+                                "ours_interior": round(float(ours[m].mean()), 2), "space_interior": round(float(space[m].mean()), 2),
+                                "space_border": round(float(space[~m].mean()), 2), "ours_border": round(float(ours[~m].mean()), 2)},
         "erosionWhere": {"ours": where(ours), "space": where(space), "cellsInChannels": round(float(ch.sum() / m.sum()), 3)},
         "rateByDrainageArea_rank": round(float(spearmanr(curve_o, curve_s).statistic), 3),
         "cellByCell_rank_5x5": round(float(spearmanr(so[m].ravel(), ss[m].ravel()).statistic), 3),
@@ -73,7 +81,7 @@ def main():
         "years": {"ours": runs[c]["years"], "space": sp["run_years"]},
         "curve": {"area_m2": centres, "ours": curve_o, "space": curve_s},
     }
-    (A / "erosion-compare.json").write_text(json.dumps(res, indent=2))
+    (A / f"erosion-compare-{c}.json").write_text(json.dumps(res, indent=2))
     fig, ax = plt.subplots(1, 4, figsize=(22, 5.6), dpi=100)
     lim = np.percentile(np.abs(space[m]), 99)
     for a, data, title in ((ax[0], so, f"ours (capacity {c} s/m), smoothed 5x5"), (ax[1], ss, "Landlab SPACE, smoothed 5x5"), (ax[2], uniform_filter(creep, 5), "ours: change made by creep")):
@@ -85,7 +93,7 @@ def main():
     ax[3].axvline(CHANNEL_KM2 * 1e6, color="0.6", ls=":")
     ax[3].set_xlabel("drainage area (m2)"); ax[3].set_ylabel("median lowering (m/Myr)"); ax[3].legend(); ax[3].grid(alpha=0.3)
     ax[3].set_title(f"rank correlation of the curves {res['rateByDrainageArea_rank']}", fontsize=9)
-    fig.tight_layout(); fig.savefig(A / "erosion-compare.png"); plt.close(fig)
+    fig.tight_layout(); fig.savefig(A / f"erosion-compare-{c}.png"); plt.close(fig)
     print(json.dumps({k: v for k, v in res.items() if k != "curve"}, indent=1))
 
 

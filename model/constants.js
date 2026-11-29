@@ -5,6 +5,7 @@
 // Grid
 export const GRID_SIZES = [1024, 2048];      // cells per side; from the stage 1 plan
 export const DEFAULT_GRID_SIZE = 1024;       // cells per side; plan default
+export const TEST_GRID_SIZES = [256, 512];   // cells per side; smaller grids for checks only; chosen
 export const CELL_SIZE_M = 10;               // m per cell; plan (matches the USGS 3DEP 10 m DEM)
 
 // Starting terrain
@@ -144,3 +145,25 @@ export const SECONDS_PER_YEAR = 31557600;         // s; Julian year
 
 // Compute dispatch
 export const WORKGROUP_SIZE = 256;           // threads; chosen so 2048^2 cells fit in 16384 workgroups
+
+// Long-term landscape evolution (model/longterm.js; part 4 B3b). SPACE (Shobe et al. 2017) as in
+// Landlab's SpaceLargeScaleEroder, with K fitted so that Landlab SPACE on Doyles River lowers the
+// basin 10.06 m/Myr over 20,000 years (tools/space_reference.py), inside the 10Be range of the
+// Virginia Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015).
+export const LT_K_BR = 1.03e-7;                  // (m^3/yr)^-m per yr; fitted (tools/space_reference.py, Landlab SPACE with conserving diffusion: 10.06 m/Myr)
+export const LT_K_SED = 1.03e-6;                 // loose soil 10 x bedrock; chosen
+export const LT_M = 0.5;                         // discharge exponent; Shobe et al. 2017 (Landlab default)
+export const LT_N = 1;                           // slope exponent; Shobe et al. 2017 (Landlab default)
+export const LT_H_STAR = 0.5;                    // m; soil depth that shields bedrock; chosen (Landlab default 0.1)
+export const LT_PHI = 0.3;                       // sediment porosity; Landlab default
+export const LT_V_S = 1;                         // effective settling velocity (m/yr per unit runoff); Landlab default
+export const LT_F_F = 0;                         // fraction of eroded bedrock lost as fine wash load; chosen
+export const LT_THICKNESS_LIMIT_M = 30;          // m; above this the soil update is linear (Landlab's thickness_lim, 100 m; lower here so exp(H/H*) stays within float32)
+export const LT_MFD_EXPONENT = 1.1;              // slope exponent of the flow partition; Freeman 1991 (Computers & Geosciences 17)
+export const LT_DT_YEARS = 200;                  // yr per step; chosen. Stable while dt x K_br Q^m / dx < 1 (the knickpoint Courant number; under 0.01 here) and D dt / dx^2 < 0.1 for creep (dt < 5,000 yr)
+export const LT_DT_MAX_YEARS = 2000;             // yr; chosen
+export const LT_UPLIFT_M_PER_YR = 0;             // m/yr; chosen (today's landscape is worn down)
+export const LT_WARM_SWEEPS_PER_CELL = 1;        // Jacobi sweeps per step once warm, per grid cell along a side; chosen: 16, 64 and 256 sweeps left the filled surface stale along long valley floors (conditioned flats drain by one float step per cell), so some river cells became pits and kept a whole river's sediment (hundreds of metres in a step); 1024 on the 1024 grid did not
+export const LT_COLD_SWEEPS_PER_CELL = 3;        // sweeps per grid cell along a side on a cold start; chosen (flow paths are under 3 x the side)
+export const LT_FILL_EPS_M = 2e-4;               // m per cell step; rise of the filled routing surface across a lake; chosen, above float32 spacing at 1,000 m (6e-5 m)
+export const LT_FLOODED_M = 1e-3;                // m; a cell this far below the filled surface is under a lake; chosen

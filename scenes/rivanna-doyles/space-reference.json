@@ -1,0 +1,11 @@
+{
+  "source": "Landlab 2.11.0 SpaceLargeScaleEroder + LinearDiffuser(deposit=True), D8 FlowAccumulator, on heights.f32 with 2 m soil; tools/space_reference.py",
+  "K_br": 1.0273913453794055e-07,
+  "K_sed": 1.0273913453794055e-06,
+  "run_years": 20000,
+  "dt_years": 500,
+  "rate_m_per_Myr": 10.062904835891722,
+  "grid": 256,
+  "lowering": "space-lowering-256.f32 (m over run_years, mean of 4 x 4 cells)",
+  "area": "space-area-256.f32 (m2, largest of 4 x 4 cells)"
+}

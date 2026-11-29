@@ -6,6 +6,7 @@ import { WebGPURenderer } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
+import { LongTerm } from './model/longterm.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -35,7 +36,7 @@ async function start() {
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
 
   const view = new TerrainView(renderer, canvas);
-  let terrain = null, water = null, erosion = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -79,6 +80,7 @@ async function start() {
     }
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
+      longTerm?.dispose();
       erosion?.dispose();
       water?.dispose();
       terrain?.dispose();
@@ -86,6 +88,7 @@ async function start() {
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
       erosion = new Erosion(renderer, terrain, water);
+      longTerm = new LongTerm(renderer, terrain, erosion, water);
       view.attach(terrain, water);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -96,6 +99,7 @@ async function start() {
     else throw new Error(`unknown landscape "${kind}"`);
     water.reset();
     erosion.reset();
+    longTerm.reset();
     erosion.setEnabled(erosionSettings.on);
     erosion.setMorphFactor(erosionSettings.morph);
     erosion.setAnnualRainfall(erosionSettings.annualRainMm);
@@ -283,6 +287,7 @@ async function start() {
     get terrain() { return terrain; },
     get water() { return water; },
     get erosion() { return erosion; },
+    get longTerm() { return longTerm; },
     get state() { return state; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, frame,
     pause() { state.running = false; },

@@ -12,7 +12,7 @@ Settings (all chosen unless cited):
 - SPACE m = 0.5, n = 1 (stream power with discharge; Shobe et al. 2017 defaults), K_sed = 10 K_br
   (loose soil erodes faster than rock), H* = 0.5 m, phi 0.3, v_s 1, F_f 0.
 - Soil 2 m everywhere at the start (as the model's SOIL_DEFAULT_THICKNESS_M); soil production 0.
-- LinearDiffuser with D = 0.002 m2/yr (as the model's CREEP_DIFFUSIVITY_M2_PER_YR).
+- LinearDiffuser with D = 0.002 m2/yr (as the model's CREEP_DIFFUSIVITY_M2_PER_YR), deposit=True (conserving).
 - No uplift: the run measures how fast today's landscape is worn down.
 - K_br is scaled in proportion until the mean lowering over RUN_YEARS is within 10 % of TARGET.
 
@@ -48,7 +48,7 @@ def run(z, dx, k_br):
     start = topo.copy()
     fa = FlowAccumulator(g, flow_director="FlowDirectorD8", runoff_rate=RUNOFF_M_PER_YR)
     sp = SpaceLargeScaleEroder(g, K_sed=10 * k_br, K_br=k_br, F_f=0.0, phi=0.3, H_star=0.5, v_s=1.0, m_sp=0.5, n_sp=1.0)
-    ld = LinearDiffuser(g, linear_diffusivity=D_CREEP, deposit=False)
+    ld = LinearDiffuser(g, linear_diffusivity=D_CREEP, deposit=True)   # deposit=False only removes material (not conserved); it inflated the first fit
     core = g.core_nodes
     for _ in range(int(RUN_YEARS / DT_YEARS)):
         fa.run_one_step()
@@ -65,7 +65,7 @@ def main():
     z = np.fromfile(ROOT / "scenes" / "rivanna-doyles" / "heights.f32", dtype="<f4").reshape(n, n)
     trials = []
     best = None
-    kb = 1e-6   # first guess; chosen
+    kb = 3e-7   # first guess; chosen
     for k in range(TRIALS):
         t0 = time.time()
         rate, low, area = run(z, dx, kb)
@@ -85,5 +85,29 @@ def main():
     print(f"K_br {kb:.3g}: {rate * 1e6:.2f} m/Myr")
 
 
-if __name__ == "__main__":
+
+
+def save_reference():
+    """Check 29's reference: Landlab SPACE lowering and D8 drainage area on Doyles, averaged over
+    4 x 4 cells (256 x 256, row 0 north), next to the scene."""
+    import json as _j
+    sp = _j.loads((OUT / "space.json").read_text())
+    n, f = 1024, 4
+    low = np.fromfile(OUT / "space-lowering.f32", dtype="<f4").reshape(n, n)
+    area = np.fromfile(OUT / "space-area.f32", dtype="<f4").reshape(n, n)
+    dst = ROOT / "scenes" / "rivanna-doyles"
+    low.reshape(n // f, f, n // f, f).mean(axis=(1, 3)).astype("<f4").tofile(dst / "space-lowering-256.f32")
+    area.reshape(n // f, f, n // f, f).max(axis=(1, 3)).astype("<f4").tofile(dst / "space-area-256.f32")
+    (dst / "space-reference.json").write_text(_j.dumps({
+        "source": f"Landlab {sp['landlab']} SpaceLargeScaleEroder + LinearDiffuser(deposit=True), D8 FlowAccumulator, on heights.f32 with 2 m soil; tools/space_reference.py",
+        "K_br": sp["K_br"], "K_sed": sp["K_sed"], "run_years": sp["run_years"], "dt_years": sp["dt_years"], "rate_m_per_Myr": sp["rate_m_per_Myr"],
+        "grid": n // f, "lowering": "space-lowering-256.f32 (m over run_years, mean of 4 x 4 cells)", "area": "space-area-256.f32 (m2, largest of 4 x 4 cells)"}, indent=2))
+
+
+if __name__ == "__main__" and "--save-reference" in __import__("sys").argv:
+    save_reference()
+
+
+if __name__ == "__main__" and "--save-reference" not in __import__("sys").argv:
     main()
+    save_reference()

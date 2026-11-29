@@ -18,7 +18,8 @@ const NO_HIT = 0xffffffff;
 
 export class Terrain {
   constructor(renderer, size = C.DEFAULT_GRID_SIZE, cellSize = C.CELL_SIZE_M) {
-    if (!C.GRID_SIZES.includes(size)) throw new Error(`Terrain: grid size ${size} is not one of ${C.GRID_SIZES}`);
+    // The page offers GRID_SIZES; checks may also use smaller powers of two (256, 512) for speed.
+    if (!C.GRID_SIZES.includes(size) && !C.TEST_GRID_SIZES.includes(size)) throw new Error(`Terrain: grid size ${size} is not one of ${[...C.TEST_GRID_SIZES, ...C.GRID_SIZES]}`);
     this.renderer = renderer;
     this.size = size;
     this.cellSize = cellSize;
