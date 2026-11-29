@@ -186,3 +186,12 @@ export const GEN_VALLEY_MIN_FRACTION = 0.2;      // chosen: basin floors rise to
 export const GEN_VALLEY_MIN_AREA_M2 = 1e5;       // m^2 (0.1 km^2); chosen: graded as channels from here down; hillslopes above keep their noise shape
 export const GEN_VALLEY_SIDE_SLOPE = 0.4;        // m/m (about 22 degrees); chosen: carved channels open into V-shaped valleys no steeper than this (0.35 with uncapped cuts reshaped nearly every hillside; 0.6 left ledged slots)
 export const GEN_VALLEY_MAX_CUT_M = 30;          // m; chosen: no channel cell is cut deeper (uncapped, gorges reached 515 m through the noise ridges); basins still left are filled
+
+// Line tools (wall, channel) and undo (part 4, tools half)
+export const LINE_DEFAULT_HEIGHT_M = 10;         // m; wall or dam height above the ground where the stroke starts; chosen
+export const LINE_DEFAULT_DEPTH_M = 3;           // m; channel depth; chosen
+export const LINE_DEFAULT_WIDTH_M = 30;          // m; flat part of a wall top or channel floor; chosen
+export const LINE_SIDE_SLOPE = 1;                // m/m (45 degrees); sides of walls and channels; chosen (an earth embankment stands at about 1:2 to 1:3; steeper here so thin walls stay visible)
+export const UNDO_STEPS = 10;                    // ground snapshots kept on the GPU at 1024 (3 x 4 MB each); chosen
+export const UNDO_STEPS_LARGE = 4;               // at 2048 (3 x 16 MB each); chosen
+export const SECTION_SAMPLES = 512;              // points along a section cut; chosen

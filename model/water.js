@@ -152,6 +152,7 @@ export class Water {
       D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec2(0)); Lg.element(i).assign(vec4(0));
     });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
+    this.k.touchSpring = Fn(() => { this.sumDepth.element(0).assign(this.spring.element(0)); })().compute(1);
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); });
     this.k.fillRain = perCell((i) => { this.rainMap.element(i).assign(u.fill); });
     this.k.clearSprings = perCell((i) => { this.spring.element(i).assign(0); });
@@ -267,6 +268,14 @@ export class Water {
     this.springs.push({ x, z, q: this.u.springQ.value });
   }
   clearSprings() { this.renderer.compute(this.k.clearSprings); this.springs = []; }
+  // The springs as a field (m^3/s per cell) and their markers, for saving and opening scenes.
+  readSpringField() { return this._read(this.spring); }
+  setSpringField(array, markers = []) {
+    if (array.length !== this.terrain.cellCount) throw new Error('Water.setSpringField: wrong length');
+    const a = this.spring.value; a.array.set(array); a.needsUpdate = true;
+    this.renderer.compute(this.k.touchSpring);
+    this.springs = markers.slice();
+  }
 
   // ---- readback (checks, readouts, saving) -------------------------------------
 

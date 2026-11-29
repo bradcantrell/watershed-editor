@@ -3,7 +3,7 @@
 // from submit until the GPU has finished it, so the number includes the GPU.
 // The plan's target is under 16 ms on the big GPU.
 export const name = 'frame time at 1024 x 1024';
-export const viewport = { width: 1920 + 270, height: 1080 };   // canvas is the window minus the 270 px sidebar
+export const viewport = { width: 1920 + 329, height: 1080 };   // canvas is the window minus the 329 px sidebar (270 px x zoom 1.22, as the family)
 
 const LIMIT_MS = 16;      // from the stage 1 plan
 const WARMUP = 30, FRAMES = 300;

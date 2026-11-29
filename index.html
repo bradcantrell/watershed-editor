@@ -19,167 +19,174 @@
 </head>
 <body>
   <canvas id="view"></canvas>
+  <canvas id="section" hidden></canvas>
 
-  <div id="hud"></div>
-  <div id="help">Left drag: use the tool (or turn, with Look) &middot; Right drag: turn / pan &middot; Wheel: zoom &middot; V: 3D / map &middot; R: rain</div>
+  <div id="stats-box" class="rolled">
+    <div id="stats-head" title="Click to show all the numbers, or roll them up to one line"><span id="stats-line"></span><button id="stats-toggle" aria-expanded="false" aria-controls="hud">&#9662;</button></div>
+    <div id="hud"></div>
+  </div>
+  <div id="help">drag: use the tool &middot; right drag: turn / pan &middot; wheel: zoom &middot; 1&ndash;9 tools &middot; [ ] size &middot; , . strength &middot; V 3D / map &middot; T rain &middot; L long term &middot; 0 reset view &middot; X section &middot; space pause &middot; R restart &middot; ctrl+Z undo &middot; S save image &middot; H hide keys &middot; ? guide</div>
+  <button id="guide-btn" title="A short tour of the ideas and the controls (?)">? guide</button>
   <div id="fatal" hidden></div>
 
   <aside id="sidebar">
-    <div class="title">Watershed Editor</div>
+    <div class="title">watershed editor</div>
 
-    <div class="sect-label">View</div>
-    <div class="ctrl-toggles" data-group="view">
-      <button data-value="orbit" class="tg-on" title="Look at the landscape in 3D (V)">3D</button>
-      <button data-value="plan" title="Look straight down, like a map (V)">Map</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="exag">Height &times;</label>
-      <input id="exag" data-param="exaggeration" data-digits="1" type="range" min="1" max="6" step="0.5" value="2">
-      <span class="val" id="exaggeration-val">2</span>
-    </div>
-    <div class="note">Heights are drawn taller than they are so gentle valleys show up. This changes only the picture.</div>
-    <div class="ctrl-toggles" data-group="overlay">
-      <button data-value="water" class="tg-on" title="Water as it looks">Water</button>
-      <button data-value="depth" title="Colour the water by how deep it is">Depth</button>
-      <button data-value="speed" title="Colour the water by how fast it flows">Speed</button>
-    </div>
-    <div class="ctrl-toggles" data-group="overlay">
-      <button data-value="cutfill" title="Colour the ground pink where it was worn away and green where sediment was laid down">Cut / fill</button>
-      <button data-value="soil" title="Colour the ground by how much loose soil covers the rock">Soil</button>
-    </div>
-    <div class="note" id="overlay-note">Purple is shallow, slow or thin, yellow is deep, fast or thick. Depth runs from 1 mm to 10 m, speed from 0 to 3 m/s, soil from 0 to 5 m. Cut / fill shows ground worn away (pink) and laid down (green), from 1 cm to 10 m.</div>
-
-    <div class="sect-label">Tools</div>
-    <div class="ctrl-toggles tools" data-group="tool">
-      <button data-value="look" class="tg-on" title="Turn and move the view (1)">Look</button>
-      <button data-value="raise" title="Build the ground up (2)">Raise</button>
-      <button data-value="lower" title="Dig the ground down (3)">Lower</button>
-      <button data-value="smooth" title="Round off bumps and sharp edges (4)">Smooth</button>
-    </div>
-    <div class="ctrl-toggles tools" data-group="tool">
-      <button data-value="flatten" title="Level the ground to the height where you started (5)">Flatten</button>
-      <button data-value="rain" title="Paint where rain falls (6). Set Rain falls to Painted first.">Paint rain</button>
-      <button data-value="spring" title="Click to place a spring (7)">Spring</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="radius">Size</label>
-      <input id="radius" data-param="radius" data-unit="m" type="range" min="30" max="2000" step="10" value="300">
-      <span class="val" id="radius-val">300 m</span>
-    </div>
-    <div class="ctrl-row">
-      <label for="strength">Strength</label>
-      <input id="strength" data-param="strength" data-unit="%" type="range" min="1" max="100" step="1" value="40">
-      <span class="val" id="strength-val">40 %</span>
-    </div>
-
-    <div class="sect-label">Water</div>
-    <div class="ctrl-toggles" data-group="rain">
-      <button data-value="on" title="Start the rain (R)">Rain on</button>
-      <button data-value="off" class="tg-on" title="Stop the rain (R)">Rain off</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="rain">Rain</label>
-      <input id="rain" data-param="rainRate" data-unit="mm/h" type="range" min="1" max="200" step="1" value="30">
-      <span class="val" id="rainRate-val">30 mm/h</span>
-    </div>
-    <div class="ctrl-toggles" data-group="rainWhere">
-      <button data-value="everywhere" class="tg-on" title="Rain falls on the whole landscape">Rain everywhere</button>
-      <button data-value="painted" title="Rain falls only where you paint it with the Paint rain tool">Painted</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="infil">Soaks in</label>
-      <input id="infil" data-param="infiltration" data-unit="mm/h" data-digits="1" type="range" min="0" max="50" step="0.1" value="6.8">
-      <span class="val" id="infiltration-val">6.8 mm/h</span>
-    </div>
-    <div class="ctrl-row">
-      <label for="evap">Evaporates</label>
-      <input id="evap" data-param="evaporation" data-unit="mm/day" data-digits="1" type="range" min="0" max="20" step="0.5" value="5">
-      <span class="val" id="evaporation-val">5.0 mm/day</span>
-    </div>
-    <div class="ctrl-row">
-      <label for="springq">Spring</label>
-      <input id="springq" data-param="springQ" data-unit="m&sup3;/s" data-digits="1" type="range" min="0.1" max="50" step="0.1" value="2">
-      <span class="val" id="springQ-val">2.0 m&sup3;/s</span>
-    </div>
-    <div class="ctrl-row">
-      <label for="speed">Speed</label>
-      <input id="speed" data-param="waterSteps" type="range" min="1" max="64" step="1" value="16">
-      <span class="val" id="waterSteps-val"></span>
-    </div>
-    <div class="note">Rain that falls faster than the ground can soak it up runs off downhill. Water leaves at the edges of the map; the readout at the top left shows how much is flowing out.</div>
-    <div class="ctrl-row"><label>Walls</label></div>
-    <div class="ctrl-toggles" data-flags="walls">
-      <button data-value="north" title="Put a wall along the north (top) edge so water cannot leave there">North</button>
-      <button data-value="south" title="Put a wall along the south edge">South</button>
-      <button data-value="west" title="Put a wall along the west edge">West</button>
-      <button data-value="east" title="Put a wall along the east edge">East</button>
-    </div>
-    <div class="ctrl-toggles" data-group="waterRun">
-      <button data-value="run" class="tg-on" title="Let the water flow (space)">Flowing</button>
-      <button data-value="pause" title="Freeze the water (space)">Paused</button>
-    </div>
-    <div class="ctrl-toggles">
-      <button data-action="drain" title="Remove all water from the landscape">Drain all</button>
-      <button data-action="clearSprings" title="Remove every spring">Remove springs</button>
-    </div>
-
-    <div class="sect-label">Erosion</div>
-    <div class="ctrl-toggles" data-group="erosion">
-      <button data-value="on" class="tg-on" title="Running water wears the ground away and lays sediment down">Erosion on</button>
-      <button data-value="off" title="The ground stays as it is">Off</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="morph">Ground speed</label>
-      <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
-      <span class="val" id="morph-val"></span>
-    </div>
-    <div class="ctrl-toggles" data-group="groundMode">
-      <button data-value="storm" class="tg-on" title="Rain, runoff and floods, minute by minute; the ground changes during storms">Storms</button>
-      <button data-value="longterm" title="Thousands of years in a few seconds: rivers cut, soil creeps, average weather, no single storms">Long term</button>
-    </div>
-    <div class="ctrl-toggles" data-group="erosionLaw">
-      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough: in streams, not in the thin film running over a forested slope. Set to match measured erosion in the Blue Ridge.">Measured rates</button>
-      <button data-value="classic" title="The first rule this sandbox used: all running water picks up soil. Fast and dramatic, about 3,300 times faster than nature, and it wears hillslopes too much.">Classic</button>
-    </div>
-    <div class="ctrl-row">
-      <label for="speedup">Faster than nature</label>
-      <input id="speedup" data-param="speedup" type="range" min="1" max="1000" step="1" value="1">
-      <span class="val" id="speedup-val"></span>
-    </div>
-    <div class="ctrl-row">
-      <label for="annualRain">Rain in a year</label>
-      <input id="annualRain" data-param="annualRain" type="number" min="100" max="4000" step="10" value="1100">
-      <span class="val">mm</span>
-    </div>
-    <div class="note">Fast water picks up loose soil and carries it; slow water drops it. Bare rock wears away far more slowly. Steep loose slopes slide down until they stand at about 33 degrees, and soil on every slope creeps slowly downhill.</div>
-    <div class="note">"Long term" skips the storms and runs the landscape forward with average weather: each step is 200 years, so a few seconds are thousands of years. Rivers deepen their valleys, soil creeps off the ridges and gathers in the hollows. The rates match those measured in the Blue Ridge.</div>
-    <div class="note">Real valleys change slowly: in the Blue Ridge the ground is lowered about 1 cm in a thousand years. "Measured rates" follows that. "Faster than nature" speeds erosion up so you can watch it; the clock still counts real years of rain, and the readout says how much faster than nature the ground is changing.</div>
-    <div class="note">The ground clock counts rain, not hours. Here the rain falls as one long storm, so a year of ground change is the rain of one average year (about 1,100 mm around Charlottesville, Virginia). Ground speed makes each storm change the ground that many times more; the number shows the years of change you see in a minute while it rains. With the rain off, the ground clock stops.</div>
-
-    <div class="sect-label">New landscape</div>
+    <div class="sect-label">landscape</div>
     <div class="ctrl-toggles" data-group="start">
-      <button data-value="generated" title="Ridges and valleys draining to the edges">Hills</button>
-      <button data-value="flat" title="A flat slab to sculpt from">Flat</button>
+      <button data-value="generated" title="Made-up hills: ridges and valleys draining to the edges">hills</button>
+      <button data-value="flat" title="A flat slab to sculpt from">flat</button>
+      <button data-value="doyles" title="Doyles River, Albemarle County, Virginia: 10 km square of USGS 10 m elevation">doyles</button>
+    </div>
+    <div class="ctrl-toggles" data-group="start">
+      <button data-value="moormans" title="The whole Moormans River with Sugar Hollow: 20 km square at 10 m (big graphics card)">moormans</button>
+      <button data-value="overview" title="The whole Rivanna River basin at 38 m cells (big graphics card)">rivanna</button>
     </div>
     <div class="ctrl-row">
-      <label for="seed">Seed</label>
+      <label for="seed">seed</label>
       <input id="seed" data-param="seed" type="number" min="0" max="999999" step="1" value="1">
-      <label for="grid">Grid</label>
+      <label for="grid">grid</label>
       <select id="grid" data-param="grid">
         <option value="1024" selected>1024 (10 km)</option>
         <option value="2048">2048 (20 km)</option>
       </select>
     </div>
-    <div class="note">Each cell is 10 m across. The same seed always makes the same hills. Hollows are filled so that rain can always run off to an edge.</div>
 
-    <div class="sect-label">Keys</div>
-    <div class="keys">
-      <div><b>1</b>&ndash;<b>7</b> Look, Raise, Lower, Smooth, Flatten, Paint rain, Spring</div>
-      <div><b>V</b> switch 3D / map &middot; <b>R</b> rain on / off</div>
-      <div><b>space</b> pause / run the water</div>
-      <div><b>[</b> <b>]</b> brush smaller / bigger</div>
-      <div><b>,</b> <b>.</b> brush weaker / stronger</div>
+    <div class="sect-label">view</div>
+    <div class="ctrl-toggles" data-group="view">
+      <button data-value="orbit" class="tg-on" title="Look at the landscape in 3D (V)">3d</button>
+      <button data-value="plan" title="Look straight down, like a map (V)">map</button>
     </div>
+    <div class="ctrl-row">
+      <label for="exag">height &times; <span class="val" id="exaggeration-val">2</span></label>
+      <input id="exag" data-param="exaggeration" data-digits="1" type="range" min="1" max="6" step="0.5" value="2">
+    </div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="water" class="tg-on" title="Water as it looks">water</button>
+      <button data-value="depth" title="Colour the water by how deep it is: 1 mm to 10 m">depth</button>
+      <button data-value="speed" title="Colour the water by how fast it flows: 0 to 3 m/s">speed</button>
+    </div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="cutfill" title="Pink where the ground was worn away, green where sediment was laid down (1 cm to 10 m)">cut / fill</button>
+      <button data-value="soil" title="How much loose soil covers the rock: 0 to 5 m">soil</button>
+    </div>
+
+    <div class="sect-label">tools</div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="look" class="tg-on" title="Turn and move the view (1)">look</button>
+      <button data-value="raise" title="Build the ground up (2)">raise</button>
+      <button data-value="lower" title="Dig the ground down (3)">lower</button>
+      <button data-value="smooth" title="Round off bumps and sharp edges (4)">smooth</button>
+      <button data-value="flatten" title="Level the ground to the height where you started (5)">flatten</button>
+    </div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="wall" title="Drag to build a wall or dam with a level top (6)">wall</button>
+      <button data-value="channel" title="Drag to dig a channel (7)">channel</button>
+      <button data-value="rain" title="Paint where rain falls (8), when rain falls only where painted">paint rain</button>
+      <button data-value="spring" title="Click to place a spring (9)">spring</button>
+      <button data-value="section" title="Drag across a valley to see it cut open (X)">section</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="radius">size <span class="val" id="radius-val">300 m</span></label>
+      <input id="radius" data-param="radius" data-unit="m" type="range" min="30" max="2000" step="10" value="300">
+    </div>
+    <div class="ctrl-row">
+      <label for="strength">strength <span class="val" id="strength-val">40 %</span></label>
+      <input id="strength" data-param="strength" data-unit="%" type="range" min="1" max="100" step="1" value="40">
+    </div>
+    <div class="ctrl-row">
+      <label for="lineHeight">wall height <span class="val" id="lineHeight-val">10 m</span></label>
+      <input id="lineHeight" data-param="lineHeight" data-unit="m" type="range" min="1" max="60" step="1" value="10">
+    </div>
+    <div class="ctrl-row">
+      <label for="lineDepth">channel depth <span class="val" id="lineDepth-val">3 m</span></label>
+      <input id="lineDepth" data-param="lineDepth" data-unit="m" type="range" min="0.5" max="20" step="0.5" value="3" data-digits="1">
+    </div>
+    <div class="ctrl-row">
+      <label for="lineWidth">line width <span class="val" id="lineWidth-val">30 m</span></label>
+      <input id="lineWidth" data-param="lineWidth" data-unit="m" type="range" min="10" max="200" step="10" value="30">
+    </div>
+
+    <div class="sect-label">water</div>
+    <div class="ctrl-toggles" data-group="rain">
+      <button data-value="on" title="Start the rain (T)">rain on</button>
+      <button data-value="off" class="tg-on" title="Stop the rain (T)">rain off</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="rain">rain <span class="val" id="rainRate-val">30 mm/h</span></label>
+      <input id="rain" data-param="rainRate" data-unit="mm/h" type="range" min="1" max="200" step="1" value="30">
+    </div>
+    <div class="ctrl-toggles" data-group="rainWhere">
+      <button data-value="everywhere" class="tg-on" title="Rain falls on the whole landscape">rain everywhere</button>
+      <button data-value="painted" title="Rain falls only where you paint it with the rain tool">painted</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="infil">soaks in <span class="val" id="infiltration-val">6.8 mm/h</span></label>
+      <input id="infil" data-param="infiltration" data-unit="mm/h" data-digits="1" type="range" min="0" max="50" step="0.1" value="6.8">
+    </div>
+    <div class="ctrl-row">
+      <label for="evap">evaporates <span class="val" id="evaporation-val">5.0 mm/day</span></label>
+      <input id="evap" data-param="evaporation" data-unit="mm/day" data-digits="1" type="range" min="0" max="20" step="0.5" value="5">
+    </div>
+    <div class="ctrl-row">
+      <label for="springq">spring <span class="val" id="springQ-val">2.0 m&sup3;/s</span></label>
+      <input id="springq" data-param="springQ" data-unit="m&sup3;/s" data-digits="1" type="range" min="0.1" max="50" step="0.1" value="2">
+    </div>
+    <div class="ctrl-row">
+      <label for="speed">speed <span class="val" id="waterSteps-val"></span></label>
+      <input id="speed" data-param="waterSteps" type="range" min="1" max="64" step="1" value="16">
+    </div>
+    <div class="ctrl-row"><label>walls on the map edges</label></div>
+    <div class="ctrl-toggles" data-flags="walls">
+      <button data-value="north" title="Wall the north (top) edge so water cannot leave there">north</button>
+      <button data-value="south" title="Wall the south edge">south</button>
+      <button data-value="west" title="Wall the west edge">west</button>
+      <button data-value="east" title="Wall the east edge">east</button>
+    </div>
+    <div class="ctrl-toggles" data-group="waterRun">
+      <button data-value="run" class="tg-on" title="Let it run (space)">running</button>
+      <button data-value="pause" title="Freeze it (space)">paused</button>
+    </div>
+    <div class="ctrl-toggles">
+      <button data-action="drain" title="Remove all water from the landscape">drain all</button>
+      <button data-action="clearSprings" title="Remove every spring">remove springs</button>
+    </div>
+
+    <div class="sect-label">ground</div>
+    <div class="ctrl-toggles" data-group="groundMode">
+      <button data-value="storm" class="tg-on" title="Rain, runoff and floods, minute by minute; the ground changes during storms (L)">storms</button>
+      <button data-value="longterm" title="Thousands of years in a few seconds, average weather, no single storms (L)">long term</button>
+    </div>
+    <div class="ctrl-toggles" data-group="erosion">
+      <button data-value="on" class="tg-on" title="Running water wears the ground away and lays sediment down">erosion on</button>
+      <button data-value="off" title="The ground stays as it is">off</button>
+    </div>
+    <div class="ctrl-toggles" data-group="erosionLaw">
+      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough: in streams, not in the thin film on a forested slope. Matches erosion measured in the Blue Ridge.">measured rates</button>
+      <button data-value="classic" title="The sandbox's first rule: all running water picks up soil. Dramatic, about 3,300 times faster than nature.">classic</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="morph">ground speed <span class="val" id="morph-val"></span></label>
+      <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
+    </div>
+    <div class="ctrl-row">
+      <label for="speedup">faster than nature <span class="val" id="speedup-val"></span></label>
+      <input id="speedup" data-param="speedup" type="range" min="1" max="1000" step="1" value="1">
+    </div>
+    <div class="ctrl-row">
+      <label for="annualRain">rain in a year (mm)</label>
+      <input id="annualRain" data-param="annualRain" type="number" min="100" max="4000" step="10" value="1100">
+    </div>
+
+    <div class="sect-label">scene</div>
+    <div class="btns">
+      <button data-action="undo" title="Undo the last change to the ground (ctrl+Z)">undo</button>
+      <button data-action="save" title="Save this scene as a file (scene.json and its heights, in a .zip)">save</button>
+      <button data-action="open" title="Open a saved scene (.zip)">open</button>
+      <button data-action="image" title="Save a picture of the view (S)">save image</button>
+      <button data-action="video" title="Record a video of the view; click again to stop">record video</button>
+    </div>
+    <input id="open-file" type="file" accept=".zip,application/zip" hidden>
   </aside>
 
   <script type="module" src="main.js"></script>

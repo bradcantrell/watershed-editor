@@ -38,6 +38,14 @@ export class Terrain {
     this.pick = instancedArray(1, 'vec4');            // xyz = hit point (m), w = 1 if hit
     this.flattenTarget = instancedArray(1, 'float');  // m
     this.firstHit = instancedArray(1, 'uint').toAtomic();
+    this.linePrev = instancedArray(1, 'vec4');        // the pick one step back along a line stroke
+    this.lineStart = instancedArray(1, 'vec4');       // the pick where the line stroke started
+    // Undo: snapshots of height, change and soil kept on the GPU, in a ring.
+    this.undoSlots = size <= 1024 ? C.UNDO_STEPS : C.UNDO_STEPS_LARGE;
+    this.undoH = instancedArray(this.cellCount * this.undoSlots, 'float');
+    this.undoZ = instancedArray(this.cellCount * this.undoSlots, 'float');
+    this.undoT = instancedArray(this.cellCount * this.undoSlots, 'float');
+    this.undo = { head: 0, count: 0 };
 
     this.u = {
       seed: uniform(C.DEFAULT_SEED, 'uint'),
@@ -51,6 +59,11 @@ export class Terrain {
       raise: uniform(0),             // m added at the brush centre this step
       relax: uniform(0),             // fraction (0..1) of the way to the smoothed / target height at the centre
       soilStart: uniform(C.SOIL_DEFAULT_THICKNESS_M),
+      lineMode: uniform(0),          // 1 wall, -1 channel
+      lineHeight: uniform(C.LINE_DEFAULT_HEIGHT_M),
+      lineDepth: uniform(C.LINE_DEFAULT_DEPTH_M),
+      lineHalf: uniform(C.LINE_DEFAULT_WIDTH_M / 2),
+      undoSlot: uniform(0, 'int'),
     };
 
     this.brush = { radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH };
@@ -137,6 +150,7 @@ export class Terrain {
       T.element(i).assign(u.soilStart.mul(thin));
     });
     this.k.touchSoil = Fn(() => { S.element(0).assign(T.element(0)); })().compute(1);
+    this.k.touchChange = Fn(() => { S.element(0).assign(Z.element(0)); })().compute(1);
 
     this.k.generate = perCell((i) => {
       const { x, y } = cellXY(i);
@@ -195,6 +209,44 @@ export class Terrain {
       const w = brushWeight(cellCentre(x, y));
       const g = ground(i);
       addGround(i, mix(g, this.flattenTarget.element(0), w.mul(u.relax)).sub(g));
+    });
+
+    // Line tools (wall, channel): applied segment by segment between the last pick and this one,
+    // so a stroke leaves an unbroken line. A wall's top is level, at the ground where the stroke
+    // started plus the wall height; a channel's floor follows the ground along the stroke, the depth
+    // below it. Both have a flat part across the line width and sides of LINE_SIDE_SLOPE.
+    const prev = this.linePrev.element(0), start = this.lineStart.element(0);
+    this.k.lineBegin = Fn(() => {
+      If(hit.w.greaterThan(0.5), () => { prev.assign(hit); start.assign(hit); });
+    })().compute(1);
+    this.k.lineAdvance = Fn(() => { If(hit.w.greaterThan(0.5), () => { prev.assign(hit); }); })().compute(1);
+    this.k.lineApply = perCell((i) => {
+      const { x, y } = cellXY(i);
+      const p = cellCentre(x, y);
+      If(hit.w.greaterThan(0.5).and(prev.w.greaterThan(0.5)), () => {
+        const a = prev.xz, ab = hit.xz.sub(a);
+        const len2 = max(dot(ab, ab), 1e-6);
+        const tt = clamp(dot(p.sub(a), ab).div(len2), 0, 1);
+        const d = p.sub(a.add(ab.mul(tt))).length();
+        const side = max(d.sub(u.lineHalf), 0).mul(C.LINE_SIDE_SLOPE);
+        const g = ground(i);
+        If(u.lineMode.greaterThan(0), () => {
+          const target = start.y.add(u.lineHeight).sub(side);
+          If(target.greaterThan(g), () => { addGround(i, target.sub(g)); });
+        }).Else(() => {
+          const target = mix(prev.y, hit.y, tt).sub(u.lineDepth).add(side);
+          If(target.lessThan(g), () => { addGround(i, target.sub(g)); });
+        });
+      });
+    });
+
+    // Undo ring: copy the ground into slot u.undoSlot, or back from it.
+    const slotIdx = (i) => u.undoSlot.mul(total).add(i);
+    this.k.undoSave = perCell((i) => {
+      this.undoH.element(slotIdx(i)).assign(H.element(i)); this.undoZ.element(slotIdx(i)).assign(Z.element(i)); this.undoT.element(slotIdx(i)).assign(T.element(i));
+    });
+    this.k.undoLoad = perCell((i) => {
+      H.element(i).assign(this.undoH.element(slotIdx(i))); Z.element(i).assign(this.undoZ.element(slotIdx(i))); T.element(i).assign(this.undoT.element(slotIdx(i)));
     });
 
     // Picker. Many threads each test one sample along the ray; the earliest sample
@@ -294,6 +346,36 @@ export class Terrain {
     }
   }
 
+  // Line tools: call lineBegin at the start of a stroke, then lineStep every frame.
+  setLine({ height, depth, width } = {}) {
+    if (height !== undefined) this.u.lineHeight.value = Math.max(0, height);
+    if (depth !== undefined) this.u.lineDepth.value = Math.max(0, depth);
+    if (width !== undefined) this.u.lineHalf.value = Math.max(this.cellSize, width) / 2;
+  }
+  lineBegin() { this.renderer.compute(this.k.lineBegin); }
+  lineStep(mode) {
+    if (mode !== 'wall' && mode !== 'channel') throw new Error(`Terrain: unknown line tool "${mode}"`);
+    this.u.lineMode.value = mode === 'wall' ? 1 : -1;
+    this.renderer.compute([this.k.lineApply, this.k.lineAdvance]);
+  }
+
+  // Undo: remember the ground before a change; go back to the last one remembered.
+  saveUndo() {
+    this.u.undoSlot.value = this.undo.head;
+    this.renderer.compute(this.k.undoSave);
+    this.undo.head = (this.undo.head + 1) % this.undoSlots;
+    this.undo.count = Math.min(this.undo.count + 1, this.undoSlots);
+  }
+  undoLast() {
+    if (this.undo.count === 0) return false;
+    this.undo.head = (this.undo.head - 1 + this.undoSlots) % this.undoSlots;
+    this.undo.count--;
+    this.u.undoSlot.value = this.undo.head;
+    this.renderer.compute(this.k.undoLoad);
+    return true;
+  }
+  clearUndo() { this.undo.head = 0; this.undo.count = 0; }
+
   // ---- readback (checks, probes, saving only) ----------------------------------
 
   async readHeights() {
@@ -317,6 +399,12 @@ export class Terrain {
     const a = this.soil.value; a.array.set(array); a.needsUpdate = true;
     this.renderer.compute(this.k.touchSoil);
   }
+  // Ground change from the CPU (opening a saved scene).
+  setChange(array) {
+    if (array.length !== this.cellCount) throw new Error('Terrain.setChange: wrong length');
+    const a = this.change.value; a.array.set(array); a.needsUpdate = true;
+    this.renderer.compute(this.k.touchChange);
+  }
   async readFlattenTarget() {
     return new Float32Array(await this.renderer.getArrayBufferAsync(this.flattenTarget.value))[0];
   }
@@ -339,7 +427,7 @@ export class Terrain {
   pickReadOnly() { return storage(this.pick.value, 'vec4', 1).toReadOnly(); }
 
   dispose() {
-    for (const n of [this.height, this.change, this.soil, this.scratch, this.pick, this.flattenTarget, this.firstHit]) n.value.dispose?.();
+    for (const n of [this.height, this.change, this.soil, this.scratch, this.pick, this.flattenTarget, this.firstHit, this.linePrev, this.lineStart, this.undoH, this.undoZ, this.undoT]) n.value.dispose?.();
     for (const k of Object.values(this.k)) k.dispose?.();
   }
 }

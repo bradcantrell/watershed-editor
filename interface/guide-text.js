@@ -1,0 +1,74 @@
+// The guide's text: for students and landscape designers, one idea per step, plain words. The
+// ideas come first, then the control that shows them.
+
+export const GUIDE_STEPS = [
+  {
+    id: 'welcome', target: null, title: 'watershed editor',
+    text: `<p>This is a sketching tool for a watershed, all the land that drains to one river. You shape the ground, make it rain, and watch where the water goes, what it wears away and where it drops what it carries.</p>
+<p>Everything you see is worked out as you watch, on your graphics card. The steps that follow explain the ideas one at a time.</p>`,
+  },
+  {
+    id: 'landscape', target: '[data-group="start"]', title: 'the landscape',
+    text: `<p><b>hills</b> are made up. Ridges and valleys are drawn from a seed number, so the same seed always gives the same hills. <b>flat</b> is a slab to sculpt from.</p>
+<p><b>doyles</b>, <b>moormans</b> and <b>rivanna</b> are real places. They are the Doyles River, the Moormans River and the whole Rivanna basin near Charlottesville, Virginia, from the US Geological Survey's height map, one height every 10 metres.</p>`,
+  },
+  {
+    id: 'view', target: ['[data-group="view"]', '#exag'], title: 'looking',
+    text: `<p>Drag to turn the view, use the wheel to come closer. <b>map</b> looks straight down.</p>
+<p><b>height &times;</b> draws the hills taller than they are, so gentle valleys show up. It changes only the picture, not the water or the ground.</p>`,
+  },
+  {
+    id: 'rain', target: ['[data-group="rain"]', '#rain'], title: 'rain and runoff',
+    text: `<p>Rain falls on every part of the land. Some of it soaks into the soil and the rest runs off downhill, gathers in hollows and joins into streams.</p>
+<p>Turn the rain on and watch the streams appear. Heavier rain makes more runoff and bigger floods.</p>`,
+  },
+  {
+    id: 'soak', target: ['#infil', '#evap'], title: 'soaking in',
+    text: `<p>Soil drinks rain up to a limit. A silty soil takes about 7 mm an hour. Rain that comes faster than that cannot soak in, so it runs off. That is why a short, hard storm floods more than a long, gentle one with the same rain.</p>
+<p>Water lying in pools also dries up slowly into the air.</p>`,
+  },
+  {
+    id: 'out', target: '#stats-box', title: 'where the water goes',
+    text: `<p>Water leaves at the edges of the map, as rivers leave a real watershed. The box at the top right shows how much is flowing out and how much is still on the land. Click it to see all the numbers.</p>
+<p>You can wall off an edge with the <b>walls on the map edges</b> buttons so water cannot leave there.</p>`,
+  },
+  {
+    id: 'shape', target: '[data-group="tool"]', title: 'shaping the ground',
+    text: `<p><b>raise</b>, <b>lower</b>, <b>smooth</b> and <b>flatten</b> work like brushes. <b>wall</b> builds a bank or a dam with a level top along a line you drag, and water backs up behind it. <b>channel</b> digs a ditch along your line.</p>
+<p><b>spring</b> adds water at one spot, as a spring or a pipe would. <b>paint rain</b> paints where rain falls, when rain is set to fall only where <b>painted</b> and the rain is on.</p>`,
+  },
+  {
+    id: 'erosion', target: ['[data-group="erosion"]', '[data-group="overlay"]'], title: 'wearing away and laying down',
+    text: `<p>Running water drags on the ground. Where it pushes hard enough, in streams and gullies, it picks up loose soil and carries it. Where it slows down, in pools and on flat ground, it drops it again.</p>
+<p>A thin sheet of water running over a slope does not push hard enough to tear up ground held by roots and leaf litter, so hillslopes wear away far more slowly than stream beds. <b>cut / fill</b> shows where ground was worn away (pink) and where it was laid down (green).</p>`,
+  },
+  {
+    id: 'creep', target: '[data-value="soil"]', title: 'soil creep and slumping',
+    text: `<p>Soil also moves without water. It creeps slowly downhill, a little each year, pushed by frost, roots and burrowing animals, and gathers in hollows and at the foot of slopes. Loose soil steeper than about 33 degrees slides down until it can stand.</p>
+<p><b>soil</b> shows how much loose soil covers the rock.</p>`,
+  },
+  {
+    id: 'clock', target: ['#morph', '#speedup', '#annualRain'], title: 'the ground clock',
+    text: `<p>Valleys change slowly. In the Blue Ridge the ground is lowered about 1 centimetre in a thousand years. So the ground has its own clock, and it counts rain, not hours. A year on the clock is the rain of one average year, about 1,100 mm around Charlottesville.</p>
+<p><b>ground speed</b> lets each storm change the ground as much as many storms would. The <b>faster than nature</b> setting speeds erosion up beyond what is real, so you can watch it, and the numbers then say how much faster than nature it is.</p>`,
+  },
+  {
+    id: 'longterm', target: '[data-group="groundMode"]', title: 'thousands of years',
+    text: `<p><b>long term</b> skips the single storms and runs the landscape forward with average weather, 200 years a step. In a short time you see thousands of years. Rivers deepen their valleys, soil creeps off the ridges and fills the hollows, and lakes fill with sediment.</p>
+<p>The rates were set to match how fast the Blue Ridge is really wearing down, measured from rare atoms that cosmic rays make in quartz.</p>`,
+  },
+  {
+    id: 'hollows', target: null, title: 'why the hollows are filled',
+    text: `<p>A height map has small hollows that are not really there. Some are errors in the survey, others are bridges that hide the river beneath them. Water would get stuck in them.</p>
+<p>So before you start, each hollow is cut through to lower ground where a short, shallow cut will do, and the rest are filled to their brim, like a lake. Then rain can always reach an edge.</p>`,
+  },
+  {
+    id: 'section', target: '[data-value="section"]', title: 'section cut',
+    text: `<p>Choose <b>section</b> and drag across a valley. A slice of the ground appears, showing rock, the loose soil on it, water, and in colour what was worn away or laid down since you started.</p>`,
+  },
+  {
+    id: 'scene', target: '.btns', title: 'keeping your work',
+    text: `<p><b>undo</b> takes back the last change you made to the ground. <b>save</b> keeps the whole scene in a file, and <b>open</b> brings it back. <b>save image</b> and <b>record video</b> keep what you see.</p>
+<p>The keys are listed under the view whenever the water is paused. Press <b>?</b> to see this guide again.</p>`,
+  },
+];

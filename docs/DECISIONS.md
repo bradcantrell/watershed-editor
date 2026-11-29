@@ -180,3 +180,45 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a short default (20 kyr at 10x): with the Courant-limited sub-steps it takes about 50 s per new landscape, and over 20 kyr creep and stream power barely soften the carved slots.
 - **Who:** Claude (hub), delegated by Brad.
 - **Revisit:** `GEN_AGE_YEARS`; `ageTerrain` in `main.js`.
+
+### 23. Interface follows the family (river, coast, flume)
+- **Date:** 2026-11-29
+- **Decision:** sidebar 270 px at zoom 1.22 (329 px), Courier, lowercase labels with the value inside the label; numbers box at the top right that rolls up to one line on a click (remembered in this browser); key list under the view, 12 px, shown while paused, H hides it; "? guide" button and ? key with a spotlight tour; scene row (undo, save, open, save image, record video) as the flume.
+- **Alternatives:** the earlier top-left readout and always-on dim key line; long explanatory notes in the sidebar (the family keeps explanations in the guide, so the notes moved there).
+- **Why:** one family look; values copied from the river's index.html.
+- **Who:** Claude (hub), delegated by Brad (follow the family); Claude (build) for details.
+- **Revisit:** `interface/style.css`, `index.html`, `interface/sidebar.js`, `interface/guide.js`.
+
+### 24. Keys: R restarts, T toggles rain
+- **Date:** 2026-11-29
+- **Decision:** R restart (the same landscape again), T rain, L long term, X section, 0 reset view, S save image, H keys, ? guide, ctrl+Z undo, 1-9 tools (look, raise, lower, smooth, flatten, wall, channel, rain, spring), space pause, [ ] size, , . strength, V 3D/map.
+- **Alternatives:** R for rain (as before): R is restart in every sibling; F, G, M, D, C, W are taken by siblings for other things and are left unused here.
+- **Who:** Claude (build), within the hub's "keys that don't clash".
+- **Revisit:** `keys` in `main.js`; the help line in `index.html`.
+
+### 25. Scene file: a .zip of scene.json and float32 grids; no autosave
+- **Date:** 2026-11-29
+- **Decision:** save writes `scene.json` (format `watershed-editor-scene/1`: landscape, every control, toggles, walls, springs, clocks, georeference when real) with heights, change, soil, water and springs as float32 grids, stored uncompressed in a .zip (interface/zip.js); open restores them bit for bit (check 32).
+- **Alternatives:** autosave to localStorage as the river and coast do (a 1024 scene is about 20 MB, over the browser's few-MB limit); IndexedDB autosave (possible later); compressed ZIP (float heights hardly compress, and an inflater would need a library).
+- **Who:** Claude (build).
+- **Revisit:** `sceneFiles` / `openScene` in `main.js`.
+
+### 26. Undo: ground snapshots on the GPU
+- **Date:** 2026-11-29
+- **Decision:** before every sculpt, wall or channel stroke the height, change and soil grids are copied into a ring on the GPU (10 at 1024, 4 at 2048); ctrl+Z copies the last one back. Water is not undone.
+- **Alternatives:** reading the grids back to the CPU per stroke (12 MB per stroke at 1024); the flume's JSON snapshots (its shapes are small; ours are grids).
+- **Who:** Claude (build).
+- **Revisit:** `UNDO_STEPS`, `UNDO_STEPS_LARGE`; `saveUndo` / `undoLast` in `model/terrain.js`.
+
+### 27. Wall and channel tools
+- **Date:** 2026-11-29
+- **Decision:** dragged lines, applied segment by segment on the GPU. A wall's top is level at the ground where the stroke started plus the wall height (so it holds water like a dam); a channel's floor is its depth below the ground along the line. Flat across the line width, sides 1:1.
+- **Alternatives:** wall top following the ground (a bank, not a dam); earth-embankment side slopes of 1:2-1:3 (realistic, but narrow walls vanish at 10 m cells).
+- **Who:** Claude (build).
+- **Revisit:** `LINE_*` in `model/constants.js`; `lineApply` in `model/terrain.js`.
+
+### 28. Section cut drawn as the flume's profile
+- **Date:** 2026-11-29
+- **Decision:** a 2D canvas on black: ground as the flume's pink cut line (#ff2e93, 1.75 px), rock top thin white, soil stippled and drawn up to 50x thicker (scaled to about a tenth of the profile's height, labelled), water cyan, worn-away (pink) and laid-down (green) bands, height grid and length. 512 samples read back every 120 ms while dragging.
+- **Who:** Claude (build).
+- **Revisit:** `view/sectionView.js`, `model/section.js`, `SECTION_SAMPLES`.

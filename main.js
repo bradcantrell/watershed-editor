@@ -1,28 +1,44 @@
-// Wires the three layers together: model (terrain and water on the GPU),
-// view (drawing them) and interface (sidebar, keys, pointer). Also exposes
-// window.watershed for the headless checks in dev/checks/.
+// Wires the three layers together: model (terrain, water, erosion, long term on the GPU), view
+// (drawing them, the section profile) and interface (sidebar, keys, pointer, guide, scene files).
+// Also exposes window.watershed for the headless checks in dev/checks/.
 
 import { WebGPURenderer } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
+import { Section } from './model/section.js';
 import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
+import { SectionView } from './view/sectionView.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
+import { Guide } from './interface/guide.js';
+import { GUIDE_STEPS } from './interface/guide-text.js';
+import { makeZip, readZip } from './interface/zip.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
-const STROKE_TOOLS = new Set([...SCULPT_TOOLS, 'rain']);
-const CURSOR_TOOLS = new Set([...STROKE_TOOLS, 'spring']);
-const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'rain', 'spring'];
+const LINE_TOOLS = new Set(['wall', 'channel']);
+const STROKE_TOOLS = new Set([...SCULPT_TOOLS, ...LINE_TOOLS, 'rain', 'section']);
+const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring']);
+const PICK_TOOLS = new Set([...CURSOR_TOOLS, ...LINE_TOOLS, 'section']);
+const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'wall', 'channel', 'rain', 'spring'];   // keys 1-9
+const TOOLS = [...TOOL_KEYS, 'section'];
+const SCENES = {   // the landscape menu's real places (tools/rivanna_*.py)
+  doyles: 'scenes/rivanna-doyles/scene.json',
+  moormans: 'scenes/rivanna-moormans/scene.json',
+  overview: 'scenes/rivanna-overview/scene.json',
+};
 const READOUT_INTERVAL_MS = 500;   // how often the readout is refreshed; chosen
+const SECTION_READ_MS = 120;       // how often the section profile is read back while drawing; chosen
+const SCENE_FORMAT = 'watershed-editor-scene/1';
 
 async function start() {
   const canvas = document.getElementById('view');
   const state = {
     tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
-    last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false,
+    last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
+    sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null,
   };
 
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
@@ -37,13 +53,15 @@ async function start() {
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
 
   const view = new TerrainView(renderer, canvas);
-  let terrain = null, water = null, erosion = null, longTerm = null, sidebar = null;
+  const sectionView = new SectionView(document.getElementById('section'));
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
     else erosion.setCapacityLaw({ law: 1, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
     erosion.setSpeedup(erosionSettings.speedup);
   }
+  const lineSettings = { height: C.LINE_DEFAULT_HEIGHT_M, depth: C.LINE_DEFAULT_DEPTH_M, width: C.LINE_DEFAULT_WIDTH_M };
 
   // Water settings survive a new landscape.
   const waterSettings = {
@@ -63,11 +81,11 @@ async function start() {
   async function loadScene(url) {
     const base = new URL(url, location.href);
     const res = await fetch(base);
-    if (!res.ok) throw new Error(`scene ${url}: ${res.status}`);
+    if (!res.ok) throw new Error(`scene ${url}: ${res.status}${res.status === 404 ? ' (the big scenes are not in the repository; build them with tools/rivanna_scenes.py or tools/rivanna_overview.py)' : ''}`);
     const meta = await res.json();
     if (meta.format !== 'watershed-scene/1') throw new Error(`scene ${url}: unknown format "${meta.format}"`);
     const hr = await fetch(new URL(meta.heights, base));
-    if (!hr.ok) throw new Error(`scene ${url}: heights ${hr.status}`);
+    if (!hr.ok) throw new Error(`scene ${url}: heights ${hr.status}${hr.status === 404 ? ' (not in the repository; build it with tools/rivanna_scenes.py or tools/rivanna_overview.py)' : ''}`);
     const heights = new Float32Array(await hr.arrayBuffer());
     if (heights.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${heights.length} heights for a ${meta.size} grid`);
     return { meta, heights };
@@ -86,14 +104,14 @@ async function start() {
     longTerm.reset(); longTerm.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); longTerm.setStepYears(C.LT_DT_YEARS);
   }
 
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS } = {}) {
+  // kind: generated | flat | scene (a URL) | heights (from a saved file: { heights, size, cellSize }).
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
-    if (kind === 'scene') {
-      loaded = await loadScene(scene);
-      size = loaded.meta.size; cellSize = loaded.meta.cellSize_m;
-    }
+    if (kind === 'scene') { loaded = await loadScene(scene); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
+    if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
+      section?.dispose();
       longTerm?.dispose();
       erosion?.dispose();
       water?.dispose();
@@ -103,14 +121,21 @@ async function start() {
       water = new Water(renderer, terrain);
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
+      section = new Section(renderer, terrain, water);
       view.attach(terrain, water);
       view.setBrushRadius(terrain.brush.radius);
     }
     setWalls({});   // a new landscape starts with every edge open
-    if (kind === 'flat') terrain.makeFlat();
+    let range = null;
+    if (kind === 'flat') { terrain.makeFlat(); range = [C.FLAT_SLAB_HEIGHT_M, C.FLAT_SLAB_HEIGHT_M]; }
     else if (kind === 'generated') { await terrain.generate(seed); await ageTerrain(ageYears); }
-    else if (kind === 'scene') terrain.setHeights(loaded.heights);
+    else if (kind === 'scene') { terrain.setHeights(loaded.heights); range = loaded.meta.heightRange_m; }
+    else if (kind === 'heights') terrain.setHeights(data.heights);
     else throw new Error(`unknown landscape "${kind}"`);
+    if (!range) { const h = await terrain.readHeights(); let lo = Infinity, hi = -Infinity; for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; } range = [lo, hi]; }
+    view.setHeightRange(range[0], range[1]);
+    terrain.setLine(lineSettings);
+    terrain.clearUndo();
     water.reset();
     erosion.reset();
     longTerm.reset();
@@ -124,14 +149,17 @@ async function start() {
     state.springMarkers = [];
     view.setSprings([]);
     applyWaterSettings();
-    state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null };
+    state.sectionData = null;
+    state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind) };
   }
 
   function setTool(t) {
-    if (!TOOL_KEYS.includes(t)) throw new Error(`unknown tool "${t}"`);
+    if (!TOOLS.includes(t)) throw new Error(`unknown tool "${t}"`);
     state.tool = t;
     view.setBrushTool(STROKE_TOOLS.has(t) || t === 'spring');
     view.setCursorVisible(CURSOR_TOOLS.has(t));
+    sectionView.show(t === 'section');
+    if (t === 'section') sectionView.draw(state.sectionData, view.exaggeration.value);
     sidebar.show('tool', t);
   }
   function setView(mode) { view.setMode(mode); sidebar.show('view', mode); }
@@ -148,7 +176,7 @@ async function start() {
     const open = { north: !walls.north, south: !walls.south, west: !walls.west, east: !walls.east };
     terrain.openEdges = open;
     water.setOpenEdges(open);
-    sidebar.showFlags('walls', walls);
+    sidebar?.showFlags('walls', walls);
   }
   // Storms: the water model with event erosion. Long term: the landscape-evolution step (water paused).
   function setGroundMode(mode) {
@@ -169,6 +197,84 @@ async function start() {
     const fps = state.frameMs > 0 ? Math.min(1000 / state.frameMs, 240) : 60;
     return erosion.yearsPerMinute(state.waterRunning ? state.waterSteps * C.WATER_DT_S : 0, fps);
   }
+  function undo() { if (terrain.undoLast()) { state.sectionData = null; } }
+  function restart() {
+    const L = state.landscape;
+    return newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.size, scene: L.scene });
+  }
+
+  // ---- files: image, video, scene ----------------------------------------------------
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  const stamp = () => new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+  // A still at twice the view's size (up to 4096 px wide), for print and slides.
+  async function saveImage() {
+    const r = canvas.getBoundingClientRect(), k = Math.min(2, 4096 / r.width);
+    const w = Math.round(r.width * k), h = Math.round(r.height * k);
+    const px = await view.renderToPixels(w, h);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), w, h), 0, 0);
+    c.toBlob((b) => download(b, `watershed-${stamp()}.png`), 'image/png');
+  }
+  // Video of the view as WebM (as the flume: VP9, else VP8; 30 frames/s, 12 Mbit/s).
+  function toggleVideo() {
+    const btn = document.querySelector('[data-action="video"]');
+    if (state.recorder) { state.recorder.stop(); return; }
+    const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+    if (!type) { sidebar.showFatal('This browser cannot record video.'); return; }
+    const rec = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 12e6 });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      download(new Blob(chunks, { type }), `watershed-${stamp()}.${type.includes('mp4') ? 'mp4' : 'webm'}`);
+      state.recorder = null; btn.textContent = 'record video'; btn.classList.remove('recording');
+    };
+    rec.start(1000);
+    state.recorder = rec; btn.textContent = 'stop recording'; btn.classList.add('recording');
+  }
+  // Scene file: a .zip with scene.json (what the landscape is, every control, walls, springs and
+  // the clocks) and the ground, soil, water and springs as float32 grids.
+  async function sceneFiles() {
+    const [h, z, soil, depth, springs] = await Promise.all([terrain.readHeights(), terrain.readChange(), terrain.readSoil(), water.readDepth(), water.readSpringField()]);
+    const controls = {};
+    for (const el of document.querySelectorAll('#sidebar input[data-param], #sidebar select[data-param]')) controls[el.dataset.param] = el.value;
+    const L = state.landscape;
+    const scene = {
+      format: SCENE_FORMAT, saved: new Date().toISOString(),
+      landscape: { kind: L.kind, seed: L.seed, scene: L.scene, title: L.title, size: terrain.size, cellSize_m: terrain.cellSize, georeference: L.meta ? { crs: L.meta.crs, northWest_m: L.meta.northWest_m, source: L.meta.source } : null },
+      controls, chosen: { ...sidebar.chosen }, walls: sidebar.flags('walls'), springs: state.springMarkers,
+      clocks: { waterSeconds: water.time, groundYears: erosion.years, longTermYears: longTerm.years },
+      grids: { heights: 'heights.f32', change: 'change.f32', soil: 'soil.f32', water: 'water.f32', springs: 'springs.f32', format: 'float32 little-endian, row-major, row 0 north, column 0 west' },
+    };
+    return [{ name: 'scene.json', data: JSON.stringify(scene, null, 2) },
+      { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs }];
+  }
+  async function saveScene() { download(makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
+  async function openScene(buffer) {
+    const files = readZip(buffer);
+    const need = (n) => { const f = files.get(n); if (!f) throw new Error(`scene file has no ${n}`); return f; };
+    const scene = JSON.parse(new TextDecoder().decode(need('scene.json')));
+    if (scene.format !== SCENE_FORMAT) throw new Error(`not a Watershed Editor scene (format "${scene.format}")`);
+    const n = scene.landscape.size, f32 = (name) => { const b = need(name); const a = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(); if (a.length !== n * n) throw new Error(`${name}: ${a.length} values for a ${n} grid`); return a; };
+    const data = { heights: f32('heights.f32'), size: n, cellSize: scene.landscape.cellSize_m, title: scene.landscape.title };
+    state.lastOpened = data;
+    await newLandscape({ kind: 'heights', data });
+    terrain.setChange(f32('change.f32'));
+    terrain.setSoil(f32('soil.f32'));
+    water.setDepth(f32('water.f32'));
+    state.springMarkers = scene.springs ?? [];
+    water.setSpringField(f32('springs.f32'), state.springMarkers);
+    view.setSprings(state.springMarkers);
+    for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
+    for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
+    setWalls(scene.walls ?? {});
+    water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
+    state.landscape.title = scene.landscape.title;
+    return scene;
+  }
 
   sidebar = new Sidebar(document, {
     onChoose: (group, v) => {
@@ -181,12 +287,18 @@ async function start() {
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
       else if (group === 'groundMode') setGroundMode(v);
-      else if (group === 'start') newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
+      else if (group === 'start') {
+        const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
+        p.catch((e) => sidebar.showFatal(String(e.message || e)));
+      }
     },
     onParam: (name, v) => {
       if (name === 'exaggeration') view.setExaggeration(v);
       else if (name === 'radius') setBrush({ radius: v });
       else if (name === 'strength') setBrush({ strength: v / 100 });
+      else if (name === 'lineHeight') { lineSettings.height = v; terrain.setLine(lineSettings); }
+      else if (name === 'lineDepth') { lineSettings.depth = v; terrain.setLine(lineSettings); }
+      else if (name === 'lineWidth') { lineSettings.width = v; terrain.setLine(lineSettings); }
       else if (name === 'rainRate') { waterSettings.rainMmPerH = v; water.setRain({ mmPerH: v }); }
       else if (name === 'infiltration') { waterSettings.infiltration = v; water.setInfiltration(v); }
       else if (name === 'evaporation') { waterSettings.evaporation = v; water.setEvaporation(v); }
@@ -200,11 +312,24 @@ async function start() {
     onAction: (a) => {
       if (a === 'drain') { water.reset(); erosion.reset(); }
       else if (a === 'clearSprings') { water.clearSprings(); state.springMarkers = []; view.setSprings([]); }
+      else if (a === 'undo') undo();
+      else if (a === 'save') saveScene().catch((e) => sidebar.showFatal(String(e.message || e)));
+      else if (a === 'open') document.getElementById('open-file').click();
+      else if (a === 'image') saveImage();
+      else if (a === 'video') toggleVideo();
     },
     keys: {
       ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
+      x: () => setTool('section'),
       v: () => setView(view.mode === 'plan' ? 'orbit' : 'plan'),
-      r: () => setRain(!waterSettings.rainOn),
+      t: () => setRain(!waterSettings.rainOn),
+      l: () => setGroundMode(state.groundMode === 'longterm' ? 'storm' : 'longterm'),
+      0: () => view.resetView(),
+      r: () => { restart().catch((e) => sidebar.showFatal(String(e.message || e))); },
+      s: () => saveImage(),
+      h: () => { state.helpHidden = !state.helpHidden; },
+      '?': () => guide.toggle(),
+      'ctrl+z': () => undo(),
       ' ': () => setWaterRunning(!state.waterRunning),
       '[': () => setBrush({ radius: terrain.brush.radius * 0.8 }),
       ']': () => setBrush({ radius: terrain.brush.radius * 1.25 }),
@@ -212,11 +337,23 @@ async function start() {
       '.': () => setBrush({ strength: terrain.brush.strength + 0.1 }),
     },
   });
+  const guide = new Guide(document, GUIDE_STEPS);
+  document.getElementById('guide-btn').addEventListener('click', () => guide.toggle());
+  document.getElementById('open-file').addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) openScene(await f.arrayBuffer()).catch((err) => sidebar.showFatal(`Could not open ${f.name}: ${err.message || err}`));
+  });
 
   const pointer = new Pointer(canvas, {
     wantsStroke: () => STROKE_TOOLS.has(state.tool),
     wantsClick: () => state.tool === 'spring',
-    onStrokeStart: () => { pick(); if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke(); },
+    onStrokeStart: () => {
+      pick();
+      if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) terrain.saveUndo();
+      if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke();
+      if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
+    },
     onClick: () => placeSpring(),
   });
 
@@ -238,11 +375,13 @@ async function start() {
 
   // One frame: pick under the pointer, use the tool, move the water, draw.
   function frame(dt) {
-    if (CURSOR_TOOLS.has(state.tool)) {
+    if (PICK_TOOLS.has(state.tool) && (CURSOR_TOOLS.has(state.tool) || pointer.stroking)) {
       pick();
       if (pointer.stroking) {
         if (SCULPT_TOOLS.has(state.tool)) terrain.applyBrush(state.tool, dt);
+        else if (LINE_TOOLS.has(state.tool)) terrain.lineStep(state.tool);
         else if (state.tool === 'rain') water.paintRain(dt);
+        else if (state.tool === 'section') section.sample();
       }
     }
     if (state.waterRunning) {
@@ -250,6 +389,15 @@ async function start() {
       else water.step(state.waterSteps);
     }
     view.render();
+  }
+
+  // The section profile: read back a few times a second while it is being drawn.
+  function updateSection(now) {
+    if (state.tool !== 'section' || state.sectionBusy) return;
+    if (!pointer.stroking && state.sectionData) return;
+    if (now - state.sectionAt < SECTION_READ_MS) return;
+    state.sectionAt = now; state.sectionBusy = true;
+    section.read().then((d) => { if (d.ok) state.sectionData = d; sectionView.draw(state.sectionData, view.exaggeration.value); }).finally(() => { state.sectionBusy = false; });
   }
 
   function resize() {
@@ -276,22 +424,29 @@ async function start() {
   const clock = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = Math.floor(s) % 60; return `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
   function hud() {
     showSpeed();
-    const L = (terrain.extent / 1000).toFixed(0), r = state.readout;
+    const L = (terrain.extent / 1000).toFixed(0), r = state.readout, lt = state.groundMode === 'longterm';
+    const nature = erosion.enabled && erosion.timesNature() > 1.5 ? Math.round(erosion.timesNature()).toLocaleString() : null;
     const lines = [
-      `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
+      `<span class="hv">${state.landscape.title}</span>: ${terrain.size} x ${terrain.size} cells of ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
-      state.groundMode === 'longterm'
+      lt
         ? `long term <span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> years of average weather (${erosionSettings.annualRainMm} mm of rain a year), ${C.LT_DT_YEARS} years a step`
         : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
-      ...(erosion.enabled && erosion.timesNature() > 1.5 ? [`erosion <span class="hv">${Math.round(erosion.timesNature()).toLocaleString()}x</span> faster than nature`] : []),
+      ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
-    if (r) {
+    if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
     }
     lines.push(`<span class="hv">${state.frameMs.toFixed(1)}</span> ms per frame`);
-    sidebar.setHud(lines);
+    const one = lt
+      ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
+      : [`<span class="hv">${clock(water.time)}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
+    if (nature) one.push(`${nature}x nature`);
+    if (!state.waterRunning) one.push('paused');
+    sidebar.setHud(lines, one.filter(Boolean).join(' &middot; '));
+    sidebar.setHelpVisible(!state.waterRunning && !state.helpHidden);
   }
 
   function loop(now) {
@@ -300,6 +455,7 @@ async function start() {
     state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05;
     if (state.running) {
       frame(dt);
+      updateSection(now);
       if (now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
         state.readoutAt = now; state.readoutBusy = true;
         water.readout().then((r) => { state.readout = r; }).finally(() => { state.readoutBusy = false; });
@@ -312,13 +468,16 @@ async function start() {
 
   // Hooks for the headless checks. Not used by the page itself.
   window.watershed = {
-    renderer, view, adapterInfo, constants: C,
+    renderer, view, sectionView, adapterInfo, constants: C, guide,
     get terrain() { return terrain; },
     get water() { return water; },
     get erosion() { return erosion; },
     get longTerm() { return longTerm; },
+    get section() { return section; },
     get state() { return state; },
-    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame,
+    get sidebar() { return sidebar; },
+    pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame, undo,
+    sceneFiles, openScene, makeZip, readZip,
     pause() { state.running = false; },
     resume() { state.running = true; },
   };

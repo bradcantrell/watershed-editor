@@ -208,10 +208,13 @@ export class TerrainView {
   _buildCameras(L) {
     const dom = this.canvas;
     for (const c of [this.orbitControls, this.planControls]) c?.dispose();
-    const centre = new Vector3(L / 2, 0, L / 2);
+    // Aim at the middle of the landscape's height range (drawn heights), so high ground is framed
+    // rather than pushed off the bottom of the view.
+    const mid = this._midHeight();
+    const centre = new Vector3(L / 2, mid, L / 2);
 
     this.orbitCamera = new PerspectiveCamera(40, 1, 5, 20 * L);
-    this.orbitCamera.position.set(L * 0.5, L * 0.55, L * 1.3);
+    this.orbitCamera.position.set(L * 0.5, mid + L * 0.55, L * 1.3);
     this.orbitControls = new OrbitControls(this.orbitCamera, dom);
     this.orbitControls.target.copy(centre);
     this.orbitControls.maxPolarAngle = Math.PI * 0.495;
@@ -238,6 +241,12 @@ export class TerrainView {
 
   get camera() { return this.mode === 'plan' ? this.planCamera : this.orbitCamera; }
 
+  // The landscape's height range (m), for framing; the view is reset to fit it.
+  setHeightRange(lo, hi) { this._range = [lo, hi]; this.resetView(); }
+  _midHeight() { const r = this._range ?? [0, 0]; return (r[0] + r[1]) / 2 * this.exaggeration.value; }
+  // Back to the starting 3D and map views (key 0).
+  resetView() { if (this._extent) this._buildCameras(this._extent); this.setMode(this.mode); }
+
   setMode(mode) {
     if (mode !== 'orbit' && mode !== 'plan') throw new Error(`TerrainView: unknown view "${mode}"`);
     this.mode = mode;
@@ -259,7 +268,15 @@ export class TerrainView {
       : { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
   }
 
-  setExaggeration(x) { this.exaggeration.value = x; this._placeSprings(); }
+  setExaggeration(x) {
+    const before = this._midHeight();
+    this.exaggeration.value = x; this._placeSprings();
+    // Keep looking at the same part of the landscape when heights are drawn taller or flatter.
+    if (this.orbitControls) {
+      const dy = this._midHeight() - before;
+      this.orbitControls.target.y += dy; this.orbitCamera.position.y += dy; this.orbitControls.update();
+    }
+  }
   setBrushRadius(r) { this.brushRadius.value = r; }
   setCursorVisible(on) { this.cursorVisible.value = on ? 1 : 0; }
 

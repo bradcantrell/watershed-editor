@@ -18,7 +18,16 @@ export class Sidebar {
     }
     this.keys = keys;
     this.chosen = {};
-    this.el = { hud: this._need('hud'), fatal: this._need('fatal') };
+    this.el = { hud: this._need('hud'), fatal: this._need('fatal'), line: this._need('stats-line'), box: this._need('stats-box'), toggle: this._need('stats-toggle'), help: this._need('help') };
+    // The numbers box rolls up to one line (the family's default) or out to all lines; the choice is
+    // remembered in this browser only.
+    let rolled = true;
+    try { rolled = localStorage.getItem('watershed-stats-rolled') !== 'false'; } catch { /* storage blocked */ }
+    this._roll(rolled);
+    this._need('stats-head').addEventListener('click', () => {
+      this._roll(!this.el.box.classList.contains('rolled'));
+      try { localStorage.setItem('watershed-stats-rolled', String(this.el.box.classList.contains('rolled'))); } catch { /* storage blocked */ }
+    });
     for (const group of doc.querySelectorAll('.ctrl-toggles[data-group]')) {
       group.addEventListener('click', (e) => {
         const b = e.target.closest('button[data-value]');
@@ -34,9 +43,10 @@ export class Sidebar {
     }
     for (const b of doc.querySelectorAll('button[data-action]')) b.addEventListener('click', () => this.onAction?.(b.dataset.action));
     doc.addEventListener('keydown', (e) => {
-      if (e.target.closest?.('input, select, textarea')) return;
-      const f = this.keys[e.key] ?? this.keys[e.key.toLowerCase()];
-      if (f) { e.preventDefault(); f(); }
+      if (e.target.closest?.('input, select, textarea, button')) return;
+      const k = (e.ctrlKey || e.metaKey ? 'ctrl+' : '') + (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+      const f = this.keys[k] ?? (e.ctrlKey || e.metaKey ? null : this.keys[e.key]);
+      if (f) { e.preventDefault(); f(e); }
     });
   }
 
@@ -84,7 +94,15 @@ export class Sidebar {
   // Text shown next to a slider instead of its raw value.
   showText(name, text) { const out = this.doc.getElementById(`${name}-val`); if (out) out.textContent = text; }
 
-  setHud(lines) { this.el.hud.innerHTML = lines.join('\n'); }
+  _roll(rolled) {
+    this.el.box.classList.toggle('rolled', rolled);
+    this.el.toggle.textContent = rolled ? '\u25BE' : '\u25B4';
+    this.el.toggle.setAttribute('aria-expanded', String(!rolled));
+  }
+  // All the numbers (lines) and the one-line summary shown when rolled up.
+  setHud(lines, oneLine = '') { this.el.hud.innerHTML = lines.join('\n'); this.el.line.innerHTML = oneLine; }
+  // The key list under the view: shown while paused, unless hidden with H.
+  setHelpVisible(on) { this.el.help.classList.toggle('hidden', !on); this.el.help.classList.toggle('shown', on); }
   showFatal(message) { this.el.fatal.hidden = false; this.el.fatal.textContent = message; }
 }
 

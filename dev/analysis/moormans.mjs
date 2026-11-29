@@ -47,7 +47,11 @@ export async function run(page) {
     for (let s = 1; s < 40; s += 3) { lt.step(Math.min(3, 40 - s)); await w.renderer.backend.device.queue.onSubmittedWorkDone(); }
     const warm = (performance.now() - t0) / 39;
     e.creep(0, { flushAll: true });
-    out.longterm = { ...stats(await t.readChange(), 20000), coldMs: cold, warmMsPerStep: warm };
+    const zl = await t.readChange();
+    out.longterm = { ...stats(zl, 20000), coldMs: cold, warmMsPerStep: warm };
+    const q = await lt.readDischarge();
+    const enc = (a) => { const u = new Uint8Array(a.buffer); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+    out.ltChange = enc(zl); out.ltQ = enc(q);
     out.shots['moormans-longterm-3d'] = await shot('orbit', 'water');
     out.shots['moormans-longterm-cutfill'] = await shot('plan', 'cutfill');
     W.restore(w);
@@ -56,6 +60,8 @@ export async function run(page) {
   });
   const dir = path.join(ROOT, 'out', 'analysis');
   await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'moormans-lt-change.f32'), Buffer.from(r.ltChange, 'base64'));
+  await fs.writeFile(path.join(dir, 'moormans-lt-discharge.f32'), Buffer.from(r.ltQ, 'base64'));
   for (const [k, png] of Object.entries(r.shots)) await fs.writeFile(path.join(dir, `${k}.png`), Buffer.from(png.split(',')[1], 'base64'));
   const f = (x) => `${x.rate.toFixed(2)} m/Myr, cut ${x.cut.toFixed(2)} m, fill ${x.fill.toFixed(2)} m, NaN ${x.bad}`;
   return { storm: `${r.storm.years.toFixed(0)} yr: ${f(r.storm)}, gpu ${(r.storm.ms / 1000).toFixed(0)} s`, longterm: `20000 yr: ${f(r.longterm)}, cold ${(r.longterm.coldMs / 1000).toFixed(1)} s, ${r.longterm.warmMsPerStep.toFixed(0)} ms/step` };
