@@ -71,9 +71,14 @@ async function openPage(context, base, viewport) {
   await page.setViewportSize(viewport ?? { width: 1600, height: 1000 });
   const problems = [];
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') problems.push(`console error: ${m.text()}`); });
+  const warnings = [];   // reported only if the page fails to start
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(`console error: ${m.text()}`); else if (m.type() === 'warning') warnings.push(`console warning: ${m.text().slice(0, 300)}`); });
   await page.goto(`${base}/index.html`);
-  await page.waitForFunction(() => window.watershedReady || window.watershedError, null, { timeout: READY_TIMEOUT_MS });
+  try {
+    await page.waitForFunction(() => window.watershedReady || window.watershedError, null, { timeout: READY_TIMEOUT_MS });
+  } catch (e) {
+    throw new Error(`page did not start within ${READY_TIMEOUT_MS / 1000} s${problems.length + warnings.length ? `:${String.fromCharCode(10)}${[...problems, ...warnings].join(String.fromCharCode(10))}` : ' (no console errors)'}`);
+  }
   const err = await page.evaluate(() => window.watershedError);
   if (err) throw new Error(`page failed to start: ${err}`);
   await page.evaluate(() => window.watershed.pause());   // checks drive frames themselves

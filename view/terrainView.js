@@ -39,8 +39,13 @@ const MAP_PAPER_MIX = 0.62;              // chosen
 // step darker so it reads in greyscale too; the strongest cut is the flume's pink, #ff2e93.
 const CUT_STEPS = [[0.97, 0.80, 0.89], [0.93, 0.55, 0.75], [1.0, 0.18, 0.58], [0.66, 0.02, 0.36]];
 const FILL_STEPS = [[0.85, 0.94, 0.75], [0.62, 0.84, 0.45], [0.36, 0.67, 0.22], [0.17, 0.45, 0.12]];
-const CUTFILL_STEP_AT = [0.15, 0.3, 0.55, 0.8];   // fractions of full scale where each step starts; below the first, neutral grey; chosen
+const CUTFILL_STEP_AT = [0.35, 0.45, 0.6, 0.82];   // fractions of full scale where each step is fully on; below the first, neutral grey; chosen
+const CUTFILL_FIRST_FADE = 0.15;                  // the palest step fades in from this fraction (soft, not outlined); chosen
 const CUTFILL_NEUTRAL = [0.80, 0.80, 0.78];      // light grey ground; chosen
+// Plant communities' colours (stage 2): cove hardwoods, oak-pine, meadow, riparian, wetland; chosen
+// to sit with the proxy palette above.
+// Ground colour of each plant community in mid-summer (cove, oak-pine, meadow, riparian, wetland); chosen from summer aerial photographs of the Blue Ridge.
+const PLANT_COLOURS = [[0.12, 0.28, 0.17], [0.27, 0.36, 0.17], [0.56, 0.60, 0.32], [0.27, 0.47, 0.25], [0.36, 0.46, 0.40]];
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
 export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
@@ -148,6 +153,7 @@ export class TerrainView {
     this.contours = uniform(0);     // m between contour lines; 0 = off
     this.hazeOn = uniform(1);
     this.time = uniform(0);         // s, for the water's moving streaks
+    this.plantsOn = uniform(0);     // 1: ground coloured by the plant model's cover
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.mode = 'orbit';
@@ -156,9 +162,10 @@ export class TerrainView {
   }
 
   // (Re)build the meshes and cameras for a terrain model and its water.
-  attach(terrain, water = null) {
+  attach(terrain, water = null, ecology = null) {
     this.terrain = terrain;
     this.water = water;
+    this.ecology = ecology;
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
     if (this.waterMesh) { this.scene.remove(this.waterMesh); this.waterMesh.material.dispose(); this.waterMesh = null; }
     this.mesh = this._buildMesh(terrain);
@@ -255,6 +262,9 @@ export class TerrainView {
     const vCurv = varying(curv, 'vTerrainCurv');
     const vWet = varying(this.water ? this.water.heightNodes().depth.element(i) : float(0), 'vTerrainWet');
     const vDrawn = varying(vec3(px, h.mul(ex), pz), 'vTerrainDrawn');   // drawn position, for haze
+    const eco = this.ecology?.drawNodes();
+    const vCoverA = varying(eco ? eco.cover.element(i) : vec4(0), 'vTerrainCoverA');
+    const vCoverW = varying(eco ? eco.wetland.element(i) : float(0), 'vTerrainCoverW');
 
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = vec3(px, h.mul(ex), pz);
@@ -284,7 +294,13 @@ export class TerrainView {
       const veg = mix(v3(MEADOW), forest, smoothstep(MEADOW_SLOPE[0], MEADOW_SLOPE[1], vSlope));
       const rockiness = smoothstep(ROCK_SLOPE[0], ROCK_SLOPE[1], vSlope);
       const ground = mix(mix(veg, v3(ROCK), rockiness), v3(BARE), smoothstep(BARE_CHANGE_M[0], BARE_CHANGE_M[1], abs(vChange)));
-      const damp = ground.mul(float(1).sub(smoothstep(0.0005, 0.02, vWet).mul(0.25)));
+      // With plants: the cells' cover in each community's colour, over the bare ground.
+      const ca = vCoverA, cw = vCoverW, ctot = clamp(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw), 0, 1);
+      const plants = v3(PLANT_COLOURS[0]).mul(ca.x).add(v3(PLANT_COLOURS[1]).mul(ca.y)).add(v3(PLANT_COLOURS[2]).mul(ca.z)).add(v3(PLANT_COLOURS[3]).mul(ca.w)).add(v3(PLANT_COLOURS[4]).mul(cw));
+      const bareGround = mix(v3(BARE), v3(ROCK), rockiness);
+      const withPlants = plants.add(bareGround.mul(float(1).sub(ctot)));
+      const covered = select(this.plantsOn.greaterThan(0.5), withPlants, ground);
+      const damp = covered.mul(float(1).sub(smoothstep(0.0005, 0.02, vWet).mul(0.25)));
       const tinted = mix(damp, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
       // Cut and fill: pink where ground was taken away, green where it was laid down, on a log
       // scale from 1 cm to 10 m, over a pale neutral ground so the hillshade still reads.
@@ -295,8 +311,10 @@ export class TerrainView {
       const isCut = vChangeSmooth.lessThan(0);
       let cutFill = v3(CUTFILL_NEUTRAL);
       for (let k = 0; k < 4; k++) {
-        // Each step blends in over a short range at its start (crisp bands, no aliasing).
-        const on = smoothstep(CUTFILL_STEP_AT[k] * 0.9, CUTFILL_STEP_AT[k], tcf);
+        // Each step blends in over a short range at its start (crisp bands, no aliasing); the
+        // palest step fades in softly from CUTFILL_FIRST_FADE, so the many weak patches on slopes
+        // read as a wash, not a speckle of outlined spots.
+        const on = k === 0 ? smoothstep(CUTFILL_FIRST_FADE, CUTFILL_STEP_AT[0], tcf) : smoothstep(CUTFILL_STEP_AT[k] * 0.9, CUTFILL_STEP_AT[k], tcf);
         cutFill = mix(cutFill, select(isCut, v3(CUT_STEPS[k]), v3(FILL_STEPS[k])), on);
       }
       const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
@@ -398,6 +416,7 @@ export class TerrainView {
       : { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
   }
 
+  setPlants(on) { this.plantsOn.value = on ? 1 : 0; }
   setContours(intervalM) { this.contours.value = Math.max(0, intervalM); }
   setCutFillScale(cut, fill = cut) { this.cutFillScale.value = Math.max(1e-3, cut); this.fillScale.value = Math.max(1e-3, fill); }
   // Metres of ground per CSS pixel in the map view (for the scale bar).

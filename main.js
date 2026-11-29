@@ -8,6 +8,7 @@ import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
 import { Section } from './model/section.js';
+import { Ecology } from './model/ecology.js';
 import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
@@ -58,7 +59,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
-  let terrain = null, water = null, erosion = null, longTerm = null, section = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -116,6 +117,7 @@ async function start() {
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
       section?.dispose();
+      ecology?.dispose();
       longTerm?.dispose();
       erosion?.dispose();
       water?.dispose();
@@ -126,7 +128,8 @@ async function start() {
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
       section = new Section(renderer, terrain, water);
-      view.attach(terrain, water);
+      ecology = new Ecology(renderer, terrain, water, longTerm);
+      view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
     setWalls({});   // a new landscape starts with every edge open
@@ -156,6 +159,11 @@ async function start() {
     view.setSprings([]);
     applyWaterSettings();
     state.sectionData = null;
+    // Plants: wetness from the flow routing, then cover from suitability.
+    ecology.reset();
+    await ecology.refreshWetness();
+    ecology.start();
+    view.setPlants(true);
     state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind) };
   }
 
@@ -431,8 +439,15 @@ async function start() {
       }
     }
     if (state.waterRunning) {
-      if (state.groundMode === 'longterm') longTerm.step(1);
-      else water.step(state.waterSteps);
+      if (state.groundMode === 'longterm') {
+        longTerm.step(1);
+        // Plants over the same years, with the wetness index from this step's routing (summer state).
+        renderer.compute(ecology.k.twi); ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR);
+      } else {
+        water.step(state.waterSteps);
+        const sec = state.waterSteps * water.dt;
+        ecology.afterWater(sec, erosion.enabled ? erosion.yearsFor(sec) : 0);
+      }
     }
     view.render();
   }
@@ -550,6 +565,7 @@ async function start() {
     get erosion() { return erosion; },
     get longTerm() { return longTerm; },
     get section() { return section; },
+    get ecology() { return ecology; },
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, frame, undo,

@@ -6,7 +6,8 @@ export async function run(page) {
   return await page.evaluate(async () => {
     const { fail } = await import('/dev/lib/helpers.js');
     const w = window.watershed, t = w.terrain, v = w.view;
-    const keepMode = v.mode;
+    const keepMode = v.mode, keepPlants = v.plantsOn.value;
+    v.setPlants(false);   // this check is about heights: the plant cover colours stay off
     const W = 400, Hpx = 400, L = t.extent, N = t.size, dx = t.cellSize;
     w.setView('plan');
     v.setCursorVisible(false);
@@ -61,6 +62,7 @@ export async function run(page) {
     if (changed < 200) fail(`3D view: only ${changed} pixels changed for a 150 m bump`);
 
     w.setView(keepMode);
+    v.setPlants(keepPlants > 0.5);
     v.setCursorVisible(w.state.tool !== 'look');
     await t.generate(w.constants.DEFAULT_SEED);
     return { flankChangeNW: +flankNW.toFixed(1), flankChangeSE: +flankSE.toFixed(1), farChange: far, orbitPixelsChanged: changed };

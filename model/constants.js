@@ -201,3 +201,45 @@ export const GEN_BILLOW_OCTAVES = 2;             // largest octaves drawn as bil
 // Look (phase D)
 export const MAP_CONTOUR_LINES = 30;             // contour lines across the height range (interval rounded to 1, 2, 2.5 or 5 x 10^k m; every fifth an index line); chosen
 export const ORBIT_SECONDS = 24;                 // s for one turn of the orbit video; chosen
+
+// Plants (stage 2 part 1; model/ecology.js). Response curves and rates are chosen unless cited.
+export const ECO_BUCKET_M = 0.2;                 // m of plant-available water in the root zone: about 0.2 m per m for silt loam (Rawls, Brakensiek and Saxton 1982) over 1 m of roots (chosen)
+export const ECO_FIELD_CAPACITY = 0.7;           // fraction of the bucket above which it drains; chosen
+export const ECO_DRAIN_RATE_PER_S = 1 / 86400;   // 1/s; water above field capacity drains with a one-day time scale; chosen
+export const ECO_PET_MM_PER_DAY = 4;             // mm/day; potential evapotranspiration of a Virginia summer (about 4-5 mm/day); chosen
+export const ECO_KC_FOREST = 1.0;                // crop coefficients (FAO-56, Allen et al. 1998: dense forest about 1.0, grass 0.8-1.0, bare soil 0.3-0.5)
+export const ECO_KC_MEADOW = 0.85;
+export const ECO_KC_RIPARIAN = 1.05;
+export const ECO_KC_WETLAND = 1.1;
+export const ECO_KC_BARE = 0.35;
+export const ECO_TWI_MIN_SLOPE = 0.001;          // m/m; tan b floor in the wetness index; chosen
+export const ECO_TWI_RANGE = [4, 11];            // wetness index mapped to 0..1 over this range; chosen (on 10 m DEMs about 4 on ridges and open slopes, 6 at the median, 10-11 at the 95th-97th percentile in valley floors; measured on Doyles River)
+export const ECO_BUCKET_WEIGHT = 0.3;            // share of wetness from the soil-moisture bucket (the rest from the wetness index); chosen
+export const ECO_LATITUDE_DEG = 38;              // degrees north; Charlottesville
+export const ECO_HLI_RANGE = [0.4, 1.0];         // heat load index mapped to 0 (cool) .. 1 (hot); at 38 N a steep NE slope is about 0.4, a steep SW slope about 1.0, flat 0.8
+export const ECO_STEEP_SLOPE = [0.9, 1.4];       // m/m; plants thin out on slopes steeper than this; chosen
+// Response curves (0..1 rise or fall between two values; chosen to place the communities as
+// Whittaker 1956 found them on a moisture gradient that mixes topographic position (hollow to
+// ridge) and aspect (cool north-east to hot south-west)).
+export const ECO_MESIC_WET_WEIGHT = 0.5;         // moisture gradient = this x wetness + the rest x coolness (1 - heat); chosen
+export const ECO_COVE_MESIC = [0.32, 0.5];       // cove hardwoods rise over this stretch of the moisture gradient; chosen (crossing oak near 0.46; cove then takes about a fifth of Doyles River, on north-east slopes and in hollows)
+export const ECO_OAK_MESIC = [0.42, 0.62];       // oak-pine falls over this stretch (overlapping the cove's rise: mixed oak in between); chosen
+export const ECO_SOAKED_WET = [0.85, 1.0];       // forest and meadow fall off on soaked ground; chosen
+export const ECO_RIPARIAN_WET = [0.65, 0.85];    // riparian rises over this wetness; chosen
+export const ECO_RIPARIAN_MAX_SUIT = 0.9;        // riparian's best suitability, below wetland's, so on flat soaked ground wetland plants win; chosen
+export const ECO_WETLAND_WET = [0.78, 0.88];     // wetland rises over this wetness ...; chosen
+export const ECO_WETLAND_SLOPE = [0.02, 0.06];   // ... and falls off on slopes steeper than this (m/m); chosen
+export const ECO_SOIL_COVE_M = [0.1, 0.5];       // m of soil over which cove hardwoods rise (deep, rich soils); chosen
+export const ECO_SOIL_PLANTS_M = [0.0, 0.1];     // m of soil over which other plants rise (bare rock grows nothing); chosen
+export const ECO_MEADOW_MAX_SUIT = 0.7;          // meadow's best suitability, below forest's, so forest takes over where it can (succession); chosen
+export const ECO_RATE_PER_YR = [0.12, 0.15, 1.0, 0.3, 0.5];   // 1/yr: cove, oak-pine, meadow, riparian, wetland. Set so that on bare ground meadow covers half its share in 1-5 years and forest overtakes it in 20-100 (eastern old-field succession, Oosting 1942: grasses and forbs in 1-3 years, pines in 5-15, hardwoods by 50-100), riparian shrubs about 5, wetland 2-3 (check 37); chosen in those ranges
+export const ECO_SEED_NEIGHBOUR = 0.5;           // seed from the four neighbours' mean cover; chosen
+export const ECO_SEED_BACKGROUND = 0.01;         // seed from afar and the soil's seed bank, everywhere; chosen
+export const ECO_DISTURB_M = 0.05;               // m of ground cut or buried since the last disturbance that disturbs plants again; chosen
+export const ECO_FLOOD_M = 0.5;                  // m of water that counts as a damaging flood; chosen
+export const ECO_LOSS = [0.9, 0.9, 0.8, 0.4, 0.1];   // fraction of cover lost when the ground is cut or buried by more than ECO_DISTURB_M: forests, meadow, riparian (tolerant), wetland (very); chosen
+export const ECO_FLOOD_LOSS_PER_YR = [10, 10, 10, 1, 0];   // 1/yr of cover lost under water deeper than ECO_FLOOD_M: upland forest and meadow die in weeks of flooding, riparian trees bear it for seasons, wetland plants live in it (after the flood-tolerance classes in Kozlowski 1997, Tree Physiology Monograph 1); chosen
+export const ECO_MAX_STEP_YR = 0.1;              // yr; longest plant step in the storm mode (the neighbours' seed is held over a step; at 0.1 yr the cover stays within 0.03 of the equations, check 37); chosen
+export const ECO_LT_STEP_YR = 10;                // yr per plant step in the long-term mode (the step is stable at any size; 10 yr keeps forest succession, ~30-60 yr, in several steps); chosen
+export const ECO_TOTAL_BISECTIONS = 24;          // bisection steps for the implicit total cover in each plant step (2^-24 of the bracket); chosen
+export const ECO_START_SINCE_YR = 100;           // yr since disturbance on a new landscape; chosen

@@ -244,6 +244,13 @@ export class LongTerm {
     this.u.dt.value = full;
   }
 
+  // Flow routing only (fill, directions, discharge), the ground unchanged: for the plants' wetness
+  // index. Discharge gets a cold start's sweeps, so it is converged whatever came before.
+  route() {
+    const N = this.terrain.size;
+    this.renderer.compute([this.k.fillInit, ...this._sweeps(this.k.fill, C.LT_FILL_SWEEPS_PER_CELL * N), this.k.weights, ...this._sweeps(this.k.accQ, C.LT_COLD_SWEEPS_PER_CELL * N)]);
+  }
+
   _step(n) {
     const warm = this.warmSweeps ?? C.LT_WARM_SWEEPS_PER_CELL * this.terrain.size;
     const dt = this.u.dt.value, sweeps = this.cold ? C.LT_COLD_SWEEPS_PER_CELL * this.terrain.size : warm;

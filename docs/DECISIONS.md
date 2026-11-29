@@ -283,3 +283,38 @@ while building inside an approved step and reported afterwards.
 - **Decision:** seasonal colour (green-up, autumn colour, bare winter) in the storm mode; the long-term mode shows a fixed mid-summer state so years do not strobe.
 - **Alternatives:** a colour cycle in the long-term mode.
 - **Who:** Claude (hub), delegated by Brad.
+
+### 38. Cut/fill: the palest step fades in softly
+- **Date:** 2026-11-29
+- **Decision:** the palest cut/fill step fades in from 15 % to 35 % of full scale instead of switching on at an edge; the stronger steps stay crisp (45, 60, 82 %). On Doyles River after 20,000 years the hillslopes are lowered by about a quarter of full scale nearly everywhere, in patches 50-150 m across; with a crisp first step they read as a speckle of outlined pink spots. Faded, they read as a wash and the channels stand out.
+- **Alternatives:** raising the grey threshold to 28 % (the speckle stayed, sitting on the new edge); averaging the change over 5 x 5 cells where it is weak (no visible effect: the patches are larger than 5 cells); both tried and pictured.
+- **Who:** Claude (hub) asked for the speckle to go, offering the threshold or slope-scale smoothing; Claude (build) chose after trying both.
+- **Revisit:** `CUTFILL_STEP_AT`, `CUTFILL_FIRST_FADE` in `view/terrainView.js`.
+
+### 39. Plants: one moisture gradient places the forests
+- **Date:** 2026-11-29
+- **Decision:** the forests sit on one moisture gradient, half wetness (the wetness index and the soil-moisture bucket) and half coolness (one minus the scaled heat load index), as in Whittaker's (1956) ordination of Blue Ridge and Smokies forests by topographic position and aspect together. Cove hardwoods rise and oak-pine falls along it, crossing near 0.46; on Doyles River that gives about 18 % cove (north-east slopes and hollows), 73 % oak-pine, 5 % riparian, 1 % wetland, 3 % bare (rock and cliffs). Riparian's best suitability is 0.9, below wetland's, so flat soaked floors go to wetland and banks to riparian. The wetness index is scaled over 4-11 (the 5th to 97th percentile on Doyles).
+- **Alternatives:** separate wetness and heat curves multiplied together (cove needed a wet hollow and a cool slope at once and covered under 1 % of Doyles).
+- **Who:** Claude (build).
+- **Revisit:** `ECO_MESIC_WET_WEIGHT`, `ECO_COVE_MESIC`, `ECO_OAK_MESIC`, `ECO_TWI_RANGE`, `ECO_RIPARIAN_MAX_SUIT` in `model/constants.js`; check 35.
+
+### 40. Plants: an exponential step with the total cover implicit
+- **Date:** 2026-11-29
+- **Decision:** each plant step solves C' = (C + seed) exp(r dt (S - T)) - seed for every community, with T, the new total cover, found by bisection in each cell (24 halvings). It is exact while cover is sparse, stays in 0..1 and is stable at any step, and settles where the total meets the best suitability. Storm mode steps at most 0.1 year (within 0.03 of a fine Runge-Kutta solution of the same equations); the long-term mode takes 10-year steps (within 0.06 at 100 and 200 years).
+- **Alternatives:** explicit Euler (unstable at long-term steps, and a factor of 3 slow in the exponential start at 0.5 year); a modified Patankar step (stable, but the same slow start: 0.2 off at year 10).
+- **Who:** Claude (build).
+- **Revisit:** `grow` kernel in `model/ecology.js`; `ECO_MAX_STEP_YR`, `ECO_LT_STEP_YR`, `ECO_TOTAL_BISECTIONS`; check 37.
+
+### 41. Plants: succession rates from old-field studies
+- **Date:** 2026-11-29
+- **Decision:** growth rates 1/yr: cove 0.12, oak-pine 0.15, meadow 1.0, riparian 0.3, wetland 0.5, and a background seed rain of 0.01 (seed bank and birds), set so that on bare ground meadow covers half its share within 5 years and forest overtakes it within 20-100 (Oosting 1942: grasses and forbs in 1-3 years, pines by 5-15, hardwoods by 50-100). Measured on the test valley's south-facing side: meadow half-way by year 5, oak ahead of meadow by year 75.
+- **Alternatives:** the plan's first values (forest 0.06-0.08, seed 0.001): meadow took 10 years and forest 100-200.
+- **Who:** Claude (build).
+- **Revisit:** `ECO_RATE_PER_YR`, `ECO_SEED_BACKGROUND`; check 37.
+
+### 42. Plants: disturbance counted from the last disturbance, floods as a rate
+- **Date:** 2026-11-29
+- **Decision:** the ground counts as disturbed when it has been cut or buried more than 5 cm since the last disturbance (not since the last step), and each community then loses its share once (both forests 90 %, meadow 80 %, riparian 40 %, wetland 10 %). Deep water (over 0.5 m) removes cover at a rate per year flooded: upland forest and meadow 10/yr (dead in weeks), riparian 1/yr, wetland 0 (after Kozlowski 1997's flood-tolerance classes). Both give the same result whatever the step size. The env kernel flags the event in the sign of "years since disturbance" so the grow kernel keeps within 8 storage buffers (WebGPU's portable limit).
+- **Alternatives:** per-step thresholds (slow change never counted; long floods removed cover once per step, so the loss depended on the step).
+- **Who:** Claude (build).
+- **Revisit:** `env` and `grow` in `model/ecology.js`; `ECO_DISTURB_M`, `ECO_LOSS`, `ECO_FLOOD_M`, `ECO_FLOOD_LOSS_PER_YR`; check 38.

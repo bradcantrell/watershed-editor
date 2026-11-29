@@ -1,0 +1,233 @@
+// Plants (stage 2 part 1): soil moisture, where each of five communities can grow, and how their
+// cover changes over the years. All on the GPU, one value per cell.
+//
+// Communities: cove (mesic) hardwoods, dry oak-pine / oak-hickory, meadow, riparian, wetland
+// (docs/STAGE-2-PLAN.md; DECISIONS.md 34). Cover is a fraction of the cell for each; the rest is
+// bare ground. Buffers: coverA = (cove, oak, meadow, riparian), coverB = wetland.
+//
+// 1. Soil moisture: one bucket per cell (Manabe 1969), filled by the water model's infiltration,
+//    emptied by evapotranspiration (a potential rate times a crop coefficient for the cover, FAO-56,
+//    Allen et al. 1998, times the bucket's fullness) and by drainage above field capacity. Runs in
+//    water time, after each batch of water steps. Its own ledger closes the balance (check).
+// 2. Wetness: the topographic wetness index ln(a / tan b) (Beven and Kirkby 1979), a = area
+//    draining per unit contour width, from the long-term mode's flow routing; blended with the
+//    bucket's fullness.
+// 3. Heat load index (McCune and Keon 2002, J. Veg. Sci. 13, eq. 3) from slope and aspect at
+//    latitude 38 N: cool north-east-facing coves against hot south-west-facing slopes.
+// 4. Suitability of each community, 0 to 1: products of response curves of wetness, heat, soil depth
+//    and slope (the curves are chosen, see the constants).
+// 5. Cover change, in years of the ground clock: dC_c/dt = r_c (C_c + seed_c)(S_c - C_total), a
+//    Lotka-Volterra form with shared space, so the fastest grower arrives first and the most suited
+//    community takes over (succession); seed comes from neighbours and a little from afar;
+//    disturbance (the ground moving, or deep flooding) removes cover.
+
+import { storage } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep } from 'three/tsl';
+import * as C from './constants.js';
+
+export const COMMUNITIES = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
+
+export class Ecology {
+  constructor(renderer, terrain, water, longTerm) {
+    this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm;
+    const n = terrain.cellCount;
+    this.cover = [instancedArray(n, 'vec4'), instancedArray(n, 'vec4')];       // ping-pong
+    this.coverW = [instancedArray(n, 'float'), instancedArray(n, 'float')];    // wetland, ping-pong
+    this.suit = instancedArray(n, 'vec4');           // suitability (cove, oak, meadow, riparian)
+    this.env = instancedArray(n, 'vec4');            // x: years since disturbance, y: ground at the last update (m), z: wetland suitability, w: topographic wetness index
+    this.bucket = instancedArray(n, 'vec2');         // x: soil water (m), y: the water model's infiltration ledger at the last update (m)
+    this.ledger = instancedArray(n, 'vec4');         // m of water: x in (infiltration), y evapotranspiration, z drainage
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1) };
+    this.side = 0;     // which cover buffer is current
+    this.years = 0;
+    this._build();
+    this.reset();
+  }
+
+  _build() {
+    const t = this.terrain, w = this.water, N = t.size, dx = t.cellSize, total = t.cellCount;
+    const H = t.height, Z = t.change, T = t.soil, D = w.depth, WL = w.ledger;
+    const E = this.env, S = this.suit, B = this.bucket, LG = this.ledger, u = this.u;
+    const idx = t._idx, ground = t._ground, wg = [C.WORKGROUP_SIZE];
+    const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
+    const kc = (ca, cw) => {   // crop coefficient of the cell's cover (bare ground for the rest)
+      const sum = ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw);
+      return ca.x.add(ca.y).mul(C.ECO_KC_FOREST).add(ca.z.mul(C.ECO_KC_MEADOW)).add(ca.w.mul(C.ECO_KC_RIPARIAN)).add(cw.mul(C.ECO_KC_WETLAND))
+        .add(max(float(1).sub(sum), 0).mul(C.ECO_KC_BARE));
+    };
+    this.k = {};
+
+    // 1. Soil-moisture bucket over `seconds` of water time.
+    this.k.bucket = [0, 1].map((s) => perCell((i) => {
+      const b = B.element(i).toVar(), inf = WL.element(i).y;
+      // The water ledger counts from its last reset; if it was reset since, all of it is new.
+      const inflow = select(inf.lessThan(b.y), inf, inf.sub(b.y));
+      const cap = float(C.ECO_BUCKET_M);
+      const w1 = b.x.add(inflow).toVar();
+      const et = min(w1, u.pet.mul(u.seconds).mul(kc(this.cover[s].element(i), this.coverW[s].element(i))).mul(clamp(w1.div(cap), 0, 1)));
+      const w2 = w1.sub(et).toVar();
+      const fc = float(C.ECO_BUCKET_M * C.ECO_FIELD_CAPACITY);
+      const drain = max(w2.sub(fc), 0).mul(float(1).sub(exp(u.seconds.mul(-C.ECO_DRAIN_RATE_PER_S)))).add(max(w2.sub(cap), 0));
+      B.element(i).assign(vec2(w2.sub(drain), inf));
+      LG.element(i).addAssign(vec4(inflow, et, drain, 0));
+    }));
+
+    // 2. Topographic wetness index from the long-term mode's routing (its discharge and slope).
+    const lt = this.longTerm;
+    this.k.twi = perCell((i) => {
+      const a = lt.qA.element(i).div(max(u.runoff, 1e-9)).div(dx);     // m^2 per m of contour
+      const tanb = max(lt.slope.element(i), C.ECO_TWI_MIN_SLOPE);
+      const e = E.element(i);
+      E.element(i).assign(vec4(e.x, e.y, e.z, log(max(a, 1e-3)).sub(log(tanb))));
+    });
+
+    // 3-4. Suitability, and years since disturbance.
+    const lat = C.ECO_LATITUDE_DEG * Math.PI / 180;
+    this.k.env = perCell((i, x, y) => {
+      const g = ground(i);
+      const gx = ground(idx(x.add(1), y)).sub(ground(idx(x.sub(1), y))).div(2 * dx);
+      const gz = ground(idx(x, y.add(1))).sub(ground(idx(x, y.sub(1)))).div(2 * dx);
+      const slope = sqrt(gx.mul(gx).add(gz.mul(gz)));
+      const S1 = atan(slope);                                              // slope angle (rad)
+      // Aspect, clockwise from north, of the downslope direction -grad: east part -gx, north part +gz
+      // (north is -z); in 0..2 pi, as McCune and Keon fold it.
+      const aspect = atan(gx.negate(), gz).add(2 * Math.PI).mod(2 * Math.PI);
+      const folded = abs(float(Math.PI).sub(abs(aspect.sub(5 * Math.PI / 4))));   // McCune and Keon's folded aspect about north-east
+      const hli = exp(float(-1.467).add(cos(S1).mul(1.582 * Math.cos(lat))).sub(cos(folded).mul(sin(S1)).mul(1.5 * Math.sin(lat)))
+        .sub(sin(S1).mul(0.262 * Math.sin(lat))).add(sin(folded).mul(sin(S1)).mul(0.607)));
+      const heat = clamp(hli.sub(C.ECO_HLI_RANGE[0]).div(C.ECO_HLI_RANGE[1] - C.ECO_HLI_RANGE[0]), 0, 1);   // 0 cool, 1 hot
+      const e = E.element(i).toVar();
+      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], e.w);
+      const wet = clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
+      const soil = T.element(i);
+      const steep = float(1).sub(smoothstep(C.ECO_STEEP_SLOPE[0], C.ECO_STEEP_SLOPE[1], slope));
+      const rise = (r, v) => smoothstep(r[0], r[1], v), fall = (r, v) => float(1).sub(smoothstep(r[0], r[1], v));
+      const mesic = wet.mul(C.ECO_MESIC_WET_WEIGHT).add(float(1).sub(heat).mul(1 - C.ECO_MESIC_WET_WEIGHT));   // Whittaker's moisture gradient
+      const notSoaked = fall(C.ECO_SOAKED_WET, wet), rooted = rise(C.ECO_SOIL_PLANTS_M, soil);
+      const cove = rise(C.ECO_COVE_MESIC, mesic).mul(notSoaked).mul(rise(C.ECO_SOIL_COVE_M, soil)).mul(steep);
+      const oak = fall(C.ECO_OAK_MESIC, mesic).mul(notSoaked).mul(rooted).mul(steep);
+      const meadow = notSoaked.mul(rooted).mul(steep).mul(C.ECO_MEADOW_MAX_SUIT);
+      const riparian = rise(C.ECO_RIPARIAN_WET, wet).mul(rooted).mul(steep).mul(C.ECO_RIPARIAN_MAX_SUIT);
+      const wetland = rise(C.ECO_WETLAND_WET, wet).mul(fall(C.ECO_WETLAND_SLOPE, slope));
+      S.element(i).assign(vec4(cove, oak, meadow, riparian));
+      // Years since disturbance, and a flag for grow() in its sign (grow() reads no more buffers;
+      // WebGPU's portable limit is 8 per kernel): -1 when the ground has been cut or buried more
+      // than ECO_DISTURB_M since the last disturbance (e.y, then set to this ground), 0 under deep
+      // water, else counting up. grow() turns -1 back to 0.
+      const moved = abs(g.sub(e.y)).greaterThan(C.ECO_DISTURB_M);
+      const flooded = D.element(i).greaterThan(C.ECO_FLOOD_M);
+      const since = select(moved, float(-1), select(flooded, float(0), e.x.add(u.years)));
+      E.element(i).assign(vec4(since, select(moved, g, e.y), wetland, e.w));
+    });
+
+    // 5. Cover change over `years` (from side s to the other).
+    const r = C.ECO_RATE_PER_YR;
+    this.k.grow = [0, 1].map((s) => perCell((i, x, y) => {
+      const ca = this.cover[s].element(i).toVar(), cw = this.coverW[s].element(i).toVar();
+      const st = S.element(i), e = E.element(i);
+      let nA = vec4(0), nW = float(0);
+      for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const k = idx(x.add(ox), y.add(oy));
+        nA = nA.add(this.cover[s].element(k)); nW = nW.add(this.coverW[s].element(k));
+      }
+      const seedA = nA.mul(0.25 * C.ECO_SEED_NEIGHBOUR).add(C.ECO_SEED_BACKGROUND), seedW = nW.mul(0.25 * C.ECO_SEED_NEIGHBOUR).add(C.ECO_SEED_BACKGROUND);
+      const tot = ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw);
+      const dt = u.years;
+      // Exponential Euler on ln(C + seed) with the total cover implicit: each community becomes
+      //   C' = (C + seed) exp(r dt (S - T)) - seed,  where T = sum of the C' (solved by bisection).
+      // Exact while cover is sparse (the exponential start), stable at any step, and it settles
+      // where the total meets the best suitability (the long-term mode takes ECO_LT_STEP_YR).
+      const sd = [seedA.x, seedA.y, seedA.z, seedA.w, seedW].map((v) => v.toVar());
+      const cs = [ca.x, ca.y, ca.z, ca.w, cw].map((v, q) => v.add(sd[q]).toVar());
+      const sv = [st.x, st.y, st.z, st.w, e.z].map((v) => v.toVar());
+      const rdt = r.map((v) => dt.mul(v).toVar());
+      const after = (q, T) => max(cs[q].mul(exp(rdt[q].mul(sv[q].sub(T)))).sub(sd[q]), 0);
+      const sumAfter = (T) => after(0, T).add(after(1, T)).add(after(2, T)).add(after(3, T)).add(after(4, T));
+      // sumAfter(T) - T falls as T rises; it is >= 0 at T = 0 and <= 0 at max(best suitability, total now).
+      const lo = float(0).toVar(), hi = max(max(max(max(sv[0], sv[1]), max(sv[2], sv[3])), sv[4]), tot).toVar();
+      for (let k = 0; k < C.ECO_TOTAL_BISECTIONS; k++) {
+        const mid = lo.add(hi).mul(0.5).toVar();
+        const up = sumAfter(mid).greaterThan(mid);
+        lo.assign(select(up, mid, lo)); hi.assign(select(up, hi, mid));
+      }
+      const T = lo.add(hi).mul(0.5);
+      let na = vec4(after(0, T), after(1, T), after(2, T), after(3, T)).min(1);
+      let nw = after(4, T).min(1);
+      // Disturbance (flagged by the env kernel). The ground cut or buried more than ECO_DISTURB_M:
+      // each community loses its ECO_LOSS share once. Under deep water: cover is lost at
+      // ECO_FLOOD_LOSS_PER_YR for as long as it lasts.
+      const since = E.element(i).x.toVar();   // read now: TSL emits expressions where they are used, after the reset below
+      const moved = since.lessThan(0), flooded = since.equal(0);
+      const L = C.ECO_LOSS, F = C.ECO_FLOOD_LOSS_PER_YR;
+      na = select(moved, na.mul(vec4(1 - L[0], 1 - L[1], 1 - L[2], 1 - L[3])), na);
+      nw = select(moved, nw.mul(1 - L[4]), nw);
+      na = select(flooded, na.mul(exp(vec4(F[0], F[1], F[2], F[3]).mul(dt.negate()))), na);
+      nw = select(flooded, nw.mul(exp(dt.mul(-F[4]))), nw);
+
+      this.cover[1 - s].element(i).assign(na);
+      this.coverW[1 - s].element(i).assign(nw);
+      E.element(i).x.assign(max(since, 0));
+    }));
+
+    // Start from suitability: each cell's most suited community at its suitability (generated and
+    // bare-free starts; part 4 starts real scenes from NLCD).
+    this.k.fromSuit = [0, 1].map((s) => perCell((i) => {
+      const st = S.element(i), sw = E.element(i).z;
+      const m = max(max(max(st.x, st.y), max(st.z, st.w)), sw);
+      const pick = (v) => select(v.greaterThanEqual(m).and(m.greaterThan(0)), v, float(0));
+      this.cover[s].element(i).assign(vec4(pick(st.x), pick(st.y), pick(st.z), pick(st.w)));
+      this.coverW[s].element(i).assign(pick(sw));
+    }));
+    this.k.bare = [0, 1].map((s) => perCell((i) => { this.cover[s].element(i).assign(vec4(0)); this.coverW[s].element(i).assign(0); }));
+    this.k.reset = perCell((i, x, y) => {
+      E.element(i).assign(vec4(C.ECO_START_SINCE_YR, ground(i), 0, 0));
+      B.element(i).assign(vec2(C.ECO_BUCKET_M * C.ECO_FIELD_CAPACITY, WL.element(i).y));
+      LG.element(i).assign(vec4(0));
+    });
+  }
+
+  get coverNode() { return this.cover[this.side]; }
+  // Read-only views for the terrain's shader (always buffer 0; see grow).
+  drawNodes() { const n = this.terrain.cellCount; return { cover: storage(this.cover[0].value, 'vec4', n).toReadOnly(), wetland: storage(this.coverW[0].value, 'float', n).toReadOnly() }; }
+  get coverWNode() { return this.coverW[this.side]; }
+
+  reset() { this.renderer.compute(this.k.reset); this.years = 0; }
+  // Flow routing for the wetness index (the long-term mode's sweeps), then the index itself.
+  async refreshWetness() {
+    this.u.runoff.value = this.longTerm.u.runoff.value = this.longTerm.erosion.annualRainfallMm * 1e-3;
+    this.longTerm.route();
+    this.renderer.compute(this.k.twi);
+  }
+  // Suitability now (no time passes), and cover set from it or cleared.
+  // From suitability, the cover then settles for ECO_START_SINCE_YR years so neighbours mix at
+  // the edges.
+  start({ bare = false } = {}) {
+    this.u.years.value = 0;
+    this.renderer.compute([this.k.env, (bare ? this.k.bare : this.k.fromSuit)[this.side]]);
+    if (!bare) { this.grow(C.ECO_START_SINCE_YR, C.ECO_LT_STEP_YR); this.years = 0; }
+  }
+  // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.
+  afterWater(seconds, years) {
+    this.u.seconds.value = seconds;
+    this.renderer.compute(this.k.bucket[this.side]);
+    if (years > 0) this.grow(years);
+  }
+  // Plant change over this many years, in steps of at most maxStep years.
+  grow(years, maxStep = C.ECO_MAX_STEP_YR) {
+    // An even number of steps, so the current cover is always buffer 0 (the view draws from it).
+    const n = 2 * Math.max(1, Math.ceil(years / maxStep / 2));
+    this.u.years.value = years / n;
+    const b = [];
+    for (let k = 0; k < n; k++) { b.push(this.k.env, this.k.grow[this.side]); this.side = 1 - this.side; }
+    this.renderer.compute(b);
+    this.years += years;
+  }
+
+  async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }
+  async readCover() { const [a, w] = await Promise.all([this._read(this.coverNode), this._read(this.coverWNode)]); return { a, w }; }
+  readSuitability() { return Promise.all([this._read(this.suit), this._read(this.env)]); }
+  readBucket() { return this._read(this.bucket); }
+  readLedger() { return this._read(this.ledger); }
+
+  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger]) b.value.dispose?.(); }
+}
