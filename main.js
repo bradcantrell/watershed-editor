@@ -36,7 +36,12 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   let terrain = null, water = null, erosion = null, sidebar = null;
-  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM };
+  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
+  function applyErosionLaw() {
+    if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
+    else erosion.setCapacityLaw({ law: 1, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
+    erosion.setSpeedup(erosionSettings.speedup);
+  }
 
   // Water settings survive a new landscape.
   const waterSettings = {
@@ -94,6 +99,7 @@ async function start() {
     erosion.setEnabled(erosionSettings.on);
     erosion.setMorphFactor(erosionSettings.morph);
     erosion.setAnnualRainfall(erosionSettings.annualRainMm);
+    applyErosionLaw();
     water.clearSprings();
     state.springMarkers = [];
     view.setSprings([]);
@@ -129,6 +135,7 @@ async function start() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
     sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
     if (erosion) sidebar.showText('morph', `${yearsPerMinute().toPrecision(2)} yr/min`);
+    if (erosion) sidebar.showText('speedup', `x${erosionSettings.speedup}`);
   }
   // Years of ground change per minute of watching, at the frame rate actually reached.
   function yearsPerMinute() {
@@ -145,6 +152,7 @@ async function start() {
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
       else if (group === 'waterRun') state.waterRunning = v === 'run';
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
+      else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
       else if (group === 'start') newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
     },
     onParam: (name, v) => {
@@ -157,6 +165,7 @@ async function start() {
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
       else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
       else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
+      else if (name === 'speedup') { erosionSettings.speedup = v; applyErosionLaw(); showSpeed(); }
       else if (name === 'annualRain') { erosionSettings.annualRainMm = v; erosion.setAnnualRainfall(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
@@ -228,6 +237,7 @@ async function start() {
   sidebar.setParam('waterSteps', state.waterSteps, false);
   sidebar.setParam('morph', erosionSettings.morph, false);
   sidebar.setParam('annualRain', erosionSettings.annualRainMm, false);
+  sidebar.setParam('speedup', erosionSettings.speedup, false);
   showSpeed();
   setTool('look');
   setView('orbit');
@@ -241,6 +251,7 @@ async function start() {
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
       erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
+      ...(erosion.enabled && erosion.timesNature() > 1.5 ? [`erosion <span class="hv">${Math.round(erosion.timesNature()).toLocaleString()}x</span> faster than nature`] : []),
     ];
     if (r) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);

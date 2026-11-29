@@ -133,12 +133,22 @@
       <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
       <span class="val" id="morph-val"></span>
     </div>
+    <div class="ctrl-toggles" data-group="erosionLaw">
+      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough: in streams, not in the thin film running over a forested slope. Set to match measured erosion in the Blue Ridge.">Measured rates</button>
+      <button data-value="classic" title="The first rule this sandbox used: all running water picks up soil. Fast and dramatic, about 3,300 times faster than nature, and it wears hillslopes too much.">Classic</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="speedup">Faster than nature</label>
+      <input id="speedup" data-param="speedup" type="range" min="1" max="1000" step="1" value="1">
+      <span class="val" id="speedup-val"></span>
+    </div>
     <div class="ctrl-row">
       <label for="annualRain">Rain in a year</label>
       <input id="annualRain" data-param="annualRain" type="number" min="100" max="4000" step="10" value="1100">
       <span class="val">mm</span>
     </div>
     <div class="note">Fast water picks up loose soil and carries it; slow water drops it. Bare rock wears away far more slowly. Steep loose slopes slide down until they stand at about 33 degrees, and soil on every slope creeps slowly downhill.</div>
+    <div class="note">Real valleys change slowly: in the Blue Ridge the ground is lowered about 1 cm in a thousand years. "Measured rates" follows that. "Faster than nature" speeds erosion up so you can watch it; the clock still counts real years of rain, and the readout says how much faster than nature the ground is changing.</div>
     <div class="note">The ground clock counts rain, not hours. Here the rain falls as one long storm, so a year of ground change is the rain of one average year (about 1,100 mm around Charlottesville, Virginia). Ground speed makes each storm change the ground that many times more; the number shows the years of change you see in a minute while it rains. With the rain off, the ground clock stops.</div>
 
     <div class="sect-label">New landscape</div>

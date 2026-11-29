@@ -42,7 +42,8 @@ export class Erosion {
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
-      law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF) };
+      law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
+      speedup: uniform(C.NATURE_SPEEDUP_DEFAULT) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
     this.years = 0;                                 // ground time since the last reset
@@ -86,7 +87,10 @@ export class Erosion {
       const d = D.element(i), speed = V.element(i).length();
       // Slope of the water surface, not of the bed: in a pool the surface is flat, so a pool
       // fills in instead of digging itself deeper (with the bed slope, pits ran away).
-      const eta = (k) => ground(k).add(D.element(k));
+      // A dry neighbour has no water surface: it counts as level with this cell's (otherwise a
+      // lake's shore would read the dry bank's height as a steep water surface).
+      const own = ground(i).add(d).toVar();
+      const eta = (k) => select(D.element(k).greaterThan(C.EROSION_MIN_DEPTH_M), ground(k).add(D.element(k)), own);
       const gx = eta(idx(x.add(1), y)).sub(eta(idx(x.sub(1), y))).div(2 * dx);
       const gz = eta(idx(x, y.add(1))).sub(eta(idx(x, y.sub(1)))).div(2 * dx);
       const g = sqrt(gx.mul(gx).add(gz.mul(gz)));
@@ -102,7 +106,9 @@ export class Erosion {
       const excess = max(tau.sub(this.u.tauC), 0);
       const qs = excess.mul(excess.sqrt()).mul(this.u.kT);
       const capShear = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION));
-      const cap = select(d.greaterThan(C.EROSION_MIN_DEPTH_M), select(this.u.law.greaterThan(0.5), capShear, capMei), float(0));
+      // "Faster than nature" multiplies the capacity (capped like the rest at CAPACITY_MAX_CONCENTRATION x depth).
+      const capLaw = select(this.u.law.greaterThan(0.5), capShear, capMei).mul(this.u.speedup);
+      const cap = select(d.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
       const s = S2.element(i), soil = T.element(i);
       const want = cap.sub(s).mul(C.EROSION_RATE_PER_S * dt);                       // > 0: pick up
       const eSoil = min(max(want, 0), soil.div(M));
@@ -208,7 +214,17 @@ export class Erosion {
   setCreepDiffusivity(d) { this.creepD = Math.max(0, d); }
   // Sediment capacity coefficient (s/m), for calibration runs; the default is CAPACITY_COEFF_S_PER_M.
   setCapacityCoeff(c) { this.u.capCoeff.value = Math.max(0, c); }
-  // Capacity law and its constants (calibration runs): law 0 Mei/Stava, 1 excess shear stress.
+  // "Faster than nature" factor for teaching (1 = calibrated rates).
+  setSpeedup(n) { this.u.speedup.value = Math.min(C.NATURE_SPEEDUP_MAX, Math.max(1, n)); }
+  get speedup() { return this.u.speedup.value; }
+  // How many times faster than the calibrated (natural) rate the ground is changing: the speed-up,
+  // and for the classic law also how far its coefficient is above the one that matches nature.
+  timesNature() {
+    const u = this.u;
+    return u.speedup.value * (u.law.value > 0.5 ? 1 : u.capCoeff.value / C.CLASSIC_NATURE_COEFF_S_PER_M);
+  }
+  get law() { return this.u.law.value > 0.5 ? 'shear' : 'classic'; }
+  // Capacity law and its constants: law 0 classic (Mei/Stava), 1 excess shear stress.
   setCapacityLaw({ law, tauC, kT } = {}) {
     if (law !== undefined) this.u.law.value = law;
     if (tauC !== undefined) this.u.tauC.value = Math.max(0, tauC);

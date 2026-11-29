@@ -102,3 +102,43 @@ while building inside an approved step and reported afterwards.
 - **Why:** the limit means what it says; max cut is now 9.5-9.97 m on generated terrain, the scenes and the overview.
 - **Who:** Claude (build), asked by the hub to look into the overshoot.
 - **Revisit:** `breachDepressions` in `model/fill.js` (`tooDeep` counts the rejected breaches).
+
+### 13. Two erosion modes: storm and long term
+- **Date:** 2026-11-29
+- **Decision:** (b) a storm mode (the water model with event erosion at measured rates) and a long-term mode (a GPU landscape-evolution step, stream power / SPACE-like with creep, on accumulated discharge, running thousands of years per second).
+- **Alternatives:** (a) storm erosion only at measured rates, plus a "faster than nature" option: honest, but at ground speed 2000 the basin is lowered about 2 mm per minute of watching; (c) keep tuning the storm model (armouring, rock thresholds, longer runs) in the hope that its pattern converges.
+- **Why (part 4 B3):** the classic capacity law calibrated to the 10Be rate (10.4 m/Myr) inverted the pattern (hillslopes lowered, channels filled; rank correlation with Landlab SPACE against drainage area -0.50). The excess-shear law reached 13.1 m/Myr with quiet hillslopes, but channel beds alternated cut and fill and it ran away at 10x K_t; above ground speed about 2000 the bed outran the water (10x speed gave 45x lowering). Long-term change needs a model built for it.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `CAPACITY_LAW`; `model/erosion.js`; the long-term model (part 4 B3b); `tools/compare_erosion.py`.
+
+### 14. Storm erosion: excess shear stress, calibrated
+- **Date:** 2026-11-29
+- **Decision:** default capacity q_s = K_t (tau - tau_c)^1.5, K_t = 1.5e-9 m^2/s per Pa^1.5, tau_c = 50 Pa; the classic Mei/Stava law stays selectable ("Classic", at its part 3 value 0.5 s/m, about 3,300 x nature). The water-surface slope ignores dry neighbours (a lake shore no longer reads the bank as a steep water surface).
+- **Alternatives:** classic law calibrated (1.5e-4 s/m: inverted pattern); tau_c elsewhere in Fischenich 2001's vegetated range (24-190 Pa).
+- **Why:** quiet forested hillslopes, basin rate inside the 10Be range (Duxbury et al. 2015, 3.0-16 m/Myr).
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `CAPACITY_LAW`, `SHEAR_TRANSPORT_COEFF`, `CRITICAL_SHEAR_PA`, `CLASSIC_NATURE_COEFF_S_PER_M`.
+
+### 15. Initial soil thins with slope
+- **Date:** 2026-11-29
+- **Decision:** soil = 2 m x (1 - slope / tan 33 degrees), at least 0.
+- **Alternatives:** 2 m everywhere (slumped on the 0.6 % of DEM cells steeper than repose, cutting and filling metres at the start of every run); soil from curvature (Pelletier and Rasmussen 2009).
+- **Why:** upland soil is thin on steep, fast-eroding slopes (Heimsath et al. 1997); the linear form is chosen.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `SOIL_THINS_WITH_SLOPE`, `SOIL_DEFAULT_THICKNESS_M`; `resetGround` in `model/terrain.js`.
+
+### 16. "Faster than nature" for teaching; ground speed stays at most 2000
+- **Date:** 2026-11-29
+- **Decision:** a slider multiplies the erosion capacity (1-1000); the readout shows "erosion N x faster than nature" whenever it is above 1 (the classic law counts as about 3,300 x). The clock still counts real years of rain. `MORPH_FACTOR_MAX` stays 2000.
+- **Alternatives:** a larger ground speed (unstable above about 2000); hiding the speed-up.
+- **Why:** visible change in a session without pretending it is natural.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `NATURE_SPEEDUP_MAX`, `Erosion.timesNature`.
+
+### 17. Theta stays 0.6; flood shape checked (part 4 B2)
+- **Date:** 2026-11-29
+- **Decision:** keep `WATER_THETA` = 0.6.
+- **Alternatives:** 0.7 (peak +4 %, slight flicker back in the steep test valley: 0.032 against 0.000); 0.8 (Landlab's default; peak +9 %).
+- **Why:** for the 2-year 1-hour storm (NOAA Atlas 14, 36 mm) on Doyles River, 0.6 lowers our peak 8 % against 0.8 (436 against 474 m^3/s) and delays it 9 min, small next to the differences between models. Landlab OverlandFlow (steep_slopes) peaks at 647 m^3/s at 117 min and oscillates strongly; its water balance closes to 1.3 %, but its peak is above the no-loss rational ceiling i A = 552 m^3/s, so at 10 m on Blue Ridge slopes it is a weak flood reference. Rational method with Kirpich (tc 144 min) and NRCS lag (tc 56 min) brackets the peak at 230-552 m^3/s; ours lies inside.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `WATER_THETA`; `tools/compare_flood.py`, `tools/flood_sanity.py`.

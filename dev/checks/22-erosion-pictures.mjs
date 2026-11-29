@@ -1,4 +1,5 @@
-// A long eroding run on the generated landscape: steady rain with erosion
+// A long eroding run on the generated landscape (classic erosion law, part 3 setting, about
+// 3,300 times faster than nature): steady rain with erosion
 // at a high morphological factor. Saves the 3D view, the cut/fill map and
 // the soil map to out/. Fails if the ground barely changed, or if it
 // changed beyond reason (a numerical blow-up).
@@ -18,7 +19,7 @@ export async function run(page) {
     const w = window.watershed, v = w.view, water = w.water, e = w.erosion, C = w.constants, keep = v.mode;
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     W.quiet(water);
-    e.reset(); e.setMorphFactor(P.MORPH); e.setEnabled(true);
+    e.reset(); e.setMorphFactor(P.MORPH); W.classicErosion(e); e.setEnabled(true);
     water.setRain({ on: true, mmPerH: 30 });
     water.setInfiltration(6.8);
     const t0 = performance.now();

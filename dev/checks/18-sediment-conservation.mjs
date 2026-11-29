@@ -6,10 +6,12 @@
 // M = 1 and at the default M; every term must be measured (non-zero).
 export const name = 'sediment is conserved';
 
+const SPEEDUP = 1000;      // faster than nature, so every term of the balance is measurable in a short run; chosen
 const TOLERANCE = 1e-3;   // fraction of the sediment moved; chosen (float32 sums over a million cells)
 
 export async function run(page) {
-  return await page.evaluate(async ({ TOLERANCE }) => {
+  return await page.evaluate(async (P) => {
+    const { TOLERANCE } = P;
     const { fail } = await import('/dev/lib/helpers.js');
     const W = await import('/dev/lib/water-helpers.js');
     const w = window.watershed, t = w.terrain, water = w.water, e = w.erosion, C = w.constants, area = t.cellSize ** 2;
@@ -17,11 +19,12 @@ export async function run(page) {
     for (const M of [1, C.MORPH_FACTOR_DEFAULT]) {
       await t.generate(1);
       W.quiet(water);
-      e.reset(); e.setMorphFactor(M); e.setEnabled(true);
+      e.reset(); e.setMorphFactor(M); e.setSpeedup(P.SPEEDUP); e.setEnabled(true);
       water.setRain({ on: true, mmPerH: 50 });
       water.setInfiltration(6.8);
       const soil0 = await t.readSoil();
       await W.run(water, 8000);
+      e.creep(0, { flushAll: true });   // creep collected but not yet moved into the ground (CREEP_FLUSH_M) belongs in the balance
       const [z, s, lg, soil] = await Promise.all([t.readChange(), e.readSuspended(), e.readLedger(), t.readSoil()]);
       let bed = 0, gross = 0, susp = 0, gone = 0, neg = 0, bad = 0;
       for (let k = 0; k < z.length; k++) {
@@ -41,5 +44,5 @@ export async function run(page) {
     W.restore(w);
     await t.generate(C.DEFAULT_SEED);
     return out;
-  }, { TOLERANCE });
+  }, { TOLERANCE, SPEEDUP });
 }

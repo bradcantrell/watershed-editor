@@ -1,4 +1,5 @@
-// A tilted plane under rain cuts channels. The plane gets a small random
+// A tilted plane under rain cuts channels (the classic erosion law at its part 3 setting; under
+// the default excess-shear law sheet flow on a 2 % plane stays below the critical shear stress). The plane gets a small random
 // roughness from a seed (a perfectly smooth plane would wear down evenly);
 // rain then gathers into rills that deepen into channels running downhill.
 // The same seed gives the same channels, bit for bit; another seed gives
@@ -23,7 +24,7 @@ export async function run(page) {
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) bed[j * N + i] = 100 + P.SLOPE * (L - (j + 0.5) * dx) + (r() - 0.5) * 2 * P.ROUGHNESS_M;
       t.setHeights(bed);
       W.quiet(water);
-      e.reset(); e.setMorphFactor(P.MORPH); e.setEnabled(true);
+      e.reset(); e.setMorphFactor(P.MORPH); W.classicErosion(e); e.setEnabled(true);
       water.setRain({ on: true, mmPerH: P.RAIN_MM_PER_H });
       await W.run(water, P.STEPS, 500);
       const z = await t.readChange();

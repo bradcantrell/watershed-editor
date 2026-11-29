@@ -82,18 +82,34 @@ export const SUM_PARTS = 1024;                     // threads summing a whole-gr
 // its speed and the slope; below capacity it picks up soil (rock far more slowly), above it
 // drops sediment. The rate constants are chosen for a sandbox, not calibrated; a comparison with
 // Landlab's landscape evolution models comes in a later stage.
-export const SOIL_DEFAULT_THICKNESS_M = 2;        // m; chosen, loose soil over bedrock on a new landscape
+export const SOIL_DEFAULT_THICKNESS_M = 2;        // m; chosen, loose soil over bedrock on gentle ground of a new landscape
+// Soil thins with slope and is absent at the angle of repose: thickness = SOIL_DEFAULT x (1 - slope / tan(repose)),
+// at least 0. The idea that upland soil thins on steeper slopes follows Heimsath et al. 1997 (Nature 388, soil production
+// falls with soil depth, so steep, fast-eroding slopes keep thin soil) and Pelletier and Rasmussen 2009 (Water Resources
+// Research 45, W09417, soil thickness mapped from slope and curvature); the linear form is chosen.
+export const SOIL_THINS_WITH_SLOPE = true;
 export const CAPACITY_COEFF_S_PER_M = 0.5;        // s/m; chosen: capacity concentration = coeff x speed x sin(slope), 1 % at 1 m/s on a 2 % slope
 export const CAPACITY_MAX_CONCENTRATION = 0.2;    // volume fraction; chosen, about where water turns into a hyperconcentrated flow (Pierson 2005)
 export const CAPACITY_MIN_SIN_SLOPE = 0.001;      // chosen; flat water still carries a little (Stava et al. 2008 use a minimum tilt)
 export const EROSION_MIN_DEPTH_M = 0.001;         // m; chosen, thinner water neither erodes nor carries
 export const CAPACITY_DEPTH_LIMIT_M = 1;          // m; chosen, water deeper than this carries no more (Stava et al. 2008 also limit capacity by depth)
-// Capacity by excess shear stress (law 1; part 4 B3). Thin sheet flow on forested hillslopes
-// stays mostly below the critical shear stress; deeper channel flow exceeds it.
-export const CAPACITY_LAW = 0;                    // 0: Mei/Stava (above); 1: excess shear stress
+// Capacity by excess shear stress (law 1, the default since part 4 B3). Thin sheet flow on forested
+// hillslopes stays mostly below the critical shear stress; deeper channel flow exceeds it.
+// The classic law above (law 0, Mei/Stava) was replaced because, calibrated to the measured basin
+// rate (coefficient 1.5e-4 s/m), it inverted the pattern: hillslopes lowered everywhere and channels
+// filled (rank correlation with Landlab SPACE's lowering against drainage area -0.50). It stays
+// selectable as "classic", at its part 3 value 0.5 s/m, about 3,300 times faster than nature.
+export const CAPACITY_LAW = 1;                    // 0: classic (Mei/Stava); 1: excess shear stress
+export const CLASSIC_NATURE_COEFF_S_PER_M = 1.5e-4;   // s/m; the classic coefficient that matches the 10Be rate on Doyles River (part 4 B3)
 export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
-export const CRITICAL_SHEAR_PA = 50;              // Pa; placeholder, calibrated in part 4 B3. Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa
-export const SHEAR_TRANSPORT_COEFF = 1e-6;        // m^2/s per Pa^1.5; placeholder, calibrated in part 4 B3
+export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa; 50 chosen in that range
+// Calibrated (part 4 B3): on Doyles River, at the default storm and ground speed 2000, the basin is lowered
+// 13.1 m/Myr (8.0 over the second half of 330 years), inside the 10Be basin-average range of the Virginia
+// Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015, Am. J. Sci. 315). Ten times more runs away.
+export const SHEAR_TRANSPORT_COEFF = 1.5e-9;      // m^2/s per Pa^1.5
+// "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
+export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates
+export const NATURE_SPEEDUP_MAX = 1000;           // chosen
 export const SHEAR_CAPACITY_MIN_SPEED_M_PER_S = 0.01;   // m/s; chosen, keeps q_s / speed finite in still water
 export const EROSION_RATE_PER_S = 0.02;           // 1/s; chosen, how fast water picks up soil toward its capacity
 export const DEPOSITION_RATE_PER_S = 0.05;        // 1/s; chosen, about the settling speed of fine sand (~1 cm/s) over a 20 cm deep flow

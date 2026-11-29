@@ -75,7 +75,7 @@ export async function run(page) {
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) bed[j * N + i] = 100 + Q.SLOPE * (L - (j + 0.5) * dx) + (r() - 0.5) * 2 * Q.ROUGHNESS_M;
       t.setHeights(bed);
       W.quiet(water);
-      e.reset(); e.setMorphFactor(Q.MORPH); e.setCreepDiffusivity(creepD); e.setEnabled(true);
+      e.reset(); e.setMorphFactor(Q.MORPH); e.setCreepDiffusivity(creepD); W.classicErosion(e); e.setEnabled(true);
       water.setRain({ on: true, mmPerH: Q.RAIN_MM_PER_H });
       await W.run(water, Q.STEPS, 500);
       const z = await t.readChange(), yrs = e.years;

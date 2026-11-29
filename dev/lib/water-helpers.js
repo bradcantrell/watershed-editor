@@ -1,5 +1,13 @@
 // In-page helpers for the water checks: await import('/dev/lib/water-helpers.js').
 
+// The classic erosion law at its part 3 setting (about 3,300 times faster than nature), for the
+// checks of part 3's mechanisms: rills on a tilted plane, creep against rills, long-run pictures.
+export function classicErosion(e) {
+  const C = window.watershed.constants;
+  e.setCapacityLaw({ law: 0 });
+  e.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M);
+}
+
 // Put the water back to its defaults and switch everything off.
 export function quiet(water) {
   const e = window.watershed?.erosion;
@@ -41,6 +49,7 @@ export function restore(w) {
   w.erosion.setCreepDiffusivity(C.CREEP_DIFFUSIVITY_M2_PER_YR);
   w.erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M);
   w.erosion.setCapacityLaw({ law: C.CAPACITY_LAW, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
+  w.erosion.setSpeedup(C.NATURE_SPEEDUP_DEFAULT);
   water.clearSprings();
   water.setRain({ on: false, mmPerH: C.RAIN_DEFAULT_MM_PER_H });
   water.setRainWhere('everywhere');

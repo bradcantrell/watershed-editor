@@ -124,7 +124,17 @@ export class Terrain {
     this.k.flat = perCell((i) => { H.element(i).assign(u.flatHeight); });
     this.k.touch = Fn(() => { S.element(0).assign(H.element(0)); })().compute(1);
     // A new start: no change yet, and the starting soil everywhere.
-    this.k.resetGround = perCell((i) => { Z.element(i).assign(0); T.element(i).assign(u.soilStart); });
+    // New ground: no change yet, and loose soil that thins with slope (SOIL_THINS_WITH_SLOPE).
+    const tanRepose = Math.tan(C.REPOSE_ANGLE_DEG * Math.PI / 180);
+    this.k.resetGround = perCell((i) => {
+      const x = i.mod(N), y = i.div(N);
+      Z.element(i).assign(0);
+      const hx = H.element(this._idx(x.add(1), y)).sub(H.element(this._idx(x.sub(1), y))).div(2 * dx);
+      const hz = H.element(this._idx(x, y.add(1))).sub(H.element(this._idx(x, y.sub(1)))).div(2 * dx);
+      const slope = hx.mul(hx).add(hz.mul(hz)).sqrt();
+      const thin = C.SOIL_THINS_WITH_SLOPE ? max(float(1).sub(slope.div(tanRepose)), 0) : float(1);
+      T.element(i).assign(u.soilStart.mul(thin));
+    });
     this.k.touchSoil = Fn(() => { S.element(0).assign(T.element(0)); })().compute(1);
 
     this.k.generate = perCell((i) => {
