@@ -176,3 +176,4 @@ export const GEN_AGE_YEARS = 0;                  // yr; chosen
 export const GEN_AGE_SPEEDUP = 10;               // x the long-term erodibility; chosen (30x and 100x grew needles where lakes took more sediment than a step can hold)
 export const GEN_AGE_STEP_YEARS = 100;           // yr; chosen
 export const LT_FILL_RESTART_M = 5;              // m; each step the routing fill restarts this far above the last one; chosen, more than any step deposits at the calibrated rates
+export const LT_COURANT = 0.5;                   // largest K Q^m dt / dx per sub-step; chosen (500-year steps reached 1.1 on the 2048 Moormans scene and grew a needle)

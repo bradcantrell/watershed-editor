@@ -226,11 +226,27 @@ export class LongTerm {
     return b;
   }
 
-  // Advance by n steps of the step length (years).
+  // Longest stable sub-step (years): knickpoints and sediment fronts travel at K Q^m (n = 1), so
+  // K Q^m dt / dx must stay below LT_COURANT; Q is bounded by rain on the whole map.
+  stableStepYears() {
+    const t = this.terrain, qMax = this.u.runoff.value * t.extent * t.extent;
+    const k = Math.max(this.u.kBr.value, this.u.kSed.value);
+    return C.LT_COURANT * t.cellSize / (k * qMax ** C.LT_M);
+  }
+
+  // Advance by n steps of the step length (years); a step longer than stableStepYears() is done
+  // as equal sub-steps.
   step(n = 1) {
+    this.u.runoff.value = this.erosion.annualRainfallMm * 1e-3;
+    const full = this.u.dt.value, sub = Math.max(1, Math.ceil(full / this.stableStepYears()));
+    this.u.dt.value = full / sub;
+    this._step(n * sub);
+    this.u.dt.value = full;
+  }
+
+  _step(n) {
     const warm = this.warmSweeps ?? C.LT_WARM_SWEEPS_PER_CELL * this.terrain.size;
     const dt = this.u.dt.value, sweeps = this.cold ? C.LT_COLD_SWEEPS_PER_CELL * this.terrain.size : warm;
-    this.u.runoff.value = this.erosion.annualRainfallMm * 1e-3;
     const b = [];
     for (let s = 0; s < n; s++) {
       b.push(this.k.fillInit, ...this._sweeps(this.k.fill, C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);

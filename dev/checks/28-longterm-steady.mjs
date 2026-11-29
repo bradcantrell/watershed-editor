@@ -8,8 +8,8 @@ export const name = 'long-term mode: steady state and slope-area concavity';
 const SIZE = 256;
 const UPLIFT = 1e-3;          // m/yr; chosen
 const K_BR = 1e-4;            // chosen (Courant number dt K Q^m / dx about 0.7 at the largest Q)
-const DT = 25;                // yr; chosen
-const STEPS = 16000;          // 400,000 yr; chosen
+const DT = 18;                // yr; chosen, inside the Courant limit (model/longterm.js stableStepYears), so no sub-steps
+const STEPS = 22000;          // 396,000 yr; chosen
 const STEADY_TOLERANCE = 0.05;    // mean lowering within 5 % of uplift; chosen
 const CONCAVITY_TOLERANCE = 0.1;  // chosen
 const MIN_AREA_M2 = 2e4;      // channels: draining at least this (200 cells); chosen
@@ -29,13 +29,13 @@ export async function run(page) {
     t.setHeights(h);
     t.setSoil(new Float32Array(N * N));
     e.setCreepDiffusivity(0);
-    lt.reset(); lt.setStepYears(P.DT); lt.setUplift(P.UPLIFT); lt.setErodibility({ kBr: P.K_BR, kSed: 10 * P.K_BR });
-    const chunk = 1000;
+    lt.reset(); lt.setStepYears(P.DT); lt.setUplift(P.UPLIFT); lt.setErodibility({ kBr: P.K_BR, kSed: P.K_BR });   // bare rock: the soil's erodibility does not matter here
+    const chunk = 500;   // steps per batch (a very long batch can make the GPU driver reset)
     let prev = null, rate = 0;
     for (let s = 0; s < P.STEPS; s += chunk) {
       lt.step(chunk);
       await w.renderer.backend.device.queue.onSubmittedWorkDone();
-      if (s + chunk >= P.STEPS - chunk) {
+      if (s + 2 * chunk >= P.STEPS) {
         const z = await t.readChange();
         let m = 0; for (let k = 0; k < z.length; k++) m += z[k]; m /= z.length;
         if (prev !== null) rate = (m - prev) / (chunk * P.DT);   // net rise per year over the last chunk
