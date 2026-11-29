@@ -1,0 +1,88 @@
+# Decisions
+
+One entry per design choice, so any of them can be revisited. Newest last. "Who" is
+"Brad", or "Claude (hub), delegated by Brad" for choices made by the coordinating session
+while Brad delegated design decisions (from 2026-11-29), or "Claude (build)" for choices made
+while building inside an approved step and reported afterwards.
+
+---
+
+### 1. Grid sizes: 1024 at 10 m (10 km), with a 2048 option (20 km)
+- **Date:** 2026-11-29
+- **Decision:** default grid 1024 x 1024 cells at 10 m; 2048 x 2048 as the big-GPU option.
+- **Alternatives:** 2048 at 5 m over 10 km (finer, same area); 512 at 20 m (fast, coarse).
+- **Why:** 10 m matches the USGS 3DEP DEM; 10 km holds a headwater subwatershed. At 2048 a raining frame takes about 17 ms on the big GPU (58 frames/s), accepted as a known limit.
+- **Who:** Brad (stage 1 plan).
+- **Revisit:** `GRID_SIZES`, `DEFAULT_GRID_SIZE`, `CELL_SIZE_M` in `model/constants.js`; later fixes for 2048 noted in `docs/STAGE-1-PLAN.md` (adaptive steps per frame, tiled flux kernel).
+
+### 2. Pits in the terrain: breach first, then fill
+- **Date:** 2026-11-29
+- **Decision:** constrained least-cost breaching (Lindsay 2016), up to 10 m deep and 100 cells long, then Priority-Flood filling (Barnes et al. 2014) of what is left.
+- **Alternatives:** fill only (raised 93-108 basins over 1 ha into flat lakes per seed); breach only (cuts long trenches through real basins).
+- **Why:** cutting through small dams keeps valleys looking like valleys; about 80 % of pits are breached, and real basins stay as lakes.
+- **Who:** Brad.
+- **Revisit:** `BREACH_MAX_DEPTH_M`, `BREACH_MAX_LENGTH_CELLS`, `GEN_FILL_DEPRESSIONS`; commit b8a1d91; `model/fill.js`.
+
+### 3. Surges in steep channels: theta weighting 0.6, no Froude limiter
+- **Date:** 2026-11-29
+- **Decision:** de Almeida et al. 2012 theta weighting of the old pipe flow, theta = 0.6.
+- **Alternatives:** plain Bates 2010 (theta = 1: pulsed in surges); a Froude limit (also stopped the surges but made steady sheet flow on 10-20 % slopes 35-67 % too deep); a smaller time step (did not help).
+- **Why:** it removed the surges (flicker 0.99 -> 0.000 in the steep test valley) and leaves steady flow unchanged. It may damp flood peaks; part 4 B2 compares against Landlab's OverlandFlow (theta 0.8).
+- **Who:** Brad.
+- **Revisit:** `WATER_THETA`, `WATER_FROUDE_MAX`; commit d34869c; check 16.
+
+### 4. Map edges open by default, with optional walls
+- **Date:** 2026-11-29
+- **Decision:** every edge of a new landscape is open (water leaves as if the ground went on at the same height); walls can be set per edge.
+- **Alternatives:** one outlet edge only; all edges walled with a single outlet cell.
+- **Why:** a square cut from a real DEM has rivers leaving on several sides; walls cover the test cases.
+- **Who:** Claude (build), reported with part 2.
+- **Revisit:** `setWalls` in `main.js`, `Water.setOpenEdges`; commit d34869c; check 17. Note: an open edge where the ground rises toward it leaks a little water outward (seen in check 23, which walls its high edges).
+
+### 5. Water pipes: 8 directions instead of 4
+- **Date:** 2026-11-29
+- **Decision:** four axis and four diagonal pipes per cell, widths derived so steady Manning sheet flow is exact along an axis and a diagonal (axis width dx / (1 + 2^(1/4)), diagonal that / sqrt 2).
+- **Alternatives:** 4 pipes (Mei et al. 2007): channels ran in right-angle staircases, and 45 degree sheet flow was 9.9 % too shallow; an isotropic correction on 4 pipes only.
+- **Why:** branching channel networks instead of grid-aligned ones; depth within 1.7 % of Manning at any tilt. Cost: GPU compute per frame at 1024 rose from 1.3 to 2.9 ms.
+- **Who:** Brad.
+- **Revisit:** `model/pipes.js`; commit feaa1c2; check 23.
+
+### 6. Hillslope creep coefficient D = 0.002 m^2/yr
+- **Date:** 2026-11-29
+- **Decision:** linear creep, dz/dt = D laplacian(z), on soil only, isotropic 9-point stencil; D = 0.002 m^2/yr.
+- **Alternatives:** 0.001-0.01 m^2/yr (humid temperate range); nonlinear creep near a critical slope (Roering et al. 1999).
+- **Why:** inside the Appalachian Plateau estimates (0.0008-0.0021 m^2/yr). With this D creep is invisible over decades; its balance against fluvial erosion is set in part 4 B3.
+- **Who:** Claude (build), inside Brad's approved step.
+- **Revisit:** `CREEP_DIFFUSIVITY_M2_PER_YR`; commit feaa1c2; check 24.
+
+### 7. Ground clock counted in rain
+- **Date:** 2026-11-29
+- **Decision:** ground years = rain depth delivered x morphological factor / annual rainfall, default 1,100 mm/yr (Charlottesville, NOAA 1991-2020 normals). The clock stops when the rain is off.
+- **Alternatives:** water seconds x morphological factor (implied a storm all year); a storm-and-dry-spell schedule.
+- **Why:** honest about what the sandbox's continuous rain stands for.
+- **Who:** Brad.
+- **Revisit:** `ANNUAL_RAINFALL_DEFAULT_MM`, `Erosion.yearsFor`; commit feaa1c2.
+
+### 8. Browser for checks: Playwright Chromium with one persistent profile
+- **Date:** 2026-11-29
+- **Decision:** the harness launches Playwright's own Chromium once per run with a fixed profile folder (out/chromium-profile) whose Local State already holds the "password not blank" cache, and counts failed Windows logons around runs.
+- **Alternatives:** Microsoft Edge (`channel: 'msedge'`, the original rule); Chromium with a fresh profile per check.
+- **Why:** every fresh-profile launch made one failed Windows logon (Chromium's blank-password test), which locked the account. With the persistent, pre-filled profile: 0 new failed logons.
+- **Who:** Brad.
+- **Revisit:** `dev/harness.mjs` (prepareProfile, logon guard); commit 225084f.
+
+### 9. Main scene: Doyles River at 10 m
+- **Date:** 2026-11-29
+- **Decision:** the main real scene is the Doyles River HUC12 (020802040104), 1024 x 1024 at 10 m.
+- **Alternatives:** North Fork Moormans (Sugar Hollow reservoir, 84 % in the square); Buck Mountain Creek (70 %); Ivy Creek (Piedmont, 300 m relief, South Fork reservoir); Swift Run (66 %).
+- **Why:** compact Blue Ridge headwater, 85 % of the basin inside the square, 852 m relief, no reservoir and almost no conditioning, so it is clean for calibration.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `scenes/rivanna-doyles/`; `tools/rivanna_candidates.py`; the other candidates' scene.json are kept.
+
+### 10. Big scene: Moormans River whole at 10 m on 2048
+- **Date:** 2026-11-29
+- **Decision:** the 2048 scene is the whole Moormans River (North Fork, Doyles, Wards Creek; 200 km^2), 100 % inside the 20.48 km square. Its heights (16.8 MB) are not tracked; `tools/rivanna_scenes.py` regenerates them exactly.
+- **Alternatives:** North Fork Rivanna headwaters (96 %); Mechums River (95 %, two reservoirs with 30 m of fill behind dams).
+- **Why:** the only 2048 candidate fully inside its square; it contains the main scene.
+- **Who:** Claude (hub), delegated by Brad.
+- **Revisit:** `scenes/rivanna-moormans/`; `tools/rivanna_scenes.py`.
