@@ -153,7 +153,7 @@ export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLe
   const stamp = new Int32Array(N * N), cost = new Float32Array(N * N), len = new Int32Array(N * N), parent = new Int32Array(N * N);
   const heap = new Heap(N * N);
   const LEN_TIE = 1e-4;   // m per step; prefers the shorter of two equally deep paths
-  let breached = 0, unbreached = 0, cells = 0, maxCut = 0, run = 0;
+  let breached = 0, unbreached = 0, tooDeep = 0, cells = 0, maxCut = 0, run = 0;
   const path = [];
 
   for (const p of pits) {
@@ -186,6 +186,12 @@ export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLe
     for (let c = target; c !== -1; c = parent[c]) path.push(c);   // target ... p
     const L = path.length - 1;
     const zt = h[target] < zp ? h[target] : nextDown32(nextDown32(zp));
+    // The carved path falls steadily from the pit to the target, so where the target is lower
+    // than the pit it cuts below the pit's level: deeper than the search's cost measured. Check
+    // the real cut and leave the pit for the fill if it is too deep (the limit is a real limit).
+    let realCut = h[target] > zt ? h[target] - zt : 0;
+    for (let k = 1; k < L; k++) realCut = Math.max(realCut, h[path[k]] - Math.fround(zt + (zp - zt) * k / L));
+    if (realCut > maxDepth) { unbreached++; tooDeep++; continue; }
     if (h[target] > zt) { const cut = h[target] - zt; maxCut = Math.max(maxCut, cut); h[target] = zt; cells++; }
     for (let k = 1; k < L; k++) {          // path[k] is k steps from the target
       const c = path[k];
@@ -194,7 +200,7 @@ export function breachDepressions(h, N, open = ALL_EDGES_OPEN, { maxDepth, maxLe
     }
     breached++;
   }
-  return { pits: pits.length, breached, unbreached, cellsCut: cells, maxCut };
+  return { pits: pits.length, breached, unbreached, tooDeep, cellsCut: cells, maxCut };
 }
 
 // Make a DEM drain: breach what can be breached within the limits, then fill

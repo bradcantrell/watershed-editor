@@ -86,3 +86,19 @@ while building inside an approved step and reported afterwards.
 - **Why:** the only 2048 candidate fully inside its square; it contains the main scene.
 - **Who:** Claude (hub), delegated by Brad.
 - **Revisit:** `scenes/rivanna-moormans/`; `tools/rivanna_scenes.py`.
+
+### 11. Overview scene: whole Rivanna basin, 2048 at 38 m
+- **Date:** 2026-11-29
+- **Decision:** `scenes/rivanna-overview`, 2048 x 2048 at 38 m (77.8 km), centred on the basin, heights averaged from the 10 m DEM; not tracked, rebuilt by `tools/rivanna_overview.py`.
+- **Alternatives:** 40 m (81.9 km: ran past the downloaded DEM); 35 m (71.7 km: under 3 km to spare round the basin); 1024 at 75 m (fast, too coarse for the valleys).
+- **Why:** the finest cell size whose square holds the basin with room and stays inside the DEM.
+- **Who:** Claude (build), within the hub's brief (~40-50 m).
+- **Revisit:** `CELL_M` in `tools/rivanna_overview.py`; `MARGIN_DEG` in `tools/rivanna_fetch.py` (a wider download allows 40 m).
+
+### 12. Breach limit is a real limit
+- **Date:** 2026-11-29
+- **Decision:** a breach is carried out only if the carved path (falling steadily from the pit to the lower cell it reaches) cuts no deeper than `BREACH_MAX_DEPTH_M`; otherwise the pit is left for the fill.
+- **Alternatives:** keep the old behaviour (the search limited the rise above the pit, but the steady fall then cut below the pit level: 11-15 m cuts against a 10 m limit); carve a level path just below the pit (Lindsay's minimal cut, but leaves flat trenches).
+- **Why:** the limit means what it says; max cut is now 9.5-9.97 m on generated terrain, the scenes and the overview.
+- **Who:** Claude (build), asked by the hub to look into the overshoot.
+- **Revisit:** `breachDepressions` in `model/fill.js` (`tooDeep` counts the rejected breaches).

@@ -30,7 +30,7 @@ from rasterio.warp import Resampling, reproject
 ROOT = Path(__file__).resolve().parents[1]
 DEM = ROOT / "data" / "raw" / "rivanna_dem_utm17n_10m.tif"
 SOURCE = ("USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM, via py3dep static_3dep_dem; "
-          "reprojected to UTM 17N at 10 m (bilinear)")
+          "reprojected to UTM 17N at 10 m (bilinear), then cut to the scene grid (bilinear at 10 m, area average when coarser)")
 
 
 def cut(west, north, size, cell):
@@ -39,7 +39,8 @@ def cut(west, north, size, cell):
     with rasterio.open(DEM) as src:
         reproject(rasterio.band(src, 1), out, src_transform=src.transform, src_crs=src.crs,
                   dst_transform=from_origin(west, north, cell, cell), dst_crs=src.crs,
-                  resampling=Resampling.bilinear, src_nodata=np.nan, dst_nodata=np.nan)
+                  resampling=Resampling.bilinear if cell <= 10 else Resampling.average,   # coarser than the 10 m source: average, so it does not alias
+                  src_nodata=np.nan, dst_nodata=np.nan)
         crs = src.crs.to_string()
     if np.isnan(out).any():
         raise SystemExit(f"{int(np.isnan(out).sum())} cells of the square fall outside the DEM")

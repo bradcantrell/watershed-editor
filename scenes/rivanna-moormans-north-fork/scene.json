@@ -19,7 +19,7 @@
     187.63742065429688,
     961.0110473632812
   ],
-  "source": "USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM, via py3dep static_3dep_dem; reprojected to UTM 17N at 10 m (bilinear)",
+  "source": "USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM, via py3dep static_3dep_dem; reprojected to UTM 17N at 10 m (bilinear), then cut to the scene grid (bilinear at 10 m, area average when coarser)",
   "conditioning": {
     "method": "constrained breaching then filling, model/fill.js (Lindsay 2016; Barnes et al. 2014)",
     "cellsChanged": 3941,
