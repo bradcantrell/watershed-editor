@@ -19,7 +19,9 @@ const AMBIENT = 0.32;                    // fraction of full light in shadow; ch
 const COLOUR_LOW_M = 0;                  // m; chosen, height of the lowest colour band
 const COLOUR_HIGH_M = 900;               // m; chosen, height of the highest colour band
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed'];
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil'];
+const CHANGE_RAMP_LOG10 = [-2, 1];       // log10 m; chosen, cut/fill colours run from 1 cm to 10 m
+const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
 const SPEED_RAMP_MAX_M_PER_S = 3;        // m/s; chosen, top of the speed colours
@@ -53,7 +55,7 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay) {
   mat.polygonOffset = true;           // keep thin water in front of the ground it lies on
   mat.polygonOffsetFactor = -2;
   mat.polygonOffsetUnits = -8;
-  mat.positionNode = vec3(px, H.element(i).add(d).mul(ex), pz);
+  mat.positionNode = vec3(px, H.element(i).add(terrain.changeReadOnly().element(i)).add(d).mul(ex), pz);
   mat.colorNode = Fn(() => {
     vDepth.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
     const natural = mix(vec3(0.30, 0.55, 0.70), vec3(0.05, 0.17, 0.36), smoothstep(0, 4, vDepth));
@@ -95,6 +97,7 @@ export class TerrainView {
     this.scene.add(this.mesh);
     if (water) {
       this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay);
+      this.waterMesh.visible = this.overlay.value <= 2;
       this.scene.add(this.waterMesh);
     }
     this.setSprings([]);
@@ -102,12 +105,14 @@ export class TerrainView {
     this.setMode(this.mode);
   }
 
-  // Water colouring: 'water' (natural), 'depth' or 'speed'.
+  // Colouring: the water as it looks ('water'), by 'depth' or 'speed'; or the ground by
+  // 'cutfill' (erosion and deposition) or 'soil' thickness, with the water hidden.
   setOverlay(name) {
     const k = OVERLAYS.indexOf(name);
     if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
     this.overlay.value = k;
     this.overlayName = name;
+    if (this.waterMesh) this.waterMesh.visible = k <= 2;
   }
   // Show where painted rain falls (a blue tint on the ground).
   setRainMapVisible(on) { this.rainMapVisible.value = on ? 1 : 0; }
@@ -151,14 +156,17 @@ export class TerrainView {
     geo.setIndex(new BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
 
-    const H = terrain.heightReadOnly();
+    const H = terrain.heightReadOnly(), Zc = terrain.changeReadOnly(), Ts = terrain.soilReadOnly();
     const pick = terrain.pickReadOnly().element(0);
     const ex = this.exaggeration;
-    const hAt = (x, y) => H.element(clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1))));
+    const at = (x, y) => clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1)));
+    const hAt = (x, y) => { const k = at(x, y); return H.element(k).add(Zc.element(k)); };
 
     const i = int(vertexIndex);
     const x = i.mod(N), y = i.div(N);
-    const h = H.element(i);
+    const h = H.element(i).add(Zc.element(i));       // the ground: height + change
+    const vChange = varying(Zc.element(i), 'vTerrainChange');
+    const vSoil = varying(Ts.element(i), 'vTerrainSoil');
     const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
     const k = ex.div(2 * dx);
     const normalV = vec3(hAt(x.sub(1), y).sub(hAt(x.add(1), y)).mul(k), 1, hAt(x, y.sub(1)).sub(hAt(x, y.add(1))).mul(k));
@@ -174,7 +182,14 @@ export class TerrainView {
       const t = clamp(vWorld.y.sub(COLOUR_LOW_M).div(COLOUR_HIGH_M - COLOUR_LOW_M), 0, 1);
       const low = vec3(0.33, 0.42, 0.25), mid = vec3(0.60, 0.53, 0.38), high = vec3(0.74, 0.72, 0.69);
       const base = mix(mix(low, mid, smoothstep(0, 0.55, t)), high, smoothstep(0.5, 1, t));
-      const lit = mix(base, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45)).mul(light).toVar();
+      const tinted = mix(base, vec3(0.35, 0.55, 0.85), vRain.mul(this.rainMapVisible).mul(0.45));
+      // Cut and fill: pink where ground was taken away, green where it was laid down, on a log
+      // scale from 1 cm to 10 m; grey where nothing changed.
+      const mag = clamp(log2(max(abs(vChange), 1e-6)).div(Math.log2(10)).sub(CHANGE_RAMP_LOG10[0]).div(CHANGE_RAMP_LOG10[1] - CHANGE_RAMP_LOG10[0]), 0, 1);
+      const cutFill = mix(vec3(0.55, 0.55, 0.55), select(vChange.lessThan(0), vec3(0.93, 0.25, 0.60), vec3(0.20, 0.75, 0.30)), mag);
+      const soilCol = ramp(vSoil.div(SOIL_RAMP_MAX_M));
+      const surface = select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, tinted));
+      const lit = surface.mul(light).toVar();
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
       const r = this.brushRadius;

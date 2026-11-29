@@ -4,7 +4,7 @@ A 3D sandbox of a small watershed, a few kilometres across, where water, sedimen
 
 It runs in the browser on the GPU (three.js with WebGPU). It is a sibling of the sediment interfaces (river, coast, flume) and shares their habits: one page, a sidebar, saved scenes, a guide, and checks that run headless.
 
-Status: stage 1 parts 1 and 2 (terrain, views, sculpt brushes, water: rain, pipes, outlets, overlays) built; all checks pass. See `docs/STAGE-1-PLAN.md`.
+Status: stage 1 parts 1-3 (terrain, views, sculpt brushes, water, erosion and deposition) built; all checks pass. See `docs/STAGE-1-PLAN.md`.
 
 ## Running it
 

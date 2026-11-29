@@ -77,5 +77,28 @@ export const SPRING_DEFAULT_M3_PER_S = 2;          // m^3/s; chosen, a strong sp
 export const GAUGE_PARTS = 64;                     // threads per edge summing the outflow; chosen
 export const SUM_PARTS = 1024;                     // threads summing a whole-grid field for the readout; chosen
 
+// Soil, erosion and deposition (stage 1 part 3). A capacity model as in Mei, Decaudin and Hu
+// 2007 and Stava et al. 2008: flowing water can carry sediment up to a capacity that grows with
+// its speed and the slope; below capacity it picks up soil (rock far more slowly), above it
+// drops sediment. The rate constants are chosen for a sandbox, not calibrated; a comparison with
+// Landlab's landscape evolution models comes in a later stage.
+export const SOIL_DEFAULT_THICKNESS_M = 2;        // m; chosen, loose soil over bedrock on a new landscape
+export const CAPACITY_COEFF_S_PER_M = 0.5;        // s/m; chosen: capacity concentration = coeff x speed x sin(slope), 1 % at 1 m/s on a 2 % slope
+export const CAPACITY_MAX_CONCENTRATION = 0.2;    // volume fraction; chosen, about where water turns into a hyperconcentrated flow (Pierson 2005)
+export const CAPACITY_MIN_SIN_SLOPE = 0.001;      // chosen; flat water still carries a little (Stava et al. 2008 use a minimum tilt)
+export const EROSION_MIN_DEPTH_M = 0.001;         // m; chosen, thinner water neither erodes nor carries
+export const CAPACITY_DEPTH_LIMIT_M = 1;          // m; chosen, water deeper than this carries no more (Stava et al. 2008 also limit capacity by depth)
+export const EROSION_RATE_PER_S = 0.02;           // 1/s; chosen, how fast water picks up soil toward its capacity
+export const DEPOSITION_RATE_PER_S = 0.05;        // 1/s; chosen, about the settling speed of fine sand (~1 cm/s) over a 20 cm deep flow
+export const ROCK_ERODIBILITY = 1e-4;             // fraction of the soil rate; chosen, "soil erodes much faster than rock". 0.01 cut 5-8 m into rock in 0.06 years on the test plane; 0.001 cut a 79 m canyon in the 12 h run at M = 1000
+export const REPOSE_ANGLE_DEG = 33;               // degrees; chosen, loose soil and sand stand at about 30-35 degrees
+export const ROCK_FAILURE_ANGLE_DEG = 60;          // degrees; chosen, bare rock steeper than this over a 10 m cell falls, and lands as loose soil (talus)
+export const SLUMP_RATE = 0.25;                   // fraction of the excess moved per water step; chosen
+// Morphological factor (Roelvink 2006, Coastal Engineering 53; as in XBeach): the ground changes
+// this many times faster than the water clock, shown as years per minute.
+export const MORPH_FACTOR_DEFAULT = 200;          // chosen
+export const MORPH_FACTOR_MAX = 2000;             // chosen
+export const SECONDS_PER_YEAR = 31557600;         // s; Julian year
+
 // Compute dispatch
 export const WORKGROUP_SIZE = 256;           // threads; chosen so 2048^2 cells fit in 16384 workgroups

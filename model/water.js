@@ -72,7 +72,7 @@ export class Water {
     //    (neighbours' old flows are read from F, so the two must be separate).
     const F2 = this.flux2;
     this.k.flux = perCell((i, x, y) => {
-      const z = B.element(i), d = D.element(i), eta = z.add(d);
+      const z = t._ground(i), d = D.element(i), eta = z.add(d);
       const old = F.element(i);
       // de Almeida et al. 2012: the old flow through a pipe is a weighted mean of its own
       // and the same pipe in the two neighbours along the flow (theta = 1 is plain Bates 2010).
@@ -85,7 +85,7 @@ export class Water {
       const inWx = x.greaterThan(0), inEx = x.lessThan(N - 1), inNy = y.greaterThan(0), inSy = y.lessThan(N - 1);
       const pipe = (nx, ny, inside, openFlag, fOld) => {
         const j = idx(nx, ny);
-        const zn = select(inside, B.element(j), z);
+        const zn = select(inside, t._ground(j), z);
         const etan = select(inside, zn.add(D.element(j)), z);   // outside an open edge: dry ground at the same height
         const hflow = max(max(eta, etan).sub(max(z, zn)), 0);
         const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M);
@@ -216,12 +216,20 @@ export class Water {
 
   // ---- actions ---------------------------------------------------------------
 
+  // Other models that move with the water (erosion) add kernels to each step:
+  // afterFlux runs between the new flows and the new depths, afterDepth at the end.
+  setCoupled(coupled) {
+    this.coupled = coupled;   // { afterFlux: [...], afterDepth: [...] } or null
+    this._batchN = -1;
+  }
+
   // Advance the water by n steps of dt.
   step(n = 1) {
     if (!(n >= 1)) return;
     if (this._batchN !== n) {
       this._batch = [];
-      for (let s = 0; s < n; s++) this._batch.push(this.k.flux, this.k.depth);
+      const a = this.coupled?.afterFlux ?? [], b = this.coupled?.afterDepth ?? [];
+      for (let s = 0; s < n; s++) this._batch.push(this.k.flux, ...a, this.k.depth, ...b);
       this._batchN = n;
     }
     this.renderer.compute(this._batch);

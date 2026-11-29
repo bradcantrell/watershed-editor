@@ -26,7 +26,13 @@ export class Terrain {
     this.cellCount = size * size;
     this.openEdges = { ...ALL_EDGES_OPEN };  // edges water may leave by; the fill and the water model share this
 
-    this.height = instancedArray(this.cellCount, 'float');
+    // The ground surface is height + change. Sculpting edits height; erosion, deposition and
+    // slumping edit change. Small erosion steps added straight onto heights of hundreds of
+    // metres would be lost to float32 rounding; kept apart they are not, and change is also
+    // the cut-and-fill map.
+    this.height = instancedArray(this.cellCount, 'float');   // m
+    this.change = instancedArray(this.cellCount, 'float');   // m, bed change since the landscape was made (+ fill, - cut)
+    this.soil = instancedArray(this.cellCount, 'float');     // m, loose soil over the bedrock
     this.scratch = instancedArray(this.cellCount, 'float');
     this.pick = instancedArray(1, 'vec4');            // xyz = hit point (m), w = 1 if hit
     this.flattenTarget = instancedArray(1, 'float');  // m
@@ -43,6 +49,7 @@ export class Terrain {
       radius: uniform(C.BRUSH_DEFAULT_RADIUS_M),
       raise: uniform(0),             // m added at the brush centre this step
       relax: uniform(0),             // fraction (0..1) of the way to the smoothed / target height at the centre
+      soilStart: uniform(C.SOIL_DEFAULT_THICKNESS_M),
     };
 
     this.brush = { radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH };
@@ -54,20 +61,24 @@ export class Terrain {
 
   _build() {
     const N = this.size, dx = this.cellSize, total = this.cellCount, L = this.extent;
-    const H = this.height, S = this.scratch, u = this.u;
+    const H = this.height, Z = this.change, T = this.soil, S = this.scratch, u = this.u;
     const wg = [C.WORKGROUP_SIZE];
 
     const cellXY = (i) => ({ x: i.mod(N), y: i.div(N) });
     const cellCentre = (x, y) => vec2(float(x).add(0.5), float(y).add(0.5)).mul(dx);
-    const at = (buf, x, y) => buf.element(clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1))));
+    const idx = (x, y) => clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1)));
+    const ground = (k) => H.element(k).add(Z.element(k));
+    const groundAt = (x, y) => ground(idx(x, y));
+    this._ground = ground;
+    this._idx = idx;
 
-    // Bilinear height at a world position (m), clamped at the edges.
+    // Bilinear ground height at a world position (m), clamped at the edges.
     const sampleHeight = (p) => {
       const g = p.div(dx).sub(0.5);
       const g0 = floor(g), f = fract(g);
       const x0 = int(g0.x), y0 = int(g0.y);
-      const a = at(H, x0, y0), b = at(H, x0.add(1), y0);
-      const c = at(H, x0, y0.add(1)), d = at(H, x0.add(1), y0.add(1));
+      const a = groundAt(x0, y0), b = groundAt(x0.add(1), y0);
+      const c = groundAt(x0, y0.add(1)), d = groundAt(x0.add(1), y0.add(1));
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     };
     this._sampleHeight = sampleHeight;
@@ -112,6 +123,9 @@ export class Terrain {
 
     this.k.flat = perCell((i) => { H.element(i).assign(u.flatHeight); });
     this.k.touch = Fn(() => { S.element(0).assign(H.element(0)); })().compute(1);
+    // A new start: no change yet, and the starting soil everywhere.
+    this.k.resetGround = perCell((i) => { Z.element(i).assign(0); T.element(i).assign(u.soilStart); });
+    this.k.touchSoil = Fn(() => { S.element(0).assign(T.element(0)); })().compute(1);
 
     this.k.generate = perCell((i) => {
       const { x, y } = cellXY(i);
@@ -137,23 +151,29 @@ export class Terrain {
       H.element(i).assign(regional.add(valley).add(relief).add(C.GEN_BASE_HEIGHT_M));
     });
 
+    // Ground added by a brush is loose soil; ground taken away takes soil first.
+    const addGround = (i, dh) => {
+      H.element(i).addAssign(dh);
+      T.element(i).assign(max(T.element(i).add(dh), 0));
+    };
+
     // Raise (u.raise > 0) or lower (u.raise < 0).
     this.k.raise = perCell((i) => {
       const { x, y } = cellXY(i);
       const w = brushWeight(cellCentre(x, y));
-      H.element(i).addAssign(w.mul(u.raise));
+      addGround(i, w.mul(u.raise));
     });
 
-    // Smooth: one pass relaxes each cell toward the mean of its 3x3 block (into scratch), then copies back.
+    // Smooth: one pass relaxes the ground toward the mean of its 3x3 block (new height into scratch), then copies back.
     this.k.smoothA = perCell((i) => {
       const { x, y } = cellXY(i);
       const w = brushWeight(cellCentre(x, y));
       const sum = float(0).toVar();
-      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) sum.addAssign(at(H, x.add(ox), y.add(oy)));
-      const h = H.element(i);
-      S.element(i).assign(mix(h, sum.div(9), w.mul(u.relax)));
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) sum.addAssign(groundAt(x.add(ox), y.add(oy)));
+      const g = ground(i);
+      S.element(i).assign(mix(g, sum.div(9), w.mul(u.relax)).sub(g));   // the change of ground
     });
-    this.k.smoothB = perCell((i) => { H.element(i).assign(S.element(i)); });
+    this.k.smoothB = perCell((i) => { addGround(i, S.element(i)); });
 
     // Flatten toward the height that was under the brush when the stroke started.
     this.k.captureTarget = Fn(() => {
@@ -162,8 +182,8 @@ export class Terrain {
     this.k.flatten = perCell((i) => {
       const { x, y } = cellXY(i);
       const w = brushWeight(cellCentre(x, y));
-      const h = H.element(i);
-      h.assign(mix(h, this.flattenTarget.element(0), w.mul(u.relax)));
+      const g = ground(i);
+      addGround(i, mix(g, this.flattenTarget.element(0), w.mul(u.relax)).sub(g));
     });
 
     // Picker. Many threads each test one sample along the ray; the earliest sample
@@ -201,14 +221,14 @@ export class Terrain {
 
   makeFlat(height = C.FLAT_SLAB_HEIGHT_M) {
     this.u.flatHeight.value = height;
-    this.renderer.compute(this.k.flat);
+    this.renderer.compute([this.k.flat, this.k.resetGround]);
   }
 
   // Generated landscape. The noise is made on the GPU; then, once, the heights
   // come back to the CPU so pits can be filled, and go up again.
   async generate(seed = C.DEFAULT_SEED, { fill = C.GEN_FILL_DEPRESSIONS } = {}) {
     this.u.seed.value = seed >>> 0;
-    this.renderer.compute(this.k.generate);
+    this.renderer.compute([this.k.generate, this.k.resetGround]);
     this.lastFill = null;
     if (!fill) return;
     const h = await this.readHeights();
@@ -271,6 +291,20 @@ export class Terrain {
     const a = new Float32Array(await this.renderer.getArrayBufferAsync(this.pick.value));
     return { x: a[0], y: a[1], z: a[2], hit: a[3] > 0.5 };
   }
+  async readChange() { return new Float32Array(await this.renderer.getArrayBufferAsync(this.change.value)); }
+  async readSoil() { return new Float32Array(await this.renderer.getArrayBufferAsync(this.soil.value)); }
+  // The ground surface, height + change (for checks).
+  async readGround() {
+    const [h, z] = await Promise.all([this.readHeights(), this.readChange()]);
+    for (let k = 0; k < h.length; k++) h[k] += z[k];
+    return h;
+  }
+  // Soil thickness from the CPU (checks, scenes).
+  setSoil(array) {
+    if (array.length !== this.cellCount) throw new Error('Terrain.setSoil: wrong length');
+    const a = this.soil.value; a.array.set(array); a.needsUpdate = true;
+    this.renderer.compute(this.k.touchSoil);
+  }
   async readFlattenTarget() {
     return new Float32Array(await this.renderer.getArrayBufferAsync(this.flattenTarget.value))[0];
   }
@@ -281,16 +315,19 @@ export class Terrain {
     attr.array.set(array);
     attr.needsUpdate = true;
     // three.js uploads a changed buffer only when a kernel next uses it; use it now so
-    // a readback straight after this sees the new heights.
-    this.renderer.compute(this.k.touch);
+    // a readback straight after this sees the new heights. New heights start a new
+    // landscape: no change, starting soil.
+    this.renderer.compute([this.k.touch, this.k.resetGround]);
   }
 
-  // A read-only view of the height buffer for vertex shaders.
+  // Read-only views for vertex shaders.
   heightReadOnly() { return storage(this.height.value, 'float', this.cellCount).toReadOnly(); }
+  changeReadOnly() { return storage(this.change.value, 'float', this.cellCount).toReadOnly(); }
+  soilReadOnly() { return storage(this.soil.value, 'float', this.cellCount).toReadOnly(); }
   pickReadOnly() { return storage(this.pick.value, 'vec4', 1).toReadOnly(); }
 
   dispose() {
-    for (const n of [this.height, this.scratch, this.pick, this.flattenTarget, this.firstHit]) n.value.dispose?.();
+    for (const n of [this.height, this.change, this.soil, this.scratch, this.pick, this.flattenTarget, this.firstHit]) n.value.dispose?.();
     for (const k of Object.values(this.k)) k.dispose?.();
   }
 }

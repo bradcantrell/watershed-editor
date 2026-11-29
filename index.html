@@ -43,7 +43,11 @@
       <button data-value="depth" title="Colour the water by how deep it is">Depth</button>
       <button data-value="speed" title="Colour the water by how fast it flows">Speed</button>
     </div>
-    <div class="note" id="overlay-note">Purple is shallow or slow, yellow is deep or fast. Depth runs from 1 mm to 10 m, speed from 0 to 3 m/s.</div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="cutfill" title="Colour the ground pink where it was worn away and green where sediment was laid down">Cut / fill</button>
+      <button data-value="soil" title="Colour the ground by how much loose soil covers the rock">Soil</button>
+    </div>
+    <div class="note" id="overlay-note">Purple is shallow, slow or thin, yellow is deep, fast or thick. Depth runs from 1 mm to 10 m, speed from 0 to 3 m/s, soil from 0 to 5 m. Cut / fill shows ground worn away (pink) and laid down (green), from 1 cm to 10 m.</div>
 
     <div class="sect-label">Tools</div>
     <div class="ctrl-toggles tools" data-group="tool">
@@ -118,6 +122,18 @@
       <button data-action="drain" title="Remove all water from the landscape">Drain all</button>
       <button data-action="clearSprings" title="Remove every spring">Remove springs</button>
     </div>
+
+    <div class="sect-label">Erosion</div>
+    <div class="ctrl-toggles" data-group="erosion">
+      <button data-value="on" class="tg-on" title="Running water wears the ground away and lays sediment down">Erosion on</button>
+      <button data-value="off" title="The ground stays as it is">Off</button>
+    </div>
+    <div class="ctrl-row">
+      <label for="morph">Ground speed</label>
+      <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
+      <span class="val" id="morph-val"></span>
+    </div>
+    <div class="note">Fast water picks up loose soil and carries it; slow water drops it. Bare rock wears away far more slowly. Valleys take years to change, so the ground runs faster than the water: the number shows how many years of change you see in a minute. Steep loose slopes slide down until they stand at about 33 degrees.</div>
 
     <div class="sect-label">New landscape</div>
     <div class="ctrl-toggles" data-group="start">

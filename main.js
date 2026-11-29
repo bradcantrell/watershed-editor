@@ -5,6 +5,7 @@
 import { WebGPURenderer } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
+import { Erosion } from './model/erosion.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -34,7 +35,8 @@ async function start() {
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
 
   const view = new TerrainView(renderer, canvas);
-  let terrain = null, water = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, sidebar = null;
+  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT };
 
   // Water settings survive a new landscape.
   const waterSettings = {
@@ -53,11 +55,13 @@ async function start() {
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE } = {}) {
     if (!terrain || terrain.size !== size) {
       const brush = terrain?.brush;
+      erosion?.dispose();
       water?.dispose();
       terrain?.dispose();
       terrain = new Terrain(renderer, size);
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
+      erosion = new Erosion(renderer, terrain, water);
       view.attach(terrain, water);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -66,6 +70,9 @@ async function start() {
     else if (kind === 'generated') await terrain.generate(seed);
     else throw new Error(`unknown landscape "${kind}"`);
     water.reset();
+    erosion.reset();
+    erosion.setEnabled(erosionSettings.on);
+    erosion.setMorphFactor(erosionSettings.morph);
     water.clearSprings();
     state.springMarkers = [];
     view.setSprings([]);
@@ -100,6 +107,12 @@ async function start() {
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
     sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
+    if (erosion) sidebar.showText('morph', `${yearsPerMinute().toPrecision(2)} yr/min`);
+  }
+  // Years of ground change per minute of watching, at the frame rate actually reached.
+  function yearsPerMinute() {
+    const fps = state.frameMs > 0 ? Math.min(1000 / state.frameMs, 240) : 60;
+    return erosion.yearsPerMinute(state.waterRunning ? state.waterSteps * C.WATER_DT_S : 0, fps);
   }
 
   sidebar = new Sidebar(document, {
@@ -110,6 +123,7 @@ async function start() {
       else if (group === 'rain') setRain(v === 'on');
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
       else if (group === 'waterRun') state.waterRunning = v === 'run';
+      else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'start') newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
     },
     onParam: (name, v) => {
@@ -121,10 +135,11 @@ async function start() {
       else if (name === 'evaporation') { waterSettings.evaporation = v; water.setEvaporation(v); }
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
       else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
+      else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
     onAction: (a) => {
-      if (a === 'drain') water.reset();
+      if (a === 'drain') { water.reset(); erosion.reset(); }
       else if (a === 'clearSprings') { water.clearSprings(); state.springMarkers = []; view.setSprings([]); }
     },
     keys: {
@@ -186,17 +201,20 @@ async function start() {
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
   sidebar.setParam('waterSteps', state.waterSteps, false);
+  sidebar.setParam('morph', erosionSettings.morph, false);
   showSpeed();
   setTool('look');
   setView('orbit');
 
   const clock = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = Math.floor(s) % 60; return `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
   function hud() {
+    showSpeed();
     const L = (terrain.extent / 1000).toFixed(0), r = state.readout;
     const lines = [
       `<span class="hv">${terrain.size} x ${terrain.size}</span> cells, ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
+      erosion.enabled ? `ground time <span class="hv">${(water.time * erosion.morphFactor / C.SECONDS_PER_YEAR).toFixed(2)}</span> years (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> years per minute)` : 'erosion off',
     ];
     if (r) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
@@ -227,6 +245,7 @@ async function start() {
     renderer, view, adapterInfo, constants: C,
     get terrain() { return terrain; },
     get water() { return water; },
+    get erosion() { return erosion; },
     get state() { return state; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, frame,
     pause() { state.running = false; },

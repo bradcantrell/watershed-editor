@@ -2,6 +2,8 @@
 
 // Put the water back to its defaults and switch everything off.
 export function quiet(water) {
+  const e = window.watershed?.erosion;
+  if (e && e.water === water) { e.setEnabled(false); e.reset(); }
   water.reset();
   water.clearSprings();
   water.setRain({ on: false, mmPerH: 0 });
@@ -32,6 +34,9 @@ export async function totals(water) {
 export function restore(w) {
   const C = w.constants, water = w.water;
   water.reset();
+  w.erosion.reset();
+  w.erosion.setEnabled(true);
+  w.erosion.setMorphFactor(C.MORPH_FACTOR_DEFAULT);
   water.clearSprings();
   water.setRain({ on: false, mmPerH: C.RAIN_DEFAULT_MM_PER_H });
   water.setRainWhere('everywhere');
