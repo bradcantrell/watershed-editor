@@ -22,7 +22,7 @@ It runs in the browser on the GPU (three.js with WebGPU). It is a sibling of the
 5. Land use (managed and natural), the plant brush, plant starts, season, plant overlays, a vegetation band on the section cut, and guide steps.
 6. The forests' soil need calibrated against NLCD. Scene files keep the plants and are deflated (about 21 MB at 1024). Saved stills match the screen.
 
-**Starting landscapes.** The app opens on hills grown by erosion: seed 2, one watershed draining through the middle of the south edge. Seeds 1 to 4 have such hills; seed 1 drains to every edge. The hills button gives grown hills for seeds 1 to 4 and noise hills for every other seed. The grown hills are stylised, not a reconstruction of a real place (decision 60).
+**Starting landscapes.** The app opens on Doyles River, with its plants from NLCD 2021, in July (decision 61). The hills button gives hills grown by erosion for seeds 1 to 4: the sidebar offers seed 2 first, one watershed draining through the middle of the south edge, and seed 1 drains to every edge. Every other seed gives noise hills. The grown hills are stylised, not a reconstruction of a real place (decision 60).
 
 **Real scenes** (`scenes/`) are cut from the Rivanna River basin in Virginia, using the USGS 3DEP 10 m DEM and NLCD 2021. Doyles River is the main scene and the checks' scene. The others are Moormans River (2048), Buck Mountain, Ivy, Mechums, Moormans North Fork, the North Fork headwaters, Swift Run and a whole-basin overview at 38 m. Doyles, Moormans and the overview have sidebar buttons; open any of them with `index.html?scene=scenes/<name>/scene.json`.
 
@@ -38,7 +38,7 @@ The code is in three layers: `interface/` (sidebar, tools, keys, scenes, guide),
 
 Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (49 checks). `node dev/harness.mjs 48` runs one check.
 
-The checks open the page with `?start=noise`, so they start on the noise generator's hills. Check 48 covers the grown landscape the app opens on. Several checks compare the model against references made offline: Landlab's drainage and SPACE runs on Doyles River, the 10Be erosion rates, and NLCD.
+The checks open the page with `?start=noise`, so they start on the noise generator's hills. Check 48 covers the grown hills and the scene the app opens on. Several checks compare the model against references made offline: Landlab's drainage and SPACE runs on Doyles River, the 10Be erosion rates, and NLCD.
 
 Longer studies and pictures run through the same harness from `dev/analysis/` (for example `node dev/harness.mjs grow --dir=dev/analysis`).
 

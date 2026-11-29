@@ -2,7 +2,8 @@
 // button's path, with relief in the 600-1,000 m range over 10 km, and they drain as shipped
 // (conditioning them again changes nothing: they were conditioned when grown, and grown valleys
 // need almost none). Other seeds still get the noise generator. And the app, opened without
-// ?start=noise, opens on grown seed START_GROWN_SEED (a second tab, so this page is untouched).
+// ?start=noise, opens on Doyles River with its plants from NLCD in July, offering grown seed
+// START_GROWN_SEED under hills (decision 61; a second tab, so this page is untouched).
 export const name = 'grown hills load, have their relief and drain';
 
 const RELIEF_M = [600, 1000];
@@ -13,10 +14,13 @@ export async function run(page) {
   try {
     await opened.goto(page.url().replace(/\?.*$/, ''));
     await opened.waitForFunction(() => window.watershedReady || window.watershedError, null, { timeout: 120000 });
-    start = await opened.evaluate(() => ({ error: window.watershedError ? String(window.watershedError) : null, kind: window.watershed?.state.landscape.kind, title: window.watershed?.state.landscape.title, seed: window.watershed?.sidebar?.param?.('seed'), want: window.watershed?.constants.START_GROWN_SEED }));
+    start = await opened.evaluate(() => { const w = window.watershed; return { error: window.watershedError ? String(window.watershedError) : null, kind: w?.state.landscape.kind, title: w?.state.landscape.title, plantStart: w?.state.plantStart, season: w?.state.seasonDay, seed: w?.sidebar?.param?.('seed'), want: w?.constants.START_GROWN_SEED }; });
   } finally { await opened.close(); }
   if (start.error) throw new Error(`the app did not open: ${start.error}`);
-  if (start.kind !== 'grown' || !start.title.includes(`seed ${start.want}`) || start.seed !== start.want) throw new Error(`the app opened on ${start.kind} "${start.title}", not grown seed ${start.want}`);
+  if (start.kind !== 'scene' || !/doyles/i.test(start.title)) throw new Error(`the app opened on ${start.kind} "${start.title}", not Doyles River`);
+  if (start.plantStart !== 'nlcd') throw new Error(`the app's plants started "${start.plantStart}", not from NLCD`);
+  if (start.season < 181 || start.season > 212) throw new Error(`the app opened on day ${start.season}, not in July`);
+  if (start.seed !== start.want) throw new Error(`the sidebar's seed is ${start.seed}, not ${start.want} (the first grown single watershed)`);
   const result = await page.evaluate(async (RELIEF_M) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const w = window.watershed, C = w.constants;
@@ -40,5 +44,5 @@ export async function run(page) {
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     return out;
   }, RELIEF_M);
-  return { opensOn: start.title, ...result };
+  return { opensOn: `${start.title}, plants ${start.plantStart}, day ${start.season}; hills seed ${start.seed}`, ...result };
 }

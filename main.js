@@ -553,13 +553,14 @@ async function start() {
   }
   window.addEventListener('resize', resize);
 
-  // The app opens on a landscape grown by erosion (decision 60). index.html?scene=scenes/<name>/scene.json
-  // opens an imported scene instead; index.html?start=noise opens the noise generator's hills (the
-  // checks start there, so they measure the generator, not a shipped landscape).
+  // The app opens on Doyles River, its plants from NLCD, in July (decision 61); the hills button then
+  // gives grown seed 2. index.html?scene=scenes/<name>/scene.json opens another scene instead;
+  // index.html?start=noise opens the noise generator's hills (the checks start there, so they
+  // measure the generator, not a shipped landscape).
   const query = new URLSearchParams(location.search), startScene = query.get('scene');
   if (startScene) await newLandscape({ kind: 'scene', scene: startScene });
   else if (query.get('start') === 'noise') { await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
-  else { await newLandscape({ kind: 'grown', seed: C.START_GROWN_SEED }); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
+  else { await newLandscape({ kind: 'scene', scene: SCENES.doyles }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
   resize();
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
