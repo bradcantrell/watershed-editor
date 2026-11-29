@@ -1,6 +1,6 @@
 # Stage 1 plan: terrain, water and erosion
 
-Draft for Brad's approval, 2026-11-29. Nothing is built yet.
+Approved by Brad 2026-11-29 (answers at the end). Nothing is built yet.
 
 ## What stage 1 gives you
 
@@ -22,7 +22,7 @@ A watershed about 10 km across that you can sculpt, rain on and watch erode, see
 
 **Two clocks.** Water needs seconds to minutes; valleys change over years. As in XBeach, a morphological factor speeds up the bed change relative to the water, shown in the interface as "years per minute". The water clock stays real.
 
-**Starting terrain.** A generated landscape (ridges and valleys from noise plus uplift), a flat slab to sculpt from, and a real one from a USGS 10 m elevation model (3DEP). I suggest a small Virginia headwater as the first real site; Brad to pick.
+**Starting terrain.** A generated landscape (ridges and valleys from noise plus uplift), a flat slab to sculpt from, and real terrain from the USGS 10 m elevation model (3DEP). The first real site is the **Rivanna River** (Brad). The whole basin is far larger than 10 km (roughly 2,000 km2), so it comes as two scenes: a Rivanna headwater subwatershed at 10 m as the main scene (candidates measured from the data in part 4 and offered to Brad), and the whole basin at coarser cells as an overview.
 
 ## The view
 
@@ -63,8 +63,9 @@ Each part ends with the checks passing and a report to Brad. Nothing is pushed w
 
 Plants and ecology (stage 2), groundwater beyond simple infiltration, snow, an Unreal render export, and multiplayer or classroom features.
 
-## Questions for Brad
+## Brad's answers (2026-11-29)
 
-1. A name for the project (and the GitHub repo). Public from the start, or private until it works?
-2. Which real watershed should be the first DEM?
-3. Short headless browser checks use little of the GPU. Should they take the full exclusive lease (which stops LM Studio while they run), or may they run without one?
+1. Name: **Watershed Editor**. Repo name `watershed-editor`; private until it works unless Brad says otherwise.
+2. First real watershed: the Rivanna River (see Starting terrain).
+3. Browser checks and frame timing run without a GPU lease. Long or heavy GPU jobs (reference runs, big sweeps, training) still take one.
+4. The earlier Unreal attempt on this machine did not work out well, but its notes may hold useful lessons for the later render step. Read them then; do not build on them now.

@@ -1,4 +1,4 @@
-# Watershed sandbox (working title)
+# Watershed Editor
 
 A 3D sandbox of a small watershed, a few kilometres across, where water, sediment and plants are simulated together. You shape the ground, make it rain, dam and dig channels, and watch the landscape answer: runoff gathers into streams, streams cut and fill, and later stages add vegetation that follows water and disturbance.
 

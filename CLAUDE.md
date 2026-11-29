@@ -1,4 +1,4 @@
-# Watershed sandbox: notes for Claude
+# Watershed Editor: notes for Claude
 
 Read `README.md` and the current stage plan in `docs/` first. Machine-specific rules (where this checkout lives, GPU leases, how to report progress) are in the git-ignored `CLAUDE.local.md`. Tracked files must never name Brad's machines, paths or private repos.
 
