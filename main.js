@@ -52,13 +52,32 @@ async function start() {
     view.setRainMapVisible(waterSettings.rainWhere === 'painted');
   }
 
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE } = {}) {
-    if (!terrain || terrain.size !== size) {
+  // A scene made by tools/rivanna_import.py: scenes/<name>/scene.json and its float32 heights.
+  async function loadScene(url) {
+    const base = new URL(url, location.href);
+    const res = await fetch(base);
+    if (!res.ok) throw new Error(`scene ${url}: ${res.status}`);
+    const meta = await res.json();
+    if (meta.format !== 'watershed-scene/1') throw new Error(`scene ${url}: unknown format "${meta.format}"`);
+    const hr = await fetch(new URL(meta.heights, base));
+    if (!hr.ok) throw new Error(`scene ${url}: heights ${hr.status}`);
+    const heights = new Float32Array(await hr.arrayBuffer());
+    if (heights.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${heights.length} heights for a ${meta.size} grid`);
+    return { meta, heights };
+  }
+
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null } = {}) {
+    let loaded = null, cellSize = C.CELL_SIZE_M;
+    if (kind === 'scene') {
+      loaded = await loadScene(scene);
+      size = loaded.meta.size; cellSize = loaded.meta.cellSize_m;
+    }
+    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
       erosion?.dispose();
       water?.dispose();
       terrain?.dispose();
-      terrain = new Terrain(renderer, size);
+      terrain = new Terrain(renderer, size, cellSize);
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
       erosion = new Erosion(renderer, terrain, water);
@@ -68,6 +87,7 @@ async function start() {
     setWalls({});   // a new landscape starts with every edge open
     if (kind === 'flat') terrain.makeFlat();
     else if (kind === 'generated') await terrain.generate(seed);
+    else if (kind === 'scene') terrain.setHeights(loaded.heights);
     else throw new Error(`unknown landscape "${kind}"`);
     water.reset();
     erosion.reset();
@@ -78,7 +98,7 @@ async function start() {
     state.springMarkers = [];
     view.setSprings([]);
     applyWaterSettings();
-    state.landscape = { kind, seed, size };
+    state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null };
   }
 
   function setTool(t) {
@@ -198,7 +218,10 @@ async function start() {
   }
   window.addEventListener('resize', resize);
 
-  await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE });
+  // index.html?scene=scenes/<name>/scene.json opens an imported scene instead of generated hills.
+  const startScene = new URLSearchParams(location.search).get('scene');
+  if (startScene) await newLandscape({ kind: 'scene', scene: startScene });
+  else await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE });
   resize();
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);

@@ -3,3 +3,9 @@ AGENTS.local.md
 node_modules/
 *.log
 /out/
+.venv/
+/data/raw/
+__pycache__/
+# Scene heights are tracked only for scenes in use (the check scene; the main scene once Brad picks it).
+/scenes/*/heights.f32
+!/scenes/rivanna-doyles/heights.f32

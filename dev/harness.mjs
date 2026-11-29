@@ -3,7 +3,10 @@
 //
 //   npm install                        (once; installs playwright-core)
 //   npx playwright-core install chromium   (once; downloads Playwright's Chromium)
-//   node dev/harness.mjs [name-filter] [--headed] [--gpu=<adapter text>] [--logon-guard=external]
+//   node dev/harness.mjs [name-filter] [--headed] [--gpu=<adapter text>] [--logon-guard=external] [--dir=dev/pictures]
+//
+// --dir runs the modules in another folder of the project the same way (dev/pictures: pictures
+// for reports, not checks).
 //
 // Each check module exports { name, viewport?, run(page) }. run() throws to
 // fail and may return measurements, which are printed and written to
@@ -18,11 +21,13 @@ import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CHECK_DIR = path.join(ROOT, 'dev', 'checks');
 const READY_TIMEOUT_MS = 60000;
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.bin': 'application/octet-stream' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.bin': 'application/octet-stream', '.f32': 'application/octet-stream' };
 
 const args = process.argv.slice(2);
+const dirArg = args.find((a) => a.startsWith('--dir='))?.slice(6);
+const CHECK_DIR = path.resolve(ROOT, dirArg ?? path.join('dev', 'checks'));
+if (!CHECK_DIR.startsWith(ROOT + path.sep)) { console.error(`--dir must be inside the project: ${CHECK_DIR}`); process.exit(1); }
 const headed = args.includes('--headed');
 const filter = args.find((a) => !a.startsWith('--'));
 // --gpu=<text>: fail unless the adapter's description contains this text (e.g. the vendor of the

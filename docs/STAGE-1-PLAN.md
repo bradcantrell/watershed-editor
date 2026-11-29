@@ -48,20 +48,23 @@ Same look and habits as the sediment interfaces: sidebar, key list, tabs, saved 
 - A slope steeper than repose slumps back to it.
 - Saving and opening a scene gives the same state.
 - Frame time at 1024 x 1024 stays under 16 ms on the big GPU. A second timing on a laptop-class GPU tells us what students will see.
-- Reference: the drainage network of a real DEM compared with Landlab's flow routing on the same DEM. Scoring erosion against Landlab's landscape evolution models comes in a later stage, the way the coast was scored against XBeach.
+  Known limit: at 2048 x 2048 a raining frame takes about 17 ms on the big GPU with nothing else running (58 frames/s; 14.6 ms of it is water and erosion with 8 pipes). Accepted for now (Brad 2026-11-29). Later fixes: fewer water steps per frame at 2048 (adaptive), or a tiled flux kernel.
+- Reference: the drainage network of a real DEM compared with Landlab's flow routing on the same DEM; the flood shape at the outlet for a design storm compared with Landlab's OverlandFlow; and the erosion rates calibrated against published 10Be basin-average denudation rates and the spatial pattern of a Landlab SPACE run (part 4, science half; Brad 2026-11-29).
 
 ## Parts
 
 1. Page, vendored three.js, terrain from a height buffer, orbit and plan views, sculpt brushes, harness running in Edge.
 2. Water: rain, pipes, outlet, depth and speed overlays, water checks.
 3. Erosion and deposition, soil and rock, repose slumping, morphological clock, sediment checks.
-4. Dams, channels, springs, section cut, saved scenes, real DEM import, guide, Landlab drainage check.
+4. In two halves (Brad 2026-11-29).
+   - Science (first): Rivanna data (WBD boundary, 3DEP 10 m, importer, headwater candidates for Brad to pick, whole-basin overview scene); Landlab comparisons: drainage network, flood shape for a design storm, and calibrating the erosion rates.
+   - Tools (later): dams, channels, springs, section cut, saved scenes, guide.
 
 Each part ends with the checks passing and a report to Brad. Nothing is pushed without his OK.
 
 ## Not in stage 1
 
-Plants and ecology (stage 2), groundwater beyond simple infiltration, snow, an Unreal render export, and multiplayer or classroom features.
+Plants and ecology (stage 2), groundwater beyond simple infiltration, snow, an Unreal render export, and multiplayer or classroom features. (Scoring erosion against Landlab was listed here for a later stage; it moved into part 4.)
 
 ## Brad's answers (2026-11-29)
 
