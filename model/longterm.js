@@ -251,7 +251,7 @@ export class LongTerm {
   // index. Discharge gets a cold start's sweeps, so it is converged whatever came before.
   route() {
     const N = this.terrain.size;
-    this.renderer.compute([this.k.fillInit, ...this._sweeps(this.k.fill, C.LT_FILL_SWEEPS_PER_CELL * N), this.k.weights, ...this._sweeps(this.k.accQ, C.LT_COLD_SWEEPS_PER_CELL * N)]);
+    this.renderer.compute([this.k.fillInit, ...this._sweeps(this.k.fill, this.fillSweeps ?? C.LT_FILL_SWEEPS_PER_CELL * N), this.k.weights, ...this._sweeps(this.k.accQ, C.LT_COLD_SWEEPS_PER_CELL * N)]);
   }
 
   _step(n) {
@@ -259,7 +259,7 @@ export class LongTerm {
     const dt = this.u.dt.value, sweeps = this.cold ? C.LT_COLD_SWEEPS_PER_CELL * this.terrain.size : warm;
     const b = [];
     for (let s = 0; s < n; s++) {
-      b.push(this.k.fillInit, ...this._sweeps(this.k.fill, C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
+      b.push(this.k.fillInit, ...this._sweeps(this.k.fill, this.fillSweeps ?? C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
     }
     this.renderer.compute(b);
     this.cold = false;

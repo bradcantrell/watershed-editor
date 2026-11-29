@@ -29,6 +29,7 @@ const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'wall', 'chann
 const TOOLS = [...TOOL_KEYS, 'section', 'plants'];
 const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];   // the plant brush's communities, in the model's order
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const GROWN_SEEDS = [1, 2, 3, 4];   // seeds with a landscape grown by erosion in scenes/grown-<seed>/ (decision 60)
 const SCENES = {   // the landscape menu's real places (tools/rivanna_*.py)
   doyles: 'scenes/rivanna-doyles/scene.json',
   moormans: 'scenes/rivanna-moormans/scene.json',
@@ -132,7 +133,10 @@ async function start() {
   // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
-    if (kind === 'scene') { loaded = await loadScene(scene); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
+    // Grown hills: landscapes grown by erosion offline (dev/analysis/grow-landscapes.mjs), shipped for
+    // the seeds in GROWN_SEEDS (decision 60); loaded like a real scene.
+    if (kind === 'grown') { if (!GROWN_SEEDS.includes(seed)) throw new Error(`no grown landscape for seed ${seed}`); scene = `scenes/grown-${seed}/scene.json`; }
+    if (kind === 'scene' || kind === 'grown') { loaded = await loadScene(scene); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
@@ -157,7 +161,7 @@ async function start() {
     let range = null;
     if (kind === 'flat') { terrain.makeFlat(); range = [C.FLAT_SLAB_HEIGHT_M, C.FLAT_SLAB_HEIGHT_M]; }
     else if (kind === 'generated') { await terrain.generate(seed); await ageTerrain(ageYears); }
-    else if (kind === 'scene') { terrain.setHeights(loaded.heights); range = loaded.meta.heightRange_m; }
+    else if (kind === 'scene' || kind === 'grown') { terrain.setHeights(loaded.heights); range = loaded.meta.heightRange_m; if (loaded.meta.walls) setWalls(loaded.meta.walls); }
     else if (kind === 'heights') terrain.setHeights(data.heights);
     else throw new Error(`unknown landscape "${kind}"`);
     if (!range) { const h = await terrain.readHeights(); let lo = Infinity, hi = -Infinity; for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; } range = [lo, hi]; }
@@ -401,7 +405,10 @@ async function start() {
       else if (group === 'plantKind') { state.plantKind = v; state.plantBrush = 'plant'; sidebar.show('plantBrush', 'plant'); if (state.tool !== 'plants') setTool('plants'); }
       else if (group === 'plantStart') startPlants(v).catch((e) => { sidebar.showFatal(String(e.message || e)); });
       else if (group === 'start') {
-        const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: v, seed: Math.max(0, Math.floor(sidebar.param('seed') || 0)), size: sidebar.param('grid') });
+        const seed = Math.max(0, Math.floor(sidebar.param('seed') || 0)), size = sidebar.param('grid');
+        // Hills: the landscape grown by erosion for this seed if there is one (at its 1024 grid), else noise hills.
+        const grown = v === 'generated' && GROWN_SEEDS.includes(seed) && size === C.DEFAULT_GRID_SIZE;
+        const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: grown ? 'grown' : v, seed, size });
         p.catch((e) => sidebar.showFatal(String(e.message || e)));
       }
     },
@@ -546,10 +553,13 @@ async function start() {
   }
   window.addEventListener('resize', resize);
 
-  // index.html?scene=scenes/<name>/scene.json opens an imported scene instead of generated hills.
-  const startScene = new URLSearchParams(location.search).get('scene');
+  // The app opens on a landscape grown by erosion (decision 60). index.html?scene=scenes/<name>/scene.json
+  // opens an imported scene instead; index.html?start=noise opens the noise generator's hills (the
+  // checks start there, so they measure the generator, not a shipped landscape).
+  const query = new URLSearchParams(location.search), startScene = query.get('scene');
   if (startScene) await newLandscape({ kind: 'scene', scene: startScene });
-  else await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE });
+  else if (query.get('start') === 'noise') { await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
+  else { await newLandscape({ kind: 'grown', seed: C.START_GROWN_SEED }); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
   resize();
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);

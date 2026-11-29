@@ -23,7 +23,8 @@ export const GEN_FILL_DEPRESSIONS = true;    // make every cell drain to an open
 // 24-28 basins over 1 ha stay as lakes (fill alone left 93-108); length hardly matters (50-200).
 export const BREACH_MAX_DEPTH_M = 10;        // m; deepest cut allowed along a breach path; chosen
 export const BREACH_MAX_LENGTH_CELLS = 100;  // cells (1 km at 10 m); longest breach path; chosen
-export const DEFAULT_SEED = 1;               // chosen
+export const DEFAULT_SEED = 1;               // chosen; the noise generator's seed when a page opens with ?start=noise (the checks)
+export const START_GROWN_SEED = 2;           // the grown landscape the app opens on: the first one draining through a single outlet (decision 60); chosen
 
 // Height range the picker searches (m). Chosen generously; terrain outside
 // this range cannot be picked with the mouse.

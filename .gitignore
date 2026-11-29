@@ -12,3 +12,5 @@ __pycache__/
 # Land cover (NLCD) likewise: tracked for the check scene, rebuilt with tools/rivanna_nlcd.py for the rest.
 /scenes/*/landcover.u8
 !/scenes/rivanna-doyles/landcover.u8
+# Hills grown by erosion (decision 60): four seeds shipped; rebuild others with dev/analysis/grow-landscapes.mjs.
+!/scenes/grown-*/heights.f32

@@ -1,0 +1,24 @@
+{
+  "format": "watershed-scene/1",
+  "name": "grown-1",
+  "title": "hills, seed 1 (grown by erosion)",
+  "size": 1024,
+  "cellSize_m": 10,
+  "heights": "heights.f32",
+  "heightsFormat": "float32 little-endian, row-major, row 0 north, column 0 west",
+  "heightRange_m": [
+    100.95475769042969,
+    900.610107421875
+  ],
+  "source": "grown by erosion from seeded noise (dev/analysis/grow-landscapes.mjs): uplift 0.004 m/yr, K 0.000125, surface diffusion 0.5 m^2/yr; a stylised steady-state landscape, not a reconstruction of a real place (decision 60)",
+  "log": [
+    "stage 1: 256 x 256 at 40 m, 599,994 yr, relief 620 m",
+    "stage 2: 512 x 512 at 20 m, 99,999 yr, relief 739 m",
+    "stage 3: 1024 x 1024 at 10 m, 25,002 yr, relief 800 m",
+    "conditioning changed 2168 cells (0.207 %): 2063 cut (deepest 9.98 m), 105 filled (deepest 11.31 m)",
+    "despiked 14 cells (0.001 %) in 2 passes, largest drop 115 m",
+    "conditioning then changed 4 cells (0.000 %): 1 cut (deepest 8.88 m), 3 filled (deepest 6.37 m)",
+    "shipped relief 800 m"
+  ],
+  "finished": "dev/analysis/finish-grown.mjs: despiked, scaled (single watersheds), conditioned"
+}

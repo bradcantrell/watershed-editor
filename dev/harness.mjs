@@ -73,7 +73,7 @@ async function openPage(context, base, viewport) {
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   const warnings = [];   // reported only if the page fails to start
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console error: ${m.text()}`); else if (m.type() === 'warning') warnings.push(`console warning: ${m.text().slice(0, 300)}`); });
-  await page.goto(`${base}/index.html`);
+  await page.goto(`${base}/index.html?start=noise`);   // the checks start on the noise generator's hills (the app itself opens on a grown landscape; check 48 covers that)
   try {
     await page.waitForFunction(() => window.watershedReady || window.watershedError, null, { timeout: READY_TIMEOUT_MS });
   } catch (e) {
