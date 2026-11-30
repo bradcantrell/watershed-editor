@@ -8,7 +8,6 @@ M (a part-day), L (a part of its own).
 |---|------|------------|---------------|--------|
 | 5 | Check 42's canopy-against-ground match: 12.1 levels on the generated hills (limit 15) after weighting the crown pick by height (it reached 15.4 when the cove evergreens changed). | check 42 report | Recalibrate `CROWN_GAIN` / `CANOPY_SHADE` against more views and scenes. | S |
 | 6 | Grown hills (low priority): regrow the seeds without the despike, about 1 h a seed under the GPU lease. The needles' cause is fixed (decision 68); the shipped seeds' despike touches 0.001-0.014 % of cells, so this is cosmetic (lumps under 30 m along the trunks). | decision 68, check 58 | `dev/analysis/grow-landscapes.mjs` and `finish-grown.mjs` without the despike (the spike guard stays as a tripwire); ship if clearly better. | M (needs the GPU lease) |
-| 23 | While the page rests, the water clock stops, so ponds left after rain stop soaking in until something wakes it, and the water look's speed streaks stand still. | decision 63 | Accept, or wake for a moment every few minutes while water remains. | S |
 | 29 | At 2048 the water runs at about 69 % of its usual speed (11 of 16 steps a frame) to hold 60 frames/s; one step costs 1.15 ms there, memory-bound. | decision 69, check 59 | A tiled shared-memory flux and depth kernel (perhaps a quarter less), or ping-pong flow buffers instead of copying them each step. | M |
 | 7 | Speed streaks: they drift along the flow at its speed in the "water" look, but not in the "depth" overlay; the stage 1 plan pairs them ("coloured by depth, with speed shown as streaks"). | `view/terrainView.js` (streaks), stage 1 plan | Add the same streaks over the depth colours. | S |
 | 11 | Plant cover is close to all-or-nothing per cell (competition picks one community), so stands have crisp edges. | close-ups (cove clusters) | A little coexistence in the cover model (niche overlap), or accept as a model choice. | M |
@@ -18,6 +17,8 @@ M (a part-day), L (a part of its own).
 | 17 | The model against NLCD (check 44): after part 6's calibration (decision 59) it agrees with NLCD on about 96 % of natural ground on Doyles and 95 % on Moormans (held out), but kappa stays near 0: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 %) are not placed where NLCD has them. | check 44, decision 59 | Places that stay open naturally (balds, rock outcrops, beaver meadows) need processes the model lacks (fire, grazing history, very thin soil over rock); revisit if a later stage adds them. | M |
 
 ## Done
+
+- Ponds while resting (was 23): resting is a pause of the model, documented and said in the readout, since a catch-up could not be exact when water still recedes; decision 74, check 49.
 
 - Saved scenes on phones (was 26): a scene saved on a bigger grid opens averaged down to the device's, totals kept, with a one-line notice; decision 73, check 62.
 

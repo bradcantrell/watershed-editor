@@ -657,3 +657,15 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a warning and opening at 1024 anyway (memory on a phone); refusing to open.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `openScene` and `showNotice` in `main.js`; `downsampleChannels` in `model/resample.js`; check 62.
+
+### 74. Resting is a pause of the model (open item 23)
+- **Decision:** while the page rests (decision 63), the model's clocks wait with the drawing. So ponds left after rain do not soak in or evaporate until something wakes the page, and the water look's streaks stand still. This is documented, not caught up. The readout says so: "resting, the water has settled so nothing is drawn and the water clock waits until something changes".
+- **Why not a catch-up on wake:**
+  - The page rests either when the water is still or when it is only receding slowly (under 0.5 % of the stored water a second). In the receding case the water would have kept flowing, so a single batched step of infiltration and evaporation for the elapsed time would not be exact.
+  - The elapsed time is also large in water time: at the default 240x, ten minutes of rest is 40 hours of water. A catch-up would jump the clock and drain the ponds in one frame.
+  - Running that time for real is hundreds of thousands of water steps.
+  - Since the clock waits with everything else, the model stays consistent and its ledgers close. Nothing happens to the water unseen.
+- **Check 49:** also asserts that the water clock does not move while resting.
+- **Alternatives:** the infiltration-only catch-up (exact only for still water, and a jump); waking for a moment every few minutes while water remains (power spent on an unwatched page).
+- **Who:** Claude (hub) asked for the catch-up if exact; Claude (build).
+- **Revisit:** `rest` and `hud` in `main.js`; check 49.

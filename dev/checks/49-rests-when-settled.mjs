@@ -28,13 +28,15 @@ export async function run(page) {
     }
     return Date.now() - t0;
   };
-  const counts = () => page.evaluate(() => ({ submits: window.watershed.renderer.backend.device.queue.__submits, ticks: window.watershed.activity.ticks }));
+  const counts = () => page.evaluate(() => ({ submits: window.watershed.renderer.backend.device.queue.__submits, ticks: window.watershed.activity.ticks, waterTime: window.watershed.water.time }));
 
   const settleDryMs = await waitRest('dry');
   const a = await counts();
   await page.waitForTimeout(QUIET_MS);
   const b = await counts();
   if (b.submits !== a.submits || b.ticks !== a.ticks) throw new Error(`settled, but ${b.submits - a.submits} GPU submits and ${b.ticks - a.ticks} frames in ${QUIET_MS / 1000} s`);
+  // Resting is a pause of the model (decision 74): its water clock waits too, so nothing happens to the water unseen.
+  if (b.waterTime !== a.waterTime) throw new Error(`the water clock ran ${(b.waterTime - a.waterTime).toFixed(1)} s while resting`);
 
   // A camera drag: frames again, the simulation still at rest.
   await page.mouse.move(box.x, box.y); await page.mouse.down(); await page.mouse.move(box.x + 80, box.y + 10, { steps: 8 }); await page.mouse.up();

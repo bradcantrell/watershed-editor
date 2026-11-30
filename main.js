@@ -921,7 +921,7 @@ async function start() {
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
     const power = `power <span class="hv">${state.power}</span>${terrain.size < (state.landscape.downsampled?.from ?? state.landscape.askedSize ?? terrain.size) ? ' (coarser cells)' : ''}${state.stepsCap !== null && stepsNow() < stepsWanted() ? `, water slowed to ${stepsNow()} steps a frame` : ''}`;
     lines.push(state.sim.asleep && state.waterRunning
-      ? `resting, the water has settled so nothing is drawn until something changes &middot; ${power}`
+      ? `resting, the water has settled so nothing is drawn and the water clock waits until something changes &middot; ${power}`
       : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
