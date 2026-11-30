@@ -59,6 +59,7 @@ export class Terrain {
       raise: uniform(0),             // m added at the brush centre this step
       relax: uniform(0),             // fraction (0..1) of the way to the smoothed / target height at the centre
       soilStart: uniform(C.SOIL_DEFAULT_THICKNESS_M),
+      soilSteady: uniform(0),        // 1: a production steady state (soilStart everywhere, none on slopes steeper than soil can stand); 0: thinning linearly to none at the angle of repose
       lineMode: uniform(0),          // 1 wall, -1 channel
       lineHeight: uniform(C.LINE_DEFAULT_HEIGHT_M),
       lineDepth: uniform(C.LINE_DEFAULT_DEPTH_M),
@@ -146,8 +147,9 @@ export class Terrain {
       const hx = H.element(this._idx(x.add(1), y)).sub(H.element(this._idx(x.sub(1), y))).div(2 * dx);
       const hz = H.element(this._idx(x, y.add(1))).sub(H.element(this._idx(x, y.sub(1)))).div(2 * dx);
       const slope = hx.mul(hx).add(hz.mul(hz)).sqrt();
-      const thin = C.SOIL_THINS_WITH_SLOPE ? max(float(1).sub(slope.div(tanRepose)), 0) : float(1);
-      T.element(i).assign(u.soilStart.mul(thin));
+      const linear = C.SOIL_THINS_WITH_SLOPE ? max(float(1).sub(slope.div(tanRepose)), 0) : float(1);
+      const mantled = float(C.SOIL_MANTLED_MAX_GRADIENT).sub(slope).div(C.SOIL_MANTLED_TAPER * C.SOIL_MANTLED_MAX_GRADIENT).clamp(0, 1);
+      T.element(i).assign(u.soilStart.mul(u.soilSteady.greaterThan(0.5).select(mantled, linear)));
     });
     this.k.touchSoil = Fn(() => { S.element(0).assign(T.element(0)); })().compute(1);
     this.k.touchChange = Fn(() => { S.element(0).assign(Z.element(0)); })().compute(1);
@@ -412,6 +414,14 @@ export class Terrain {
   }
   async readFlattenTarget() {
     return new Float32Array(await this.renderer.getArrayBufferAsync(this.flattenTarget.value))[0];
+  }
+  // How new ground gets its soil: null for the default (SOIL_DEFAULT_THICKNESS_M, thinning with
+  // slope), or { rule: 'steady-state', thickness_m } (decision 66). Used by the next new ground.
+  setSoilStart(start = null) {
+    const steady = start?.rule === 'steady-state';
+    if (start && !steady) throw new Error(`Terrain.setSoilStart: unknown rule "${start.rule}"`);
+    this.u.soilSteady.value = steady ? 1 : 0;
+    this.u.soilStart.value = steady ? (start.thickness_m ?? C.SOIL_STEADY_THICKNESS_M) : C.SOIL_DEFAULT_THICKNESS_M;
   }
   // Upload heights from the CPU (scenes, checks).
   setHeights(array) {

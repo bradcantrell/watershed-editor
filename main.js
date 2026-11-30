@@ -210,6 +210,7 @@ async function start() {
     }
     setWalls({});   // a new landscape starts with every edge open
     let range = null;
+    terrain.setSoilStart(loaded?.meta?.soilStart ?? null);   // a scene may say how its soil starts (decision 66)
     if (kind === 'flat') { terrain.makeFlat(); range = [C.FLAT_SLAB_HEIGHT_M, C.FLAT_SLAB_HEIGHT_M]; }
     else if (kind === 'generated') { await terrain.generate(seed); await ageTerrain(ageYears); }
     else if (kind === 'scene' || kind === 'grown') { terrain.setHeights(loaded.heights); range = loaded.meta.heightRange_m; if (loaded.meta.walls) setWalls(loaded.meta.walls); }

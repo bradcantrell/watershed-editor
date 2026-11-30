@@ -61,6 +61,6 @@ for (const seed of seeds) {
 
   fs.mkdirSync(dst, { recursive: true });
   fs.writeFileSync(path.join(dst, 'heights.f32'), Buffer.from(h.buffer));
-  fs.writeFileSync(path.join(dst, 'scene.json'), JSON.stringify({ ...meta, heightRange_m: [lo, hi], log, finished: 'dev/analysis/finish-grown.mjs: despiked, scaled (single watersheds), conditioned' }, null, 2) + '\n');
+  fs.writeFileSync(path.join(dst, 'scene.json'), JSON.stringify({ ...meta, heightRange_m: [lo, hi], soilStart: { rule: 'steady-state', thickness_m: 1.02, why: 'soil production P0 exp(-h/h*) against Blue Ridge erosion, h = h* ln(P0/E) (Heimsath et al. 1997, Duxbury et al. 2015); none on slopes steeper than soil-mantled slopes stand (Roering et al. 1999); decision 66' }, log, finished: 'dev/analysis/finish-grown.mjs: despiked, scaled (single watersheds), conditioned' }, null, 2) + '\n');
   console.log(`seed ${seed}: ${log.slice(-4).join('; ')}`);
 }

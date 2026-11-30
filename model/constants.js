@@ -91,6 +91,17 @@ export const SOIL_DEFAULT_THICKNESS_M = 2;        // m; chosen, loose soil over 
 // falls with soil depth, so steep, fast-eroding slopes keep thin soil) and Pelletier and Rasmussen 2009 (Water Resources
 // Research 45, W09417, soil thickness mapped from slope and curvature); the linear form is chosen.
 export const SOIL_THINS_WITH_SLOPE = true;
+// Soil from a production steady state (decision 66, for the hills grown by erosion): soil is made
+// from rock at P = P0 exp(-h / h*) (Heimsath et al. 1997, Nature 388, Tennessee Valley) and, on a
+// landscape in steady state, lowers at the rate the ground erodes, E, so h = h* ln(P0 / E) the same
+// everywhere. Soil-mantled slopes stand up to the critical gradient of nonlinear creep (Roering et
+// al. 1999, Water Resources Research 35); soil thins to none over the last fifth below it.
+export const SOIL_PRODUCTION_MAX_M_PER_YR = 77e-6;   // m/yr, P0 = 77 m/Myr on bare rock (Heimsath et al. 1997)
+export const SOIL_PRODUCTION_DEPTH_M = 0.5;          // m, h*: production falls by e every 0.5 m of soil (Heimsath et al. 1997, 0.020 per cm)
+export const SOIL_STEADY_EROSION_M_PER_YR = 10e-6;   // m/yr; the Virginia Blue Ridge, 3.0-16 m/Myr by 10Be (Duxbury et al. 2015), 10.06 m/Myr in our SPACE fit (LT_K_BR); the grown hills stand for hills like these, so their stylised uplift (time compressed) is not used
+export const SOIL_STEADY_THICKNESS_M = SOIL_PRODUCTION_DEPTH_M * Math.log(SOIL_PRODUCTION_MAX_M_PER_YR / SOIL_STEADY_EROSION_M_PER_YR);   // m; about 1.02
+export const SOIL_MANTLED_MAX_GRADIENT = 1.25;       // tan, Sc (about 51 degrees); Roering et al. 1999, Oregon Coast Range
+export const SOIL_MANTLED_TAPER = 0.2;               // share of Sc below it over which soil thins to none; chosen
 export const CAPACITY_COEFF_S_PER_M = 0.5;        // s/m; chosen: capacity concentration = coeff x speed x sin(slope), 1 % at 1 m/s on a 2 % slope
 export const CAPACITY_MAX_CONCENTRATION = 0.2;    // volume fraction; chosen, about where water turns into a hyperconcentrated flow (Pierson 2005)
 export const CAPACITY_MIN_SIN_SLOPE = 0.001;      // chosen; flat water still carries a little (Stava et al. 2008 use a minimum tilt)

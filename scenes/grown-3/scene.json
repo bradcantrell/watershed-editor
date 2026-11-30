@@ -12,6 +12,11 @@
   "outlet": "the middle 25 % of the south edge",
   "heights": "heights.f32",
   "heightsFormat": "float32 little-endian, row-major, row 0 north, column 0 west",
+  "soilStart": {
+    "rule": "steady-state",
+    "thickness_m": 1.02,
+    "why": "soil production P0 exp(-h/h*) against Blue Ridge erosion, h = h* ln(P0/E) (Heimsath et al. 1997, Duxbury et al. 2015); none on slopes steeper than soil-mantled slopes stand (Roering et al. 1999); decision 66"
+  },
   "heightRange_m": [
     101.85542297363281,
     1003.5615844726562

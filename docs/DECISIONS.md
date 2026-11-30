@@ -529,3 +529,21 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** heavier rain for the first seconds (changes the physics the readout reports); a first rain on every page load instead of per landscape; pointing the landscape step at the top bar's landscape menu instead of the drawer.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `guideDrawer` and `stepsWanted` in `main.js`; `html.compact.guide-drawer` in `interface/style.css`; checks 55, 56.
+
+### 66. Grown hills start with steady-state soil (open item 21)
+- **Decision:** the hills grown by erosion start with soil from a production steady state, not the default rule. On a landscape in steady state, soil is made from rock at P = P0 exp(-h / h*) (Heimsath et al. 1997, P0 = 77 m/Myr, h* = 0.5 m) and lowers at the rate the ground erodes, E. So h = h* ln(P0 / E), the same everywhere.
+  - E = 10 m/Myr, the Virginia Blue Ridge's 10Be range (3.0-16 m/Myr, Duxbury et al. 2015) and our SPACE fit (10.06 m/Myr). That gives h = 1.02 m.
+  - The grown hills' own uplift (4 mm/yr, time compressed to grow them) is not used. At that rate P0 is far below E and no soil would stand.
+  - Soil-mantled slopes stand up to the critical gradient of nonlinear creep, Sc = 1.25 (Roering et al. 1999). Soil thins to none over the last fifth below it (chosen).
+  - The scene file says so (`soilStart: { rule: 'steady-state', thickness_m: 1.02 }`), written by `dev/analysis/finish-grown.mjs`. `Terrain.setSoilStart` applies it to the next new ground. Every other landscape keeps the default rule (2 m thinning linearly to none at the 33 degree angle of repose), so Doyles and the checks calibrated on it are unchanged.
+- **Why:** the grown hills are much steeper than Doyles River: median slope 0.52-0.76 against 0.27, and 90th percentile 0.70-0.97 against 0.50. Under the default rule, 24-76 % of their cells had under 10 cm of soil. Plants grow on nothing there (`ECO_SOIL_PLANTS_M`), so 22-74 % of the ground was bare, the tan patches on sun-facing slopes.
+- **Result:**
+  - Bare ground is 0.8-0.9 % on seeds 2-4 and 2.7 % on seed 1, the steepest; Doyles has 0.9 %.
+  - On seeds 2-4 the cover is 25 % cove, 71 % oak-pine and 2 % streamside woods. Doyles has 19 % cove, 64 % oak-pine and 13 % meadow, but its meadow is NLCD's pasture; the grown hills start from suitability, which has no fields.
+  - Check 57.
+- **Alternatives:**
+  - A uniform 1 m (the same number without the reason).
+  - Soil from slope and curvature (Pelletier and Rasmussen 2009).
+  - Lowering the grown hills' relief until the default rule works. That is item 6's regrowing; the steepness itself stays.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `SOIL_STEADY_*` and `SOIL_MANTLED_*` in `model/constants.js`; `setSoilStart` and `resetGround` in `model/terrain.js`; check 57.
