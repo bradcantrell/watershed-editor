@@ -766,3 +766,26 @@ while building inside an approved step and reported afterwards.
 - **Alternative:** flows as fixed-point integers. That would need atomics or an integer depth buffer, and a scale that fits both a thin film and a deep pool.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `makeDepth`, `readDepthExact` in `model/water.js`; checks 11, 17, 40, 63, 64.
+
+### 80. Water under the ground in TOPMODEL's deficit form (amends decision 78)
+- **Cause:** decision 78's layer was bounded by the 1 m soil, with K0 = 63 mm/h from soil cores and f = 0.25 m. Its transmissivity when saturated, about 4.4e-6 m²/s, cannot carry Blue Ridge recharge. After two years at 180 mm/yr on the generated hills, 34 % of cells were saturated to the surface and the rest nearly so. The basins' areal transmissivity from recession analysis is about 2.5e-4 m²/s, roughly 60 times more (WSP 2457). Base flow here comes from the regolith and fractured rock below the soil, which the soil-bounded layer left out.
+- **Decision:** TOPMODEL's own saturated zone (Beven and Kirkby 1979). The state is each cell's storage deficit d (m of water, 0 when saturated to the surface, unbounded below). Its transmissivity is T = T0 exp(-d / m).
+  - It moves as before: a kinematic wave, eight directions, Quinn's contour lengths, a compensated ledger.
+  - Recharge fills the deficit. Where it would go below 0, the rest comes out of the ground.
+  - The deficit is a compensated pair, as the depth is (decision 79), so the float32 deficit (tens of mm) keeps the small recharge added to it. Without the pair the balance was off by 1.3e-5.
+  - Sub-steps keep Courant 0.5 at the steepest soil-mantled slope (95 s at 10 m). On steeper cells (cliffs) the transmissivity is held to the same Courant number, so the step is stable anywhere.
+  - The deficit is exposed as `deficitNode()` and `deficitReadOnly()` (vec2, .x the deficit) for the plants' wetness (part 4) and an overlay.
+- **Constants:**
+  - T0 = 230 ft²/d, 2.47e-4 m²/s: the median areal transmissivity of the 17 Blue Ridge basins (range 100-810; Nelms, Harlow and Hayes 1997, USGS WSP 2457, table 2, p. 21). The report estimates it from effective recharge, riparian ET, the ground-water gradient and stream length (Olmsted and Hely 1962; eq. 2, p. 22).
+  - m = 5.9 mm, fitted on White Oak Run near Grottoes (USGS 01628060, 5.05 km², in the Moormans scene; the catchment of TOPMODEL's first calibration, Hornberger et al. 1985). In a TOPMODEL recession, 1/q rises linearly in time at 1/m. The value is the median of 127 dormant-season (Nov-Apr) recessions in 1979-96 (IQR 3.7-9.1 mm).
+  - The growing season gives 1.8 mm. Evapotranspiration steepens summer recessions, so they are not used.
+  - NF Moormans near White Hall (02031500) gives 10.4 mm (IQR 7.0-13.9), 1.8 times White Oak Run's. It is held out: part 3 runs the model there with m = 5.9 mm and reports the recession and BFI error, without averaging the two values.
+  - Part 3 also tries the power-law transmissivity, T = T0 (1 - d / m)^n (Ambroise, Beven and Freer 1996), whose recession goes as q^(2 - 1/n), fitted on White Oak Run and tested on NF Moormans. Its m is tied to the basin's largest base flow, so it has to be fitted by running the model on the basin, not from the gauge alone. The exponential form stays the default unless the power form clearly does better on the held-out gauge.
+- **A caveat for Brad:** pooled over both gauges' recessions, -dq/dt goes as q^1.14 (Brutsaert and Nieber 1977). TOPMODEL's exponential transmissivity predicts q^2. The recessions look nearer a linear store than TOPMODEL's form. Run by run, 1/q fits as well as ln q (median R² 0.97 to 0.99). Part 3's recession test will show whether this matters for the streams.
+- **Result:**
+  - Check 66 (hills, 2 mm/h for half a day, then 2.5 days without, leakage on for the test): the balance closes to 7.8e-8 of the recharge.
+  - Check 67 (a 5 km plane at gradient 0.05, recharge 130 mm/yr, saturated below 3 km): the deficit matches -m ln(R x / (T0 G)) to under 0.001 % of m, and the outflow and return flow to within 0.001 %.
+  - One year at 180 mm/yr on the generated hills: 6.2 % of cells saturated, along the streams and on the filled flats, with a median deficit of 24 mm.
+- **Alternative:** keep decision 78's soil-bounded layer with K0 about 66 times the soil cores' (lateral macropore flow). It is cruder, and no source gives that factor.
+- **Who:** Brad (scope); Claude (hub) chose the deficit form under his delegation; Claude (build).
+- **Revisit:** `model/subsurface.js`; `SUB_*` in `model/constants.js`; checks 66, 67.

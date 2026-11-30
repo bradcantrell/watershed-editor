@@ -335,10 +335,11 @@ export const ECO_BRUSH_RATE = 6;                 // per s at full strength: how 
 export const ECO_BRUSH_LANDUSE_AT = 0.3;         // brush weight above which the brush sets the land use; chosen
 
 
-// Water moving under the ground (open item 13; model/subsurface.js, decision 78).
-export const SUB_KSAT0_M_PER_S = 63e-3 / 3600;     // m/s, saturated conductivity at the surface: 63 mm/h, forest soils of the southern Blue Ridge, 0-25 cm (Price, Jackson and Parker 2010, J. Hydrology 383; as ECO_KSAT_MM_PER_H)
-export const SUB_DRAINABLE_POROSITY = 0.04;        // m^3/m^3, water given up as the water table falls: regolith specific yield 0.01-0.08 (25th-75th percentiles of 21 values, Swain, Mesko and Hollyday 2004, USGS PP 1422-A, p. 7, after Rutledge and Mesko 1996); the middle, chosen
-export const SUB_DECAY_M = 0.25;                   // m, depth over which the conductivity falls by e: TOPMODEL's m over the drainable porosity, 10 mm / 0.04 (m = 10 mm, range 5-100, Wolock 1993, USGS WRI 93-4124, table 3; not a Blue Ridge calibration); chosen, to be tested against the gauges' recession (part 3)
-export const SUB_LEAK_MM_PER_DAY = 0;              // mm/day, leakage from the saturated soil to the bedrock below, lost to the model; none: the regolith's drainage is what returns as base flow (Nelms, Harlow and Hayes 1997, USGS WSP 2457: effective recharge 161-230 mm/yr in Blue Ridge basins); kept for designs that lose water downward; chosen
-export const SUB_MAX_SLOPE = 1.25;                 // tan, steepest soil-mantled slope (SOIL_MANTLED_MAX_GRADIENT): the fastest the wave can run, for the step limit
+// Water moving under the ground (open item 13; model/subsurface.js; decisions 78, 80): TOPMODEL's
+// saturated zone, T = T0 exp(-d / m), with d the storage deficit.
+export const SUB_T0_M2_PER_S = 230 * 0.3048 ** 2 / 86400;   // m^2/s, transmissivity when saturated to the surface: 230 ft^2/d, the median areal transmissivity of 17 Blue Ridge basins in Virginia (range 100-810; Nelms, Harlow and Hayes 1997, USGS WSP 2457, table 2, p. 21; Mechums 270, Buck Mountain Creek 290, appendix 3)
+export const SUB_M_M = 0.0059;                     // m, TOPMODEL's m: the deficit over which T falls by e. Fitted on White Oak Run near Grottoes (USGS 01628060, 5.05 km^2, inside the Moormans scene; TOPMODEL's own first catchment, Hornberger et al. 1985): in a recession 1/q rises linearly at 1/m (Beven and Kirkby 1979); median of 127 dormant-season (Nov-Apr) recessions 1979-96, IQR 3.7-9.1 mm. Held out: NF Moormans near White Hall (02031500), 10.4 mm (part 3)
+export const SUB_START_DEFICIT_M = 0.05;           // m, every cell's deficit after a reset; chosen (part 2 starts from TOPMODEL's steady state instead)
+export const SUB_LEAK_MM_PER_DAY = 0;              // mm/day, leakage to deeper rock, lost to the model; none: in Blue Ridge basins the regolith's drainage is what returns as base flow (Nelms, Harlow and Hayes 1997, USGS WSP 2457: effective recharge 161-230 mm/yr); kept for designs that lose water downward; chosen
+export const SUB_MAX_SLOPE = 1.25;                 // tan, steepest soil-mantled slope (SOIL_MANTLED_MAX_GRADIENT): sets the sub-step; steeper cells are held to the same Courant number
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)
