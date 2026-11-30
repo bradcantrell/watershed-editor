@@ -3,26 +3,32 @@
 // waking the simulation; rain wakes the simulation, and once drained it rests again. GPU work is
 // counted at the queue (every submit), frames at the page's own frame counter. The page runs its
 // own loop here (the harness pauses it for the other checks) and is paused again at the end.
+// These run with the water under the ground stilled (a deep deficit, so nothing seeps out). Then,
+// with base flow only (the ground at its steady state, no rain, decision 81), the streams fed from
+// the ground fill and the page rests once the water on the land changes only slowly (receding).
 export const name = 'the page rests when settled and wakes on input';
 
 const QUIET_MS = 2000;   // ms the settled page must stay silent; the hub's limit
 const SETTLE_LIMIT_MS = 6000;   // ms allowed to reach rest; chosen (two readouts and a speed test)
+const BASEFLOW_LIMIT_MS = 180000;   // ms allowed to reach rest on base flow alone; chosen (the streams fill from nothing over hours of water time)
+const STILL_DEFICIT_M = 1;      // m: the ground far below saturation, so nothing seeps out; chosen
 
 export async function run(page) {
-  const box = await page.evaluate(async () => {
+  const box = await page.evaluate(async (P) => {
     const w = window.watershed, q = w.renderer.backend.device.queue;
     if (!q.__counted) { const submit = q.submit.bind(q); q.__submits = 0; q.submit = (b) => { q.__submits++; return submit(b); }; q.__counted = true; }
     w.resume();   // the harness pauses the page (checks drive frames); this check needs the page's own loop
+    w.subsurface.reset(P.STILL_DEFICIT_M);
     w.setRain(false); w.water.reset(); w.wakeSim();
     const r = w.renderer.domElement.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  });
-  const waitRest = async (what) => {
+  }, { STILL_DEFICIT_M });
+  const waitRest = async (what, limit = SETTLE_LIMIT_MS) => {
     const t0 = Date.now();
     while (!(await page.evaluate(() => window.watershed.activity.resting && window.watershed.state.sim.asleep))) {
-      if (Date.now() - t0 > SETTLE_LIMIT_MS) {
+      if (Date.now() - t0 > limit) {
         const s = await page.evaluate(() => { const w = window.watershed; return { resting: w.activity.resting, hidden: w.activity.hidden, offscreen: w.activity.offscreen, background: w.activity.background, ticks: w.activity.ticks, asleep: w.state.sim.asleep, passes: w.state.sim.passes, need: w.state.sim.need, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, speed: w.state.sim.lastSpeed }; });
-        throw new Error(`${what}: not resting after ${SETTLE_LIMIT_MS / 1000} s (${JSON.stringify(s)})`);
+        throw new Error(`${what}: not resting after ${limit / 1000} s (${JSON.stringify(s)})`);
       }
       await page.waitForTimeout(100);
     }
@@ -54,6 +60,15 @@ export async function run(page) {
   if (!(t1 > t0)) throw new Error('rain did not wake the simulation (water time stood still)');
   await page.evaluate(() => { window.watershed.setRain(false); window.watershed.water.reset(); window.watershed.wakeSim(); });
   const settleDrainedMs = await waitRest('drained');
-  await page.evaluate(() => window.watershed.pause());
-  return { settleDryMs, quietSubmits: b.submits - a.submits, quietFrames: b.ticks - a.ticks, dragFrames: c.ticks - b.ticks, rainWaterSeconds: (t1 - t0).toFixed(0), settleDrainedMs };
+  // Base flow only: the ground at its steady state, no rain, no water on the land to start.
+  const t2 = await page.evaluate(() => { const w = window.watershed; w.subsurface.startSteady(w.ecology.env); w.state.underReadout = null; w.water.reset(); w.wakeSim(); return w.water.time; });
+  const baseflowMs = await waitRest('base flow only', BASEFLOW_LIMIT_MS);
+  const bf = await page.evaluate(() => { const w = window.watershed; return { by: w.state.sim.restedBy, seeping: w.state.readout?.seeping, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, time: w.water.time }; });
+  await page.evaluate(() => { const w = window.watershed; w.pause(); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
+  // (On the generated hills the water from the ground first fills the filled flats and the stream beds, so little may reach the edges before the change slows enough to rest.)
+  if (!(bf.seeping > 0)) throw new Error(`base flow only: nothing seeped up from the ground (${bf.seeping} m3/s) before rest`);
+  // Resting by 'receding' (the water on the land changing slowly) or 'still' (the seeped water hardly moving) are both settled; 'dry' would mean nothing came up.
+  if (bf.by !== 'receding' && bf.by !== 'still') throw new Error(`base flow only: rested by "${bf.by}", expected "receding" or "still"`);
+  const baseflow = `rested after ${(baseflowMs / 1000).toFixed(0)} s (${((bf.time - t2) / 3600).toFixed(1)} h of water time), ${bf.seeping.toFixed(2)} m3/s seeping out, ${bf.out.toFixed(2)} m3/s out at the edges, ${Math.round(bf.stored)} m3 on the land`;
+  return { baseflow, settleDryMs, quietSubmits: b.submits - a.submits, quietFrames: b.ticks - a.ticks, dragFrames: c.ticks - b.ticks, rainWaterSeconds: (t1 - t0).toFixed(0), settleDrainedMs };
 }

@@ -220,7 +220,6 @@ export const ORBIT_SECONDS = 24;                 // s for one turn of the orbit 
 // Plants (stage 2 part 1; model/ecology.js). Response curves and rates are chosen unless cited.
 export const ECO_BUCKET_M = 0.2;                 // m of plant-available water in the root zone: about 0.2 m per m for silt loam (Rawls, Brakensiek and Saxton 1982) over 1 m of roots (chosen)
 export const ECO_FIELD_CAPACITY = 0.7;           // fraction of the bucket above which it drains; chosen
-export const ECO_DRAIN_RATE_PER_S = 1 / 86400;   // 1/s; water above field capacity drains with a one-day time scale; chosen
 export const ECO_PET_MM_PER_DAY = 4;             // mm/day; potential evapotranspiration of a Virginia summer (about 4-5 mm/day); chosen
 export const ECO_KC_FOREST = 1.0;                // crop coefficients (FAO-56, Allen et al. 1998: dense forest about 1.0, grass 0.8-1.0, bare soil 0.3-0.5)
 export const ECO_KC_MEADOW = 0.85;
@@ -293,7 +292,6 @@ export const SPLASH_CC = [0.95, 0.9, 0.8, 0.9, 0.8, 0];
 export const SPLASH_PH_M = [25, 20, 0.5, 15, 1.5, 0];
 export const SPLASH_GC = [0.98, 0.97, 0.9, 0.95, 0.9, 0];
 export const ECO_TAUC_PA = [70, 70, 40, 125, 17, 2.3];   // Pa, critical shear stress (Fischenich 2001, ERDC TN-EMRRP-SR-29, table 2): hardwood tree plantings 20-120 (forests, mid 70), short native and bunch grass 34-45 (meadow, 40), live willow stakes 101-148 (riparian, 125), reed plantings 5-29 (wetland, 17), silty loam 2.2-2.4 (bare, 2.3). Stage 1's single 50 Pa stands for vegetated ground; with plants on, it scales these (a cell's tau_c = these x CRITICAL_SHEAR_PA setting / 50)
-export const ECO_TOPMODEL_M = 0.02;              // m; TOPMODEL's scaling depth: how much less room a cell has per unit of wetness index above the map's mean (applications use about 0.01-0.05 m; Beven 2012, Rainfall-Runoff Modelling); chosen
 export const ECO_SATURATION_SMOOTH_M = 0.005;    // m of deficit over which infiltration closes as the soil saturates (avoids flicker); chosen
 
 // Real scenes start from the National Land Cover Database 2021 (stage 2 part 4; decision 35). Each
@@ -339,7 +337,11 @@ export const ECO_BRUSH_LANDUSE_AT = 0.3;         // brush weight above which the
 // saturated zone, T = T0 exp(-d / m), with d the storage deficit.
 export const SUB_T0_M2_PER_S = 230 * 0.3048 ** 2 / 86400;   // m^2/s, transmissivity when saturated to the surface: 230 ft^2/d, the median areal transmissivity of 17 Blue Ridge basins in Virginia (range 100-810; Nelms, Harlow and Hayes 1997, USGS WSP 2457, table 2, p. 21; Mechums 270, Buck Mountain Creek 290, appendix 3)
 export const SUB_M_M = 0.0059;                     // m, TOPMODEL's m: the deficit over which T falls by e. Fitted on White Oak Run near Grottoes (USGS 01628060, 5.05 km^2, inside the Moormans scene; TOPMODEL's own first catchment, Hornberger et al. 1985): in a recession 1/q rises linearly at 1/m (Beven and Kirkby 1979); median of 127 dormant-season (Nov-Apr) recessions 1979-96, IQR 3.7-9.1 mm. Held out: NF Moormans near White Hall (02031500), 10.4 mm (part 3)
-export const SUB_START_DEFICIT_M = 0.05;           // m, every cell's deficit after a reset; chosen (part 2 starts from TOPMODEL's steady state instead)
+export const SUB_START_DEFICIT_M = 0.05;           // m, every cell's deficit after a reset (checks); chosen (a new landscape starts from the steady state below instead)
+export const SUB_START_RECHARGE_MM_PER_YR = 180;   // mm/yr, the recharge of a new landscape's steady start: effective recharge of Mechums River near White Hall 7.06 in/yr and NF Moormans 7.13 in/yr (Nelms, Harlow and Hayes 1997, USGS WSP 2457, appendix 1)
 export const SUB_LEAK_MM_PER_DAY = 0;              // mm/day, leakage to deeper rock, lost to the model; none: in Blue Ridge basins the regolith's drainage is what returns as base flow (Nelms, Harlow and Hayes 1997, USGS WSP 2457: effective recharge 161-230 mm/yr); kept for designs that lose water downward; chosen
 export const SUB_MAX_SLOPE = 1.25;                 // tan, steepest soil-mantled slope (SOIL_MANTLED_MAX_GRADIENT): sets the sub-step; steeper cells are held to the same Courant number
+export const SUB_TD_S_PER_M = 86400 / 0.025;        // s per m of deficit, TOPMODEL's unsaturated-zone time delay t_d (water above field capacity drains at S_uz / (S_i t_d)): PENDING SOURCE; set so it drains in 1 day at Doyles River's mean steady deficit (25 mm), as the bucket's fixed rate did
+export const SUB_TD_MIN_DEFICIT_M = 1e-4;          // m, the deficit below which drainage counts as instant (avoids dividing by 0); chosen
+export const SUB_STEP_S = 60;                      // s of water time between the layer's steps on the page; chosen (it moves metres a day: at the default 4 s of water a frame, one step every 15 frames keeps its cost off most frames)
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)

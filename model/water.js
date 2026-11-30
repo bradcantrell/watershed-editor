@@ -36,8 +36,11 @@ export class Water {
     // batch of steps flushes the small per-step ledger into it, so float32 rounding no longer grows
     // with the length of a run (decision 75, open item 12).
     this.ledgerHi = instancedArray(n, 'vec4'); this.ledgerLo = instancedArray(n, 'vec4');
-    this.rainMap = instancedArray(n, 'float');   // 0..1, where rain falls
-    this.spring = instancedArray(n, 'float');    // m^3/s added in each cell
+    // What the cell gains and loses besides its flows, in one buffer (the depth kernel is at WebGPU's
+    // 8 storage buffers): x the rain map, 0..1 where rain falls; y springs, m^3/s added; z the share of
+    // open-water evaporation the water here feels, the open sky above it (1 without plants; plants
+    // set it, decision 81); w spare.
+    this.sources = instancedArray(n, 'vec4');
     this.gauge = instancedArray(4 * C.GAUGE_PARTS, 'float');      // outflow (m^3/s) by edge, partial sums
     this.sumDepth = instancedArray(C.SUM_PARTS, 'float');
     this.sumLedger = instancedArray(C.SUM_PARTS, 'vec4');
@@ -60,6 +63,7 @@ export class Water {
     this._build();
     this.setOpenEdges(terrain.openEdges);
     this.reset();
+    this.renderer.compute(this.k.initSources);
     this.setSurfaceNeutral();
     this.setRainWhere('everywhere');
   }
@@ -162,12 +166,13 @@ export class Water {
       const d0 = hi0.add(lo0).toVar();
       const flow = fin.sub(fout).mul(dt / area).toVar();
       const d1 = max(d0.add(flow), 0);
-      const src = u.rain.mul(this.rainMap.element(i)).mul(dt).add(this.spring.element(i).mul(dt / area)).toVar();
+      const so = this.sources.element(i).toVar();
+      const src = u.rain.mul(so.x).mul(dt).add(so.y.mul(dt / area)).toVar();
       const d2 = d1.add(src);
       const sf = SF.element(i).toVar();
       const inf = min(d2, u.infiltration.mul(sf.x).mul(dt)).toVar();
       const d3 = d2.sub(inf);
-      const ev = min(d3, u.evaporation.mul(dt)).toVar();
+      const ev = min(d3, u.evaporation.mul(so.z).mul(dt)).toVar();
       const xd = lo0.add(flow.add(src).sub(inf).sub(ev)).toVar();
       const s = hi0.add(xd).toVar(), bp = s.sub(hi0).toVar();
       const e = hi0.sub(s.sub(bp)).add(xd.sub(bp));
@@ -191,7 +196,9 @@ export class Water {
     this.k.resetTotals = perCell((i) => { this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
     this.k.clearLo = perCell((i) => { V.element(i).w.assign(0); });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
-    this.k.touchSpring = Fn(() => { this.sumDepth.element(0).assign(this.spring.element(0)); })().compute(1);
+    this.k.initSources = perCell((i) => { this.sources.element(i).assign(vec4(1, 0, 1, 0)); });
+    this._springStage = instancedArray(total, 'float');   // springs uploaded from the CPU, then copied into sources.y
+    this.k.springFromStage = perCell((i) => { this.sources.element(i).y.assign(this._springStage.element(i)); });
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
     // Flush the step ledger into the running total, compensated: y = x - lo; t = hi + y;
     // lo = (t - hi) - y; hi = t (Kahan 1965).
@@ -202,13 +209,13 @@ export class Water {
       this.ledgerHi.element(i).assign(t);
       Lg.element(i).assign(vec4(0));
     });
-    this.k.fillRain = perCell((i) => { this.rainMap.element(i).assign(u.fill); });
-    this.k.clearSprings = perCell((i) => { this.spring.element(i).assign(0); });
+    this.k.fillRain = perCell((i) => { this.sources.element(i).x.assign(u.fill); });
+    this.k.clearSprings = perCell((i) => { this.sources.element(i).y.assign(0); });
 
     // Paint rain with the terrain's brush (at the terrain's last pick).
     this.k.paintRain = perCell((i, x, y) => {
       const w = t._brushWeight(t._cellCentre(x, y));
-      const r = this.rainMap.element(i);
+      const r = this.sources.element(i).x;
       r.assign(mix01(r, w.mul(u.relax)));
     });
     function mix01(r, a) { return r.add(float(1).sub(r).mul(a)); }
@@ -219,7 +226,7 @@ export class Water {
       If(hit.w.greaterThan(0.5), () => {
         const cx = clamp(int(floor(hit.x.div(dx))), int(0), int(N - 1));
         const cz = clamp(int(floor(hit.z.div(dx))), int(0), int(N - 1));
-        this.spring.element(cz.mul(N).add(cx)).addAssign(u.springQ);
+        this.sources.element(cz.mul(N).add(cx)).y.addAssign(u.springQ);
       });
     })().compute(1);
 
@@ -342,11 +349,11 @@ export class Water {
   }
   clearSprings() { this.renderer.compute(this.k.clearSprings); this.springs = []; }
   // The springs as a field (m^3/s per cell) and their markers, for saving and opening scenes.
-  readSpringField() { return this._read(this.spring); }
+  async readSpringField() { const s = await this._read(this.sources), out = new Float32Array(s.length / 4); for (let k = 0; k < out.length; k++) out[k] = s[4 * k + 1]; return out; }
   setSpringField(array, markers = []) {
     if (array.length !== this.terrain.cellCount) throw new Error('Water.setSpringField: wrong length');
-    const a = this.spring.value; a.array.set(array); a.needsUpdate = true;
-    this.renderer.compute(this.k.touchSpring);
+    const a = this._springStage.value; a.array.set(array); a.needsUpdate = true;
+    this.renderer.compute(this.k.springFromStage);
     this.springs = markers.slice();
   }
 
@@ -373,7 +380,9 @@ export class Water {
     for (let k = 0; k < a.length; k++) out[k] = hi[k] + lo[k] + a[k];
     return out;
   }
-  readRainMap() { return this._read(this.rainMap); }
+  async readRainMap() { const s = await this._read(this.sources), out = new Float32Array(s.length / 4); for (let k = 0; k < out.length; k++) out[k] = s[4 * k]; return out; }
+  // The open-sky share of evaporation per cell (plants set it).
+  async readEvaporationShare() { const s = await this._read(this.sources), out = new Float32Array(s.length / 4); for (let k = 0; k < out.length; k++) out[k] = s[4 * k + 2]; return out; }
   setDepth(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Water.setDepth: wrong length');
     const a = this.depth.value; a.array.set(array); a.needsUpdate = true;
@@ -401,11 +410,11 @@ export class Water {
     return {
       depth: storage(this.depth.value, 'float', n).toReadOnly(),
       velocity: storage(this.velocity.value, 'vec4', n).toReadOnly(),
-      rainMap: storage(this.rainMap.value, 'float', n).toReadOnly(),
+      sources: storage(this.sources.value, 'vec4', n).toReadOnly(),   // x: the rain map
     };
   }
 
   dispose() {
-    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.ledgerHi, this.ledgerLo, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
+    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.ledgerHi, this.ledgerLo, this.sources, this._springStage, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
   }
 }

@@ -29,8 +29,8 @@ import * as C from './constants.js';
 export const COMMUNITIES = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
 
 export class Ecology {
-  constructor(renderer, terrain, water, longTerm) {
-    this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm;
+  constructor(renderer, terrain, water, longTerm, subsurface) {
+    this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm; this.subsurface = subsurface;
     const n = terrain.cellCount;
     this.cover = [instancedArray(n, 'vec4'), instancedArray(n, 'vec4')];       // ping-pong
     this.coverW = [instancedArray(n, 'float'), instancedArray(n, 'float')];    // wetland, ping-pong
@@ -42,8 +42,12 @@ export class Ecology {
     // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
     this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
     this.hasUndo = false;
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), twiMean: uniform(C.ECO_TWI_RANGE[0]), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
+    // What plants do to the water follows the deficit under the ground: refreshed after each of its
+    // steps (every SUB_STEP_S of water) and after growth, not after every batch (it costs 0.28 ms a
+    // frame at 2048; decision 81).
+    subsurface.afterStep = () => this.renderer.compute(this.k.effects);
     this.years = 0;
     this._build();
     this.reset();
@@ -73,9 +77,17 @@ export class Ecology {
       const et = min(w1, u.pet.mul(u.seconds).mul(kc(this.cover[s].element(i), this.coverW[s].element(i))).mul(clamp(w1.div(cap), 0, 1)));
       const w2 = w1.sub(et).toVar();
       const fc = float(C.ECO_BUCKET_M * C.ECO_FIELD_CAPACITY);
-      const drain = max(w2.sub(fc), 0).mul(float(1).sub(exp(u.seconds.mul(-C.ECO_DRAIN_RATE_PER_S)))).add(max(w2.sub(cap), 0));
+      // Drainage below the roots, TOPMODEL's unsaturated zone (Beven and Kirkby 1979; Beven 2012,
+      // ch. 6): water above field capacity S_uz drains at S_uz / (S_i t_d), S_i the cell's storage
+      // deficit under the ground (model/subsurface.js), solved exactly over the step; so it drains
+      // at once where the ground is near saturation (hollows, valley floors, where seepage that
+      // soaked back in goes straight down again) and slowly over a deep water table (decision 81).
+      const si = max(this.subsurface.pend.element(i).z, C.SUB_TD_MIN_DEFICIT_M);
+      const drain = max(w2.sub(fc), 0).mul(float(1).sub(exp(u.seconds.negate().div(si.mul(C.SUB_TD_S_PER_M))))).add(max(w2.sub(cap), 0));
       B.element(i).assign(vec2(w2.sub(drain), inf));
       LG.element(i).addAssign(vec4(inflow, et, drain, 0));
+      // What drains below the roots recharges the water under the ground (decision 81).
+      this.subsurface.pend.element(i).x.addAssign(drain);
     }));
 
     // 2. Topographic wetness index from the long-term mode's routing (its discharge and slope).
@@ -212,15 +224,14 @@ export class Ecology {
     // 6. What the cover does to the water and the ground: water.surface, the cover-weighted mean of
     // each community's value with bare ground for the rest (cover is always in buffer 0 between
     // steps). Neutral, (1, n, n, 1), with feedbacks off.
-    // Saturation excess, in TOPMODEL's form (Beven and Kirkby 1979): a cell's saturation deficit is
-    // its bucket's room less m (its wetness index - the map's mean), so hollows and valley floors,
-    // fed by water moving downslope under the surface, fill first; where the deficit is gone the
-    // soil takes no more rain and it runs off (the variable source areas found at Coweeta, Hewlett
-    // and Hibbert 1967). Runs after every bucket update.
-    const SF = this.water.surface;
+    // Saturation excess: where the water under the ground has filled it to the surface (its
+    // storage deficit gone, model/subsurface.js; decision 81), the soil takes no more rain and it
+    // runs off: the variable source areas found at Coweeta (Hewlett and Hibbert 1967), in hollows
+    // and valley floors fed by water moving downslope under the surface. Runs after every bucket
+    // update. (Before decision 81, TOPMODEL's deficit from the bucket and the wetness index.)
+    const SF = this.water.surface, SD = this.subsurface.deficit;
     this.k.effects = perCell((i) => {
-      const deficit = max(float(C.ECO_BUCKET_M).sub(B.element(i).x).sub(E.element(i).w.sub(u.twiMean).mul(C.ECO_TOPMODEL_M)), 0);
-      const open = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, deficit);
+      const open = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, SD.element(i).x);
       const ca = this.cover[0].element(i).toVar(), cw = this.coverW[0].element(i).toVar();
       const bare = max(float(1).sub(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw)), 0).toVar();
       const mean = (v) => ca.x.mul(v[0]).add(ca.y.mul(v[1])).add(ca.z.mul(v[2])).add(ca.w.mul(v[3])).add(cw.mul(v[4])).add(bare.mul(v[5]));
@@ -235,6 +246,10 @@ export class Ecology {
       const openShare = C.SPLASH_CC.map((cc, k) => (1 - cc) * (1 - C.SPLASH_GC[k]));
       const drip = C.SPLASH_CC.map((cc, k) => cc * Math.max(15.8 * Math.sqrt(C.SPLASH_PH_M[k]) - 5.87, 0) * (1 - C.SPLASH_GC[k]));
       this.longTerm.erosion.splashCover.element(i).assign(select(on, vec2(mean(openShare), mean(drip)), vec2(0, 0)));
+      // Water on the ground under a canopy loses little to open-water evaporation: the canopy's ET is
+      // the bucket's (decision 81). Its share is the open sky, 1 - canopy cover (SPLASH_CC, Morgan 2001's
+      // canopy cover, as for splash), cover-weighted with bare ground open.
+      this.water.sources.element(i).z.assign(select(on, mean(C.SPLASH_CC.map((cc) => 1 - cc)), float(1)));
     });
     // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
     // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps
@@ -382,10 +397,6 @@ export class Ecology {
     this.u.runoff.value = this.longTerm.u.runoff.value = this.longTerm.erosion.annualRainfallMm * 1e-3;
     this.longTerm.route();
     this.renderer.compute(this.k.twi);
-    // The map's mean wetness index, for the saturation deficits (read back once per landscape).
-    const env = await this._read(this.env);
-    let s = 0; for (let k = 3; k < env.length; k += 4) s += env[k];
-    this.u.twiMean.value = s / (env.length / 4);
   }
   // Suitability now (no time passes), and cover set from it or cleared.
   // From suitability, the cover then settles for ECO_START_SINCE_YR years so neighbours mix at
@@ -399,7 +410,7 @@ export class Ecology {
   // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.
   afterWater(seconds, years) {
     this.u.seconds.value = seconds;
-    this.renderer.compute([this.k.bucket[this.side], this.k.effects]);
+    this.renderer.compute(this.k.bucket[this.side]);
     if (years > 0) this.grow(years);
   }
   // Plant change over this many years, in steps of at most maxStep years.

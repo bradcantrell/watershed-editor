@@ -213,7 +213,7 @@ async function start() {
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
       section = new Section(renderer, terrain, water);
-      ecology = new Ecology(renderer, terrain, water, longTerm);
+      ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);
       section.attachEcology(ecology);
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
@@ -250,6 +250,8 @@ async function start() {
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
+    subsurface.startSteady(ecology.env);   // water under the ground at its steady state (decision 81)
+    state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
@@ -708,6 +710,7 @@ async function start() {
         water.step(steps);
         const sec = steps * water.dt;
         ecology.afterWater(sec, erosion.enabled ? erosion.yearsFor(sec) : 0);
+        subsurface.afterWater(sec, { spread: true });
       }
     }
     view.render();
@@ -767,6 +770,8 @@ async function start() {
       s.lastShare = share;
       s.receding = share < RECEDING_SHARE_PER_S ? (s.receding ?? 0) + 1 : 0;
       if (s.receding >= RECEDING_READOUTS) { s.restedBy = 'receding'; rest(); return; }
+      // Still filling (water seeping up from the ground into dry streams and hollows): not settled.
+      if (r.stored > prev.stored && share >= RECEDING_SHARE_PER_S) { s.passes = 0; return; }
     }
     if (r.discharge.total >= SETTLED_OUTFLOW_M3_PER_S) { s.passes = 0; return; }
     if (++s.passes < s.need) return;
@@ -923,6 +928,7 @@ async function start() {
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
+      lines.push(`seeping up from the ground <span class="hv">${(r.seeping ?? 0).toFixed(2)}</span> m&sup3;/s`);
     }
     // Frames per second as drawn (the display's refresh caps it, 60 at most on a 60 Hz screen), and
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
@@ -960,7 +966,13 @@ async function start() {
       if (awake && now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
         state.readoutAt = now; state.readoutBusy = true;
         const startedAt = performance.now();
-        water.readout().then((r) => { r.startedAt = startedAt; state.readout = r; settleTest(r); governor(); }).finally(() => { state.readoutBusy = false; });
+        Promise.all([water.readout(), subsurface.readout()]).then(([r, u]) => {
+          // Water coming out of the ground (return flow and base flow), as a rate between readouts.
+          const p = state.underReadout;
+          r.seeping = p && u.time > p.time && u.returned >= p.returned ? (u.returned - p.returned) / (u.time - p.time) : (p ? state.readout?.seeping ?? 0 : 0);
+          state.underReadout = u;
+          r.startedAt = startedAt; state.readout = r; settleTest(r); governor();
+        }).finally(() => { state.readoutBusy = false; });
         // GPU time: the queries hold the total since the last resolve, so divide by the frames since.
         if (!state.gpuBusy) {
           const frames = state.gpuFrames; state.gpuFrames = 0; state.gpuBusy = true;

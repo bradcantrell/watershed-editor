@@ -30,6 +30,7 @@ export const GUIDE_STEPS = [
   {
     id: 'out', target: '#stats-box', title: 'where the water goes',
     text: `<p>Water leaves at the edges of the map, as rivers leave a real watershed. The box at the top right shows how much is flowing out and how much is still on the land. Click it to see all the numbers.</p>
+<p>Water that soaks in moves slowly under the ground and seeps back up along streams and in wet hollows, which keeps streams running between storms. The box shows it as the water seeping up from the ground.</p>
 <p>You can wall off an edge with the <b>walls on the map edges</b> buttons so water cannot leave there.</p>`,
   },
   {

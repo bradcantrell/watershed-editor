@@ -201,10 +201,10 @@ export class Erosion {
     // is water over the ground (where there is none it lands nearby, for no net change), once per
     // batch of water steps (u.splashSeconds of water). Transport and deposition then carry it or
     // drop it like any other suspended sediment.
-    const SC = this.splashCover, rainMap = w.rainMap;
+    const SC = this.splashCover, SO = w.sources;
     this.k.splash = perCell((i, x, y) => {
       const d = D.element(i), soil = T.element(i), sc = SC.element(i);
-      const rate = w.u.rain.mul(rainMap.element(i));                                  // m/s of rain
+      const rate = w.u.rain.mul(SO.element(i).x);                                  // m/s of rain
       const iMmH = min(rate.mul(3.6e6), C.SPLASH_KE_MAX_I_MM_PER_H);
       const keOpen = max(log(max(iMmH, 1e-6)).mul(C.SPLASH_KE_B / Math.LN10).add(C.SPLASH_KE_A), 0);   // J/m^2/mm
       const kePerMm = sc.x.mul(keOpen).add(sc.y);

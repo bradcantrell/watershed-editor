@@ -288,7 +288,7 @@ export class TerrainView {
     const normalV = vec3(hAt(x.sub(1), y).sub(hAt(x.add(1), y)).mul(k), 1, hAt(x, y.sub(1)).sub(hAt(x, y.add(1))).mul(k));
     const vNormal = varying(normalV, 'vTerrainNormal');
     const vWorld = varying(vec3(px, h, pz), 'vTerrainWorld');   // metres, unexaggerated
-    const vRain = varying(this.water ? this.water.heightNodes().rainMap.element(i) : float(0), 'vTerrainRain');
+    const vRain = varying(this.water ? this.water.heightNodes().sources.element(i).x : float(0), 'vTerrainRain');
     // True slope (m/m) and curvature over AO_RADIUS_CELLS (1/m; positive in hollows), unexaggerated.
     const gx = hAt(x.add(1), y).sub(hAt(x.sub(1), y)).div(2 * dx), gz = hAt(x, y.add(1)).sub(hAt(x, y.sub(1))).div(2 * dx);
     const vSlope = varying(sqrt(gx.mul(gx).add(gz.mul(gz))), 'vTerrainSlope');

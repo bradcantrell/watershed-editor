@@ -25,7 +25,7 @@
 // ledger (x recharge, y exfiltration, z leakage, w out through an edge; m of water) is a
 // compensated (Kahan) sum, as the water's (decision 75).
 
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, exp, storage } from 'three/tsl';
+import { Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, exp, storage } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
@@ -40,6 +40,11 @@ export class Subsurface {
     this.deficit = instancedArray(n, 'vec2');       // d, m of water below saturation to the surface, as a compensated pair (hi, lo), as the water's depth (decision 79)
     this.te = instancedArray(n, 'float');           // this step's transmissivity (m^2/s)
     this.ledger = instancedArray(2 * n, 'vec4');    // compensated pair per cell (hi, lo): x recharge, y exfiltration, z leakage, w out through an edge (m)
+    // Water handed between the models (m), each taken in full by the next kernel: x recharge from
+    // the plants' soil bucket (model/ecology.js adds its drainage), y exfiltration for the surface water;
+    // z a copy of the deficit (m) for the bucket's drainage (its kernel has no room for another buffer).
+    this.pend = instancedArray(n, 'vec4');
+    this.sums = instancedArray(C.SUM_PARTS, 'vec4');   // whole-grid sums for the readout: x deficit, y exfiltration, z out through an edge, w recharge (m)
     this.u = {
       dt: uniform(1),                                                // s, one sub-step
       recharge: uniform(0),                                          // m/s everywhere (checks; part 2 adds the bucket's)
@@ -109,7 +114,8 @@ export class Subsurface {
         const j = idx(x.sub(p.ox), y.sub(p.oy));
         inflow = inflow.add(select(back, TE.element(j).mul(max(ground(j).sub(z), 0)).mul(p.b / p.L), float(0)));
       }
-      const rech = u.recharge.mul(u.dt), leak = u.leak.mul(u.dt);
+      const pd = this.pend.element(i).toVar();
+      const rech = u.recharge.mul(u.dt).add(pd.x), leak = u.leak.mul(u.dt);
       // The change added to hi + lo exactly (TwoSum, Knuth 1969); where it would leave the deficit
       // below 0 the rest comes out of the ground and the cell is exactly saturated.
       const dv = Dd.element(i).toVar();
@@ -120,6 +126,7 @@ export class Subsurface {
       const e = dv.x.sub(sd.sub(bp)).add(xd.sub(bp));
       const wet = d1.lessThanEqual(0).or(sd.lessThanEqual(0));
       Dd.element(i).assign(select(wet, vec2(0, 0), vec2(sd, e)));
+      this.pend.element(i).assign(vec4(0, pd.y.add(exf), select(wet, float(0), sd.add(e)), 0));
       // Kahan: y = add - lo; t = hi + y; lo = (t - hi) - y; hi = t.
       const add = vec4(rech, exf, leak, te.mul(edge).mul(u.dt.div(A)));
       const hi = LG.element(i.mul(2)).toVar(), lo = LG.element(i.mul(2).add(1)).toVar();
@@ -128,7 +135,34 @@ export class Subsurface {
       LG.element(i.mul(2)).assign(tv);
     });
 
-    this.k.reset = perCell((i) => { Dd.element(i).assign(vec2(u.start, 0)); TE.element(i).assign(0); LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
+    // 3. Exfiltration to the surface water (return flow and base flow): added to the water's
+    //    compensated depth (decision 79) and counted in its ledger's water in.
+    const W = this.water, WD = W.depth, WV = W.velocity, WL = W.ledger;
+    this.k.toSurface = perCell((i) => {
+      const pd = this.pend.element(i).toVar();
+      If(pd.y.greaterThan(0), () => {   // most cells have nothing to hand over: they only read
+        const hi = WD.element(i).toVar(), lo = WV.element(i).w.toVar();
+        const xd = lo.add(pd.y).toVar(), sd = hi.add(xd).toVar(), bp = sd.sub(hi).toVar();
+        WD.element(i).assign(sd);
+        WV.element(i).w.assign(hi.sub(sd.sub(bp)).add(xd.sub(bp)));
+        WL.element(i).x.addAssign(pd.y);
+        this.pend.element(i).y.assign(0);
+      });
+    });
+
+    // Whole-grid sums for the readout (strided, as the water's).
+    const SP = C.SUM_PARTS, perS = total / SP;
+    this.k.sums = Fn(() => {
+      const tid = int(instanceIndex), acc = vec4(0).toVar();
+      Loop(perS, ({ i: k }) => {
+        const c = k.mul(SP).add(tid), hi = LG.element(c.mul(2)), lo = LG.element(c.mul(2).add(1));
+        const l = hi.add(lo);
+        acc.addAssign(vec4(Dd.element(c).x, l.y, l.w, l.x));
+      });
+      this.sums.element(tid).assign(acc);
+    })().compute(SP, [64]);
+
+    this.k.reset = perCell((i) => { Dd.element(i).assign(vec2(u.start, 0)); this.pend.element(i).assign(vec4(0, 0, u.start, 0)); TE.element(i).assign(0); LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
     this.k.clearLedger = perCell((i) => { LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
     this.k.touch = Fn(() => { TE.element(0).assign(Dd.element(0).x); })().compute(1);
   }
@@ -144,12 +178,72 @@ export class Subsurface {
     this.renderer.compute(b);
     this.time += seconds;
   }
+  // After a batch of water steps: the layer over the same seconds (the bucket's drainage, handed
+  // over in pend.x, is its recharge), then what came out of the ground onto the surface.
+  // Steps wait until SUB_STEP_S of water time has gathered (the recharge waits in pend.x).
+  // On the page (spread: true) a step's kernels go on three frames in turn, transmissivity, then
+  // the move, then the hand-off and the plants' effects, so no frame carries all of it (at 2048 a
+  // 0.8 ms spike costs a frame its vsync and the step governor cuts water steps; decision 81). A
+  // step that needs more than one sub-step runs whole.
+  afterWater(seconds, { spread = false } = {}) {
+    if (this.phase) {   // a step under way: its next kernel
+      if (this.phase === 1) { this.renderer.compute(this.k.move); this.phase = 2; }
+      else { this._finishStep(); }
+      this.waiting = (this.waiting ?? 0) + seconds;
+      return;
+    }
+    this.waiting = (this.waiting ?? 0) + seconds;
+    if (this.waiting < C.SUB_STEP_S) return;
+    if (spread && this.waiting <= this.maxStep) {
+      this.u.dt.value = this.waiting; this.time += this.waiting; this.waiting = 0;
+      this.renderer.compute(this.k.te); this.phase = 1;
+      return;
+    }
+    this.step(this.waiting); this.waiting = 0;
+    this._finishStep();
+  }
+  _finishStep() {
+    this.renderer.compute(this.k.toSurface);
+    this.phase = 0;
+    this.afterStep?.();   // the plants' effects on the water follow the new deficits (model/ecology.js)
+  }
+  // TOPMODEL's steady state under a recharge rate R everywhere (Beven and Kirkby 1979): a cell's
+  // flow is R a, so T0 exp(-d / m) tan(b) = R a and d = -m (ln(R / T0) + ln(a / tan b)), from the
+  // plants' wetness index (env.w, model/ecology.js) of the long-term mode's routing; 0 where that
+  // is below 0 (saturated). A new landscape starts here, so its streams run from the first frame.
+  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400)) {
+    if (this._steadyEnv !== env) {
+      const m = C.SUB_M_M, T0 = C.SUB_T0_M2_PER_S, total = this.terrain.cellCount;
+      this._steadyR = uniform(0);
+      this.k.steady = Fn(() => {
+        const i = int(instanceIndex);
+        If(i.lessThan(total), () => {
+          const d = max(this._steadyR.div(T0).log().add(env.element(i).w).mul(-m), 0);
+          this.deficit.element(i).assign(vec2(d, 0));
+          this.pend.element(i).assign(vec4(0, 0, d, 0));
+        });
+      })().compute(total, [C.WORKGROUP_SIZE]);
+      this._steadyEnv = env;
+    }
+    this._steadyR.value = rechargeMPerS;
+    this.renderer.compute([this.k.steady, this.k.clearLedger]);
+    this.time = 0; this.waiting = 0; this.phase = 0;
+  }
+  // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
+  // through the edges and recharged, since the last reset.
+  async readout() {
+    this.renderer.compute(this.k.sums);
+    const a = await this._read(this.sums), A = this.terrain.cellSize ** 2, s = [0, 0, 0, 0];
+    for (let k = 0; k < a.length; k += 4) for (let c = 0; c < 4; c++) s[c] += a[k + c];
+    return { time: this.time, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
+  }
+  async readPending() { return this._read(this.pend); }
   // m/s of recharge everywhere (checks).
   setRecharge(mPerS) { this.u.recharge.value = Math.max(0, mPerS); }
   // Leakage to deeper rock (mm/day).
   setLeak(mmPerDay = C.SUB_LEAK_MM_PER_DAY) { this.u.leak.value = Math.max(0, mmPerDay) * 1e-3 / 86400; }
   // Every cell's deficit set to `deficit` (m), the ledger cleared.
-  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; }
+  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; }
   clearLedger() { this.renderer.compute(this.k.clearLedger); }
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');
@@ -176,5 +270,5 @@ export class Subsurface {
     return out;
   }
 
-  dispose() { for (const b of [this.deficit, this.te, this.ledger]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums]) b.value.dispose?.(); }
 }

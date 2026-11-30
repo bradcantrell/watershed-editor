@@ -2,7 +2,8 @@
 // ground, erosion, water, a spring, a walled edge and changed controls is saved to a .zip, read
 // back and opened; ground, change, soil, water and springs come back bit for bit, and the
 // controls, walls and clocks are restored. With the plants (stage 2): cover, wetland, land use,
-// soil water and the plants' record come back bit for bit too, after brushing and growth.
+// soil water and the plants' record come back bit for bit too, after brushing and growth, and the
+// water's sources (rain map, springs, the open-sky share of evaporation) as they were.
 export const name = 'saving and opening a scene gives the same state';
 
 export async function run(page) {
@@ -27,7 +28,7 @@ export async function run(page) {
     eco.afterWater(400 * water.dt, 3);
     t.setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
     await w.renderer.backend.device.queue.onSubmittedWorkDone();
-    const read = async () => { const [h, z, s, d, sp, p] = await Promise.all([t.readHeights(), t.readChange(), t.readSoil(), water.readDepth(), water.readSpringField(), w.ecology.readState()]); return [h, z, s, d, sp, p.cover, p.wetland, p.landuse, p.bucket, p.env]; };
+    const read = async () => { const [h, z, s, d, sp, p] = await Promise.all([t.readHeights(), t.readChange(), t.readSoil(), water.readDepth(), water.readSpringField(), w.ecology.readState()]); const [rm, ev] = await Promise.all([water.readRainMap(), water.readEvaporationShare()]); return [h, z, s, d, sp, p.cover, p.wetland, p.landuse, p.bucket, p.env, rm, ev]; };
     const a = await read();
     const clocks = [water.time, e.years];
     const files = await w.sceneFiles();
@@ -37,8 +38,11 @@ export async function run(page) {
     sb.setParam('infiltration', 6.8, true);
     const scene = await w.openScene(await blob.arrayBuffer());
     const b = await read();
-    const names = ['heights', 'change', 'soil', 'water', 'springs', 'plantCover', 'wetland', 'landuse', 'soilWater', 'plantRecord'];
+    const names = ['heights', 'change', 'soil', 'water', 'springs', 'plantCover', 'wetland', 'landuse', 'soilWater', 'plantRecord', 'rainMap', 'evaporationShare'];
     let managed = 0; for (const v of a[7]) if (v >= 1) managed++;
+    // The springs are saved as their own grid and load into the water's sources buffer (decision 81), beside the rain map and the evaporation share the plants set.
+    if (!a[4].some((v) => v > 0)) fail('no spring before saving; the springs round trip tests nothing');
+    if (!a[11].some((v) => v < 0.5)) fail('no evaporation share under canopy before saving; that round trip tests nothing');
     if (managed < 100) fail(`only ${managed} managed cells before saving; the land use round trip tests nothing`);
     const diffs = {};
     a.forEach((arr, k) => { let d = 0; for (let i = 0; i < arr.length; i++) if (arr[i] !== b[k][i]) d++; diffs[names[k]] = d; });
