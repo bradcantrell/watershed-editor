@@ -54,6 +54,9 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 // by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
+const FULL_SLOW_MS = 20;                 // ms between frames (under 50 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
+const FULL_OK_MS = 17.5;                 // ms between frames under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
+const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
 const DRAWER_SLIDE_MS = 300;             // ms; the drawer's 0.25 s slide (style.css) and a little more, before the guide measures it
 const FIRST_RAIN_MS = 10000;             // ms; the first rain on a landscape, in balanced or saver, runs more water steps for this long; chosen (the hub: the first 10 s should look wet)
@@ -70,7 +73,7 @@ async function start() {
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
-    power: 'full', stepsCap: null, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
+    power: 'full', stepsCap: null, fullOk: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
   let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
@@ -246,6 +249,7 @@ async function start() {
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
+    state.stepsCap = null;   // and the governor starts again from its full steps
     wakeSim();
   }
 
@@ -751,12 +755,21 @@ async function start() {
   }
   // Balanced and saver: cut the water steps per frame while frames take longer than GOVERNOR_FPS
   // allows, and give them back when there is room.
+  // Full power: only when frames are being missed (FULL_SLOW_MS), so only a grid too big for the
+  // frame budget (2048 on this workstation) runs fewer steps; a step comes back after a few seconds
+  // at the display's rate. (The display's refresh caps the frame interval from below, so it cannot
+  // say how much room there is; the GPU's timestamps per frame are not reliable enough to use.)
   function governor() {
     const P = POWER_MODES[state.power];
-    if (!P.governor) { state.stepsCap = null; return; }
-    const want = stepsWanted(), target = 1000 / GOVERNOR_FPS, cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
-    if (state.frameMs > target * 1.2 && cur > 1) state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
-    else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1;
+    const want = stepsWanted(), cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
+    if (P.governor) {
+      const target = 1000 / GOVERNOR_FPS;
+      if (state.frameMs > target * 1.2 && cur > 1) state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
+      else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1;
+      return;
+    }
+    if (state.frameMs > FULL_SLOW_MS && cur > 1) { state.stepsCap = Math.max(1, Math.floor(cur * 0.75)); state.fullOk = 0; }
+    else if (state.stepsCap !== null && state.frameMs < FULL_OK_MS && ++state.fullOk >= FULL_RESTORE_READOUTS) { state.fullOk = 0; state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1; }
   }
   function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
   function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
@@ -765,7 +778,7 @@ async function start() {
     const P = POWER_MODES[state.power];
     activity.fpsCap = state.onBattery ? (P.batteryFpsCap || P.fpsCap) : P.fpsCap;
     view.plantsDrawn = P.trees && !(state.device.compact && state.power !== 'full');
-    if (!P.governor) state.stepsCap = null;
+    state.stepsCap = null;   // each mode starts with the steps it asks for; the governor trims from there
     sidebar.show('power', state.power);
     if (state.gridCap < C.DEFAULT_GRID_SIZE && sidebar.param('grid') > state.gridCap) sidebar.setParam('grid', SMALL_GRID, false);   // say what the hills button will make
     activity.wake();
@@ -859,7 +872,7 @@ async function start() {
     }
     // Frames per second as drawn (the display's refresh caps it, 60 at most on a 60 Hz screen), and
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
-    const power = `power <span class="hv">${state.power}</span>${terrain.size < (state.landscape.downsampled?.from ?? state.landscape.askedSize ?? terrain.size) ? ' (coarser cells)' : ''}`;
+    const power = `power <span class="hv">${state.power}</span>${terrain.size < (state.landscape.downsampled?.from ?? state.landscape.askedSize ?? terrain.size) ? ' (coarser cells)' : ''}${state.stepsCap !== null && stepsNow() < stepsWanted() ? `, water slowed to ${stepsNow()} steps a frame` : ''}`;
     lines.push(state.sim.asleep && state.waterRunning
       ? `resting, the water has settled so nothing is drawn until something changes &middot; ${power}`
       : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);

@@ -581,3 +581,23 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a larger fixed restart (any fixed value can be outrun); routing a pit's water to its lowest neighbour anyway (can cycle on flats); more sweeps (tried, decision 60).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `groundChanged` and `fillTop` in `model/longterm.js`; `state.groundEdited` in `main.js`; `dev/analysis/grow-landscapes.mjs`; check 58.
+
+### 69. Full power holds the frame budget by trimming water steps (open item 15)
+- **Measured:** at 2048 x 2048 one water step (its 7 kernels) costs 1.15 ms against 0.38 at 1024: 16 steps take 16.3 ms, the draw 1.5 ms.
+  - At 1024 the water's buffers mostly stay in the GPU's cache. At 2048 they do not, and every kernel becomes memory-bound. `depth` went from 0.056 to 0.414 ms (7.4x for 4x the cells), `flux` from 0.095 to 0.305 ms.
+  - A tiled or fused kernel could win back perhaps a quarter of that. Water at four times the cells cannot fit 16 steps in 16 ms on this GPU.
+- **Decision:** at full power, the step governor (decision 63) also acts, but only when frames are being missed.
+  - It cuts the water steps a frame by a quarter when frames come more than 20 ms apart (`FULL_SLOW_MS`, under 50 frames/s). It gives one back after 3 s (`FULL_RESTORE_READOUTS`) under 17.5 ms (`FULL_OK_MS`).
+  - The display's refresh caps the frame interval from below, so 1024 (4-10 ms of work) is never touched, on a 60 Hz or a faster screen.
+  - The GPU's timestamp queries were the first choice. In the page's loop they read 0.1-0.8 ms a frame (as in decision 63's timing), so they are not used.
+  - When the water is slowed, the readout says so ("water slowed to 11 steps a frame"). A new landscape starts again from its full steps.
+- **Result (check 59):**
+  - 2048 settles at 11 of 16 steps. A frame costs 14.8 ms (batched) and the page holds 60 frames/s while raining, with plants.
+  - The water runs at 69 % of its usual speed there.
+  - 1024 keeps 16 of 16 at 4.3 ms. Check 42's fixed-step timings are unchanged: 1024 at 9.9 ms with full cover, 2048 at about 22 ms ungoverned.
+- **Alternatives:**
+  - A tiled shared-memory flux and depth kernel (left for later: a quarter of the cost at most).
+  - Fusing kernels (limited by the 8 storage buffers a stage that phones allow).
+  - Half-resolution drawing of the 2048 terrain (the draw is 1.5 ms, not the cost).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `governor` and `FULL_*` in `main.js`; check 59.
