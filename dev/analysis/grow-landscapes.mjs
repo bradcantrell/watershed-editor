@@ -105,7 +105,7 @@ export async function run(page) {
               if (g[c] - m > P.spikeM) throw new Error(`spike: cell (${i}, ${j}) stands ${(g[c] - m).toFixed(0)} m above its neighbours at stage ${si + 1}, year ${Math.round((s + chunk) * st.dt)}`);
             }
             const z0 = await t.readChange();
-            t.setHeights(g); t.setSoil(new Float32Array(n * n)); lt.cold = true;   // the ground moved: a cold start's sweeps on the next step
+            t.setHeights(g); t.setSoil(new Float32Array(n * n)); lt.groundChanged();   // the ground moved: a cold start, its routing fill from the top (decision 68)
             // setHeights starts a new landscape (change 0): keep the running mean change for the steady test.
             if (prev !== null) { let m0 = 0; for (const x of z0) m0 += x; prev -= m0 / z0.length; }
           }

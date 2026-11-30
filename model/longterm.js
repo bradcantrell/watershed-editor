@@ -207,6 +207,8 @@ export class LongTerm {
         this.fillA.element(i).assign(3.4e38); this.fillB.element(i).assign(3.4e38);
       }),
     ];
+    // The routing fill from the top (after the ground changed from outside the model).
+    this.k.fillTop = perCell((i) => { this.fillA.element(i).assign(3.4e38); this.fillB.element(i).assign(3.4e38); });
     this.k.kNeutral = perCell((i) => { this.kMult.element(i).assign(1); });
     this.k.clearLedger = perCell((i) => { LG.element(i).assign(0); });
   }
@@ -219,6 +221,12 @@ export class LongTerm {
   setAnnualRainfall(mm) { this.u.runoff.value = mm * 1e-3; }
 
   reset() { this.renderer.compute(this.k.reset); this.years = 0; this.cold = true; }
+  // The ground was changed from outside the model (a brush stroke, undo, new heights): the next
+  // step starts cold, its routing fill from the top. Restarting a little above the last fill
+  // (LT_FILL_RESTART_M) would leave it below where the ground rose more than that; it then creeps up
+  // by LT_FILL_EPS_M a sweep, river cells there become pits with no way out, and a pit keeps the
+  // whole river's sediment: tens of metres in a step, a needle (open item 6, decision 68).
+  groundChanged() { this.renderer.compute(this.k.fillTop); this.cold = true; }
 
   // Sweeps so the discharge and sediment flux reach steady values; a cold start needs about the
   // length of the longest flow path in cells.
@@ -259,7 +267,8 @@ export class LongTerm {
     const dt = this.u.dt.value, sweeps = this.cold ? C.LT_COLD_SWEEPS_PER_CELL * this.terrain.size : warm;
     const b = [];
     for (let s = 0; s < n; s++) {
-      b.push(this.k.fillInit, ...this._sweeps(this.k.fill, this.fillSweeps ?? C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
+      const fillSweeps = Math.max(this.fillSweeps ?? C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size, this.cold && s === 0 ? C.LT_COLD_FILL_SWEEPS_PER_CELL * this.terrain.size : 0);
+      b.push(this.k.fillInit, ...this._sweeps(this.k.fill, fillSweeps), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
     }
     this.renderer.compute(b);
     this.cold = false;

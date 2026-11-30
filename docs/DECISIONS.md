@@ -562,3 +562,22 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** finer crowns for every tree (3.4 ms); haze by camera distance alone, without the view's scale (fogs the overview or leaves close-ups clear); more value contrast in the ground's canopy texture at range (does not make it read as distance).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `AUTUMN_RED`, `CROWN_DETAIL_NEAR`, `NEAR_SLOTS` in `view/plants.js`; `HAZE_*` in `view/terrainView.js`; check 42.
+
+### 68. The long-term routing restarts from the top after outside changes (open item 6, the needles)
+- **Cause:**
+  - Each long-term step restarts the routing fill `LT_FILL_RESTART_M` (5 m) above the last one, then sweeps it down to the Planchon-Darboux surface.
+  - When the ground is changed from outside the model by more than that, the restart lies below the new fill there. Examples are the grow script's diffusion and edge-rim reset between chunks (up to 11 m on the 256 grid), a brush stroke, or undo. From below, the fill gains only `LT_FILL_EPS_M` (0.2 mm) a sweep. River cells there are left with no lower neighbour, so their outflow weights are zero: pits.
+  - A pit passes no sediment on, so it keeps the whole river's load in one step. On the 256 grid, a trunk cell (Q 4e7 m^3/yr) took 22 m of soil and rose 30 m in one 18-year step, the first step after a chunk. Then it stood as a mound fed only by its own rain and rose with uplift. Those are the needles, growing chunk by chunk.
+  - More routing sweeps only shortened the creep from below; that is why they halved the needles but did not end them.
+- **Decision:**
+  - `LongTerm.groundChanged()` resets the fill to the top and makes the next step cold. That step's fill gets at least `LT_COLD_FILL_SWEEPS_PER_CELL` (3) sweeps per cell along a side, and converges from above.
+  - The grow script calls it after each diffusion chunk, in place of setting `cold`.
+  - The app calls it on the first long-term step after a brush or line stroke ends, and after undo.
+  - It costs about 5 ms more than a cold step already did (228 against 223 ms at 1024).
+- **Result:**
+  - The 256-grid diagnosis (seed 2's single watershed, stage 1's settings) ran 150,000 years with no cell more than 1.2 m above all its neighbours. Before, there were spikes of 25 m by year 20,700 and 106 m by year 31,500.
+  - Check 58 raises 20 m across the main river of the generated hills and takes one long-term step. The old restart leaves 79 pits and puts up to 758 m of soil in a cell in one step: a needle from one stroke in long-term mode. `groundChanged()` leaves no pits and at most 0.14 m.
+- **Not done:** regrowing the shipped seeds without the despike, a long GPU job (under the lease). The shipped seeds stay as decision 60 made them, despiked.
+- **Alternatives:** a larger fixed restart (any fixed value can be outrun); routing a pit's water to its lowest neighbour anyway (can cycle on flats); more sweeps (tried, decision 60).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `groundChanged` and `fillTop` in `model/longterm.js`; `state.groundEdited` in `main.js`; `dev/analysis/grow-landscapes.mjs`; check 58.

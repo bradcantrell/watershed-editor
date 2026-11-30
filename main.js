@@ -354,7 +354,7 @@ async function start() {
   function undo() {
     wakeSim();
     if (state.lastEdit === 'plants' && ecology.undoLast()) { state.lastEdit = 'ground'; return; }
-    if (terrain.undoLast()) state.sectionData = null;
+    if (terrain.undoLast()) { state.sectionData = null; state.groundEdited = true; }
   }
   function restart() {
     const L = state.landscape;
@@ -658,8 +658,8 @@ async function start() {
     if (PICK_TOOLS.has(state.tool) && (CURSOR_TOOLS.has(state.tool) || pointer.stroking)) {
       pick();
       if (pointer.stroking) {
-        if (SCULPT_TOOLS.has(state.tool)) terrain.applyBrush(state.tool, dt);
-        else if (LINE_TOOLS.has(state.tool)) terrain.lineStep(state.tool);
+        if (SCULPT_TOOLS.has(state.tool)) { terrain.applyBrush(state.tool, dt); state.groundEdited = true; }
+        else if (LINE_TOOLS.has(state.tool)) { terrain.lineStep(state.tool); state.groundEdited = true; }
         else if (state.tool === 'rain') water.paintRain(dt);
         else if (state.tool === 'section') section.sample();
         else if (state.tool === 'plants') ecology.applyBrush(state.plantBrush, PLANT_KINDS.indexOf(state.plantKind), dt);
@@ -667,6 +667,7 @@ async function start() {
     }
     if (state.waterRunning) {
       if (state.groundMode === 'longterm') {
+        if (state.groundEdited && !pointer.stroking) { longTerm.groundChanged(); state.groundEdited = false; }   // after a stroke: the routing from the top (decision 68)
         longTerm.step(1);
         // Plants over the same years, with the wetness index from this step's routing (summer state).
         renderer.compute(ecology.k.twi); ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR);
