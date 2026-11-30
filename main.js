@@ -56,7 +56,8 @@ const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
 const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
-const FULL_SLOW_MS = 20;                 // ms between frames (under 50 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
+const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
+const FULL_SLOW_MS = 18;                 // ms between frames (under 55 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
 const FULL_OK_MS = 17.5;                 // ms between frames under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
 const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
@@ -253,6 +254,7 @@ async function start() {
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
     state.stepsCap = null;   // and the governor starts again from its full steps
+    state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     wakeSim();
   }
 
@@ -782,6 +784,7 @@ async function start() {
   // at the display's rate. (The display's refresh caps the frame interval from below, so it cannot
   // say how much room there is; the GPU's timestamps per frame are not reliable enough to use.)
   function governor() {
+    if (performance.now() < (state.governFrom ?? 0)) return;
     const P = POWER_MODES[state.power];
     const want = stepsWanted(), cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
     if (P.governor) {

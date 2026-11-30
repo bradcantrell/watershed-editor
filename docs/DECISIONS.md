@@ -684,3 +684,20 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** flushing to the CPU in doubles (a readback each batch); Kahan sums inside the step kernels (past the 8 storage buffers phones allow).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `flushLedger` and `readLedger` in `model/water.js`; the bucket kernel in `model/ecology.js`; checks 17, 40, 63.
+
+### 76. Ping-pong flow buffers (open item 29, in part)
+- **Decision:** the water step alternates its two flow buffers. The flux kernel reads the old flows from one and writes the new ones to the other, and the next step goes the other way.
+  - Before, the depth kernel copied each cell's new flows back into the first buffer every step: 32 bytes a cell a step, in kernels bound by memory at 2048.
+  - The flux, depth and gauge kernels, and erosion's transport kernel, are built for both orders. `Water.currentFlux` names the buffer with the current flows.
+  - The old kernels stay as `setKernels('copy')`, for the equality check.
+- **Result (check 64):**
+  - The same storm with erosion on, in batches of odd and even lengths, gives the same depth, speed, flows, suspended sediment and bed, bit for bit (0 cells differ in each).
+  - 16 steps cost 14.85 ms at 2048 (was 16.61) and 3.03 ms at 1024 (was 3.61).
+- **Governor (decision 69, amended):**
+  - The new kernels compile on a new landscape's first frames, which read as slow and made the governor cut to 6 steps at 2048. It now waits 2.5 s after a new landscape (`GOVERNOR_WARMUP_MS`).
+  - Its slow threshold is now 18 ms (was 20), so frames do not settle just under 20. 2048 now holds 12 of 16 steps (was 11) at 14.1 ms a frame and 57 frames/s. 1024 keeps all 16.
+- **Not reached:** 16 steps in 16 ms at 2048 with the draw (14.85 + about 2-3 ms). Item 29 stays open for the rest:
+  - folding the erosion apply step into the slumping kernels (bit-exact if the additions keep their order; about 0.7 ms a frame at 2048);
+  - a tiled flux kernel.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `setKernels`, `step` in `model/water.js`; `makeTransport` in `model/erosion.js`; `governor` in `main.js`; checks 59, 64.

@@ -68,7 +68,8 @@ export class Erosion {
     this.k = {};
 
     // 1. Transport with the water (reads the old depths; the depth kernel runs after this).
-    this.k.transport = perCell((i, x, y) => {
+    // Built for either flow buffer holding the new flows (decision 76).
+    const makeTransport = (F2) => perCell((i, x, y) => {
       const c = conc(i), ownA = F2.element(i.mul(2)), ownD = F2.element(i.mul(2).add(1));
       let fin = float(0), fout = float(0), edgeOut = float(0);
       for (const p of PIPES) {
@@ -82,6 +83,7 @@ export class Erosion {
       S2.element(i).assign(max(S.element(i).add(fin.sub(fout.mul(c)).mul(dt / area)), 0));
       LG.element(i).addAssign(edgeOut.mul(c).mul(dt / area));
     });
+    this.k.transport = makeTransport(F2); this.k.transportA = makeTransport(w.flux);
 
     // 2. Exchange with the bed (reads the new depths and speeds).
     this.k.exchange = perCell((i, x, y) => {
@@ -228,7 +230,7 @@ export class Erosion {
   setEnabled(on) {
     this.enabled = !!on;
     this.water.setCoupled(this.enabled ? {
-      afterFlux: [this.k.transport], afterDepth: [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
+      afterFlux: { B: [this.k.transport], A: [this.k.transportA] }, afterDepth: [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
       afterBatch: (waterSeconds) => this._afterBatch(waterSeconds),
     } : null);
   }

@@ -28,7 +28,7 @@ export async function run(page) {
     water.setRain({ on: true, mmPerH: P.RAIN_MM_PER_H });
     await W.run(water, Math.round(P.WATER_S / water.dt), 1000);
     const ro = await water.readout();
-    const F = new Float32Array(await w.renderer.getArrayBufferAsync(water.flux.value));
+    const F = new Float32Array(await w.renderer.getArrayBufferAsync(water.currentFlux.value));
     W.restore(w);
     await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
 

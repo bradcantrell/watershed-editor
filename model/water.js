@@ -43,6 +43,7 @@ export class Water {
     this.sumLedger = instancedArray(C.SUM_PARTS, 'vec4');
 
     this.dt = dt;                   // s; fixed when the kernels are built
+    this.mode = 'pingpong'; this.cur = 0;   // decision 76: which flow buffer holds the current flows
     this.time = 0;                  // s of water time since the last reset
     this.springs = [];              // [{x, z, q}] for the view and saving
     this.u = {
@@ -86,7 +87,9 @@ export class Water {
     //    (Bates et al. 2010, per unit width q = Q / b).
     const F2 = this.flux2;
     const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
-    this.k.flux = perCell((i, x, y) => {
+    // Built for both orders of the two flow buffers (decision 76): the old flows in Fo, the new in Fn.
+    const makeFlux = (Fo, Fn) => perCell((i, x, y) => {
+      const F = Fo, F2 = Fn;
       const z = t._ground(i).toVar(), d = D.element(i).toVar(), eta = z.add(d).toVar();
       const sf = SF.element(i).toVar();
       const th = u.theta, side = float(1).sub(th).mul(0.5).toVar();
@@ -125,13 +128,16 @@ export class Water {
       F2.element(i.mul(2)).assign(vec4(out[0], out[1], out[2], out[3]).mul(k));
       F2.element(i.mul(2).add(1)).assign(vec4(out[4], out[5], out[6], out[7]).mul(k));
     });
+    this.k.flux = makeFlux(F, F2);   // 'copy': always F -> F2 (the depth kernel copies F2 back into F)
+    this.k.fluxAB = this.k.flux; this.k.fluxBA = makeFlux(F2, F);
 
     // 2. Depth from the flows in and out, then rain, springs, infiltration, evaporation.
     //    Reads the new flows from F2 and, at the end, copies this cell's into F.
-    this.k.depth = perCell((i, x, y) => {
+    // copyTo: 'copy' mode writes this cell's new flows back into F; 'pingpong' leaves them where they are.
+    const makeDepth = (Fn, copyTo) => perCell((i, x, y) => {
+      const F2 = Fn;
       const ownA = F2.element(i.mul(2)).toVar(), ownD = F2.element(i.mul(2).add(1)).toVar();
-      F.element(i.mul(2)).assign(ownA);
-      F.element(i.mul(2).add(1)).assign(ownD);
+      if (copyTo) { copyTo.element(i.mul(2)).assign(ownA); copyTo.element(i.mul(2).add(1)).assign(ownD); }
       let fin = float(0), fout = float(0), edgeOut = float(0), qx = float(0), qz = float(0);
       for (const p of PIPES) {
         const own = (p.buf === 'A' ? ownA : ownD)[p.c].toVar();
@@ -162,6 +168,9 @@ export class Water {
       const vel = select(dm.greaterThan(C.WATER_VELOCITY_MIN_DEPTH_M), vec2(qx, qz).div(dm.mul(dx)), vec2(0, 0));
       V.element(i).assign(vec4(vel.x, vel.y, sf.w, 0));
     });
+    this.k.depth = makeDepth(F2, F);
+    this.k.depthB = makeDepth(F2, null); this.k.depthA = makeDepth(F, null);
+    this.k.copyBA = perCell((i) => { for (const o of [0, 1]) F.element(i.mul(2).add(o)).assign(F2.element(i.mul(2).add(o))); });
 
     this.k.surfaceNeutral = perCell((i) => { SF.element(i).assign(vec4(1, C.MANNING_N_S_PER_M_1_3, C.MANNING_N_S_PER_M_1_3, 1)); });
     this.k.reset = perCell((i) => {
@@ -204,7 +213,7 @@ export class Water {
     // Outlet gauge: outflow summed along each edge in GAUGE_PARTS pieces.
     const P = C.GAUGE_PARTS, per = N / P;
     if (!Number.isInteger(per)) throw new Error(`Water: grid ${N} is not a multiple of ${P}`);
-    this.k.gauge = Fn(() => {
+    const makeGauge = (F) => Fn(() => {
       const tid = int(instanceIndex), edge = tid.div(P), part = tid.mod(P);
       const s = float(0).toVar();
       Loop(per, ({ i: k }) => {
@@ -220,6 +229,7 @@ export class Water {
       });
       this.gauge.element(tid).assign(s);
     })().compute(4 * P, [64]);
+    this.k.gaugeA = makeGauge(F); this.k.gaugeB = makeGauge(F2);
 
     // Whole-grid sums for the readout (strided so neighbouring threads read neighbouring cells).
     const S = C.SUM_PARTS, perS = total / S;
@@ -270,20 +280,42 @@ export class Water {
     this._batchN = -1;
   }
 
+  // How each step moves the flows (decision 76): 'pingpong' (the default) alternates the two flow
+  // buffers, so the new flows stay where the flux kernel wrote them; 'copy' (the kernels before)
+  // writes them back into the first buffer every step. The arithmetic is the same, so the results
+  // are too, bit for bit (check 64); ping-pong saves the copy's 32 bytes a cell a step.
+  setKernels(mode) {
+    if (mode !== 'pingpong' && mode !== 'copy') throw new Error(`Water: unknown kernels "${mode}"`);
+    if (mode === this.mode) return;
+    // Put the current flows into the first buffer, where 'copy' keeps them.
+    if (this.cur) { this.renderer.compute(this.k.copyBA); this.cur = 0; }
+    this.mode = mode; this._batchN = -1;
+  }
+  // The buffer holding the current flows (m^3/s, axis then diagonal pipes of each cell).
+  get currentFlux() { return this.cur ? this.flux2 : this.flux; }
+
   // Advance the water by n steps of dt.
   step(n = 1) {
     if (!(n >= 1)) return;
-    if (this._batchN !== n) {
+    if (this._batchN !== n || this._batchCur !== this.cur) {
       this._batch = [];
-      const a = this.coupled?.afterFlux ?? [], b = this.coupled?.afterDepth ?? [];
-      for (let s = 0; s < n; s++) { this._batch.push(this.k.flux, ...a, this.k.depth, ...b); if ((s + 1) % C.LEDGER_FLUSH_STEPS === 0 || s === n - 1) this._batch.push(this.k.flushLedger); }   // decision 75
-      this._batchN = n;
+      const af = this.coupled?.afterFlux, b = this.coupled?.afterDepth ?? [];
+      const after = (buf) => (Array.isArray(af) ? af : af?.[buf]) ?? [];   // coupled kernels that read the new flows, by the buffer they are in
+      let cur = this.cur;
+      for (let s = 0; s < n; s++) {
+        if (this.mode === 'copy') this._batch.push(this.k.flux, ...after('B'), this.k.depth, ...b);
+        else if (cur === 0) { this._batch.push(this.k.fluxAB, ...after('B'), this.k.depthB, ...b); cur = 1; }
+        else { this._batch.push(this.k.fluxBA, ...after('A'), this.k.depthA, ...b); cur = 0; }
+        if ((s + 1) % C.LEDGER_FLUSH_STEPS === 0 || s === n - 1) this._batch.push(this.k.flushLedger);   // decision 75
+      }
+      this._batchN = n; this._batchCur = this.cur; this._batchEnd = cur;
     }
     this.renderer.compute(this._batch);
+    this.cur = this._batchEnd;
     this.time += n * this.dt;
     this.coupled?.afterBatch?.(n * this.dt);
   }
-  reset() { this.renderer.compute([this.k.reset, this.k.resetTotals]); this.time = 0; }
+  reset() { this.renderer.compute([this.k.reset, this.k.resetTotals]); this.time = 0; this.cur = 0; }
   // Rain-paint step of dt seconds with the terrain's brush at its last pick (strength sets the rate).
   paintRain(dt) {
     const t = this.terrain;
@@ -330,7 +362,7 @@ export class Water {
 
   // Small readout for the screen: discharge by edge (m^3/s), stored water and ledger totals (m^3).
   async readout() {
-    this.renderer.compute([this.k.gauge, this.k.sums]);
+    this.renderer.compute([this.cur ? this.k.gaugeB : this.k.gaugeA, this.k.sums]);
     const [g, sd, sl] = await Promise.all([this._read(this.gauge), this._read(this.sumDepth), this._read(this.sumLedger)]);
     const P = C.GAUGE_PARTS, area = this.terrain.cellSize ** 2;
     const edges = [0, 1, 2, 3].map((e) => { let s = 0; for (let p = 0; p < P; p++) s += g[e * P + p]; return s; });
