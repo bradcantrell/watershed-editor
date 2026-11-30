@@ -30,3 +30,19 @@ export function downsampleClasses(c, n, f) {
   }
   return out;
 }
+
+// Several values per cell (k a cell, interleaved), each the mean of its f x f block, or the sum
+// (sum: true, for amounts per cell such as a spring's m^3/s, so the total is kept). Saved scenes
+// opened on a smaller grid (decision 73).
+export function downsampleChannels(a, n, f, k = 1, { sum = false } = {}) {
+  const m = n / f;
+  if (!Number.isInteger(m)) throw new Error(`downsampleChannels: ${n} is not a multiple of ${f}`);
+  if (a.length !== k * n * n) throw new Error(`downsampleChannels: ${a.length} values for ${k} x ${n} x ${n}`);
+  const out = new Float32Array(k * m * m), w = sum ? 1 : 1 / (f * f);
+  for (let J = 0; J < m; J++) for (let I = 0; I < m; I++) for (let c = 0; c < k; c++) {
+    let s = 0;
+    for (let j = 0; j < f; j++) { const row = ((J * f + j) * n + I * f) * k + c; for (let i = 0; i < f; i++) s += a[row + i * k]; }
+    out[(J * m + I) * k + c] = s * w;
+  }
+  return out;
+}

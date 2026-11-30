@@ -21,7 +21,7 @@ import { GUIDE_STEPS } from './interface/guide-text.js';
 import { makeZip, readZip } from './interface/zip.js';
 import { Activity } from './interface/activity.js';
 import { classifyDevice, gridCap, POWER_MODES, FALLBACK_GRID, SMALL_GRID, UNKNOWN_FRAME_MS } from './interface/device.js';
-import { downsampleHeights, downsampleClasses } from './model/resample.js';
+import { downsampleHeights, downsampleClasses, downsampleChannels } from './model/resample.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
 const LINE_TOOLS = new Set(['wall', 'channel']);
@@ -54,6 +54,7 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 // by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
+const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const FULL_SLOW_MS = 20;                 // ms between frames (under 50 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
 const FULL_OK_MS = 17.5;                 // ms between frames under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
@@ -447,13 +448,28 @@ async function start() {
       ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : [])];
   }
   async function saveScene() { download(await makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
+  // A one-line notice for a few seconds (decision 73).
+  function showNotice(text) {
+    const el = document.getElementById('notice');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(state.noticeTimer); state.noticeTimer = setTimeout(() => { el.hidden = true; }, NOTICE_MS);
+  }
   async function openScene(buffer) {
     const files = await readZip(buffer);
     const need = (n) => { const f = files.get(n); if (!f) throw new Error(`scene file has no ${n}`); return f; };
     const scene = JSON.parse(new TextDecoder().decode(need('scene.json')));
     if (scene.format !== SCENE_FORMAT) throw new Error(`not a Watershed Editor scene (format "${scene.format}")`);
-    const n = scene.landscape.size, f32 = (name) => { const b = need(name); const a = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(); if (a.length !== n * n) throw new Error(`${name}: ${a.length} values for a ${n} grid`); return a; };
-    const data = { heights: f32('heights.f32'), size: n, cellSize: scene.landscape.cellSize_m, title: scene.landscape.title };
+    const saved = scene.landscape.size;
+    // A scene saved on a bigger grid than this device takes opens averaged down to its grid (decision
+    // 73): heights, change, soil, water and the plants as block means, springs as block sums (their
+    // flow is kept), land cover by the most common class. Not conditioned again: the ground is the
+    // scene's own work, dams and ponds included.
+    let fct = 1; while (saved / fct > state.gridCap) fct *= 2;
+    const n = saved / fct;
+    const raw = (name, k = 1) => { const b = need(name); const a = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(); if (a.length !== k * saved * saved) throw new Error(`${name}: ${a.length} values for a ${saved} grid`); return a; };
+    const fk = (name, k = 1, opt = {}) => (fct === 1 ? raw(name, k) : downsampleChannels(raw(name, k), saved, fct, k, opt));
+    const f32 = (name, opt) => fk(name, 1, opt);
+    const data = { heights: f32('heights.f32'), size: n, cellSize: scene.landscape.cellSize_m * fct, title: scene.landscape.title };
     state.lastOpened = data;
     await newLandscape({ kind: 'heights', data });
     terrain.setChange(f32('change.f32'));
@@ -461,21 +477,24 @@ async function start() {
     water.setDepth(f32('water.f32'));
     // The plants, if the file has them (scenes saved before stage 2 start their plants from suitability).
     if (scene.plants) {
-      const fk = (name, k) => { const b = need(name); const a = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(); if (a.length !== k * n * n) throw new Error(`${name}: ${a.length} values for a ${n} grid`); return a; };
-      if (scene.plants.landcover) { const b = need(scene.plants.landcover); state.landcover = b.slice(); }
+      if (scene.plants.landcover) { const b = need(scene.plants.landcover).slice(); state.landcover = fct === 1 ? b : downsampleClasses(b, saved, fct); }
       ecology.setState({ cover: fk(scene.plants.cover, 4), wetland: fk(scene.plants.wetland, 1), landuse: fk(scene.plants.landuse, 1), bucket: fk(scene.plants.bucket, 2), env: fk(scene.plants.record, 4) });
       state.plantStart = scene.plants.start ?? state.plantStart;
       sidebar.show('plantStart', state.plantStart);
       if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
     }
     state.springMarkers = scene.springs ?? [];
-    water.setSpringField(f32('springs.f32'), state.springMarkers);
+    water.setSpringField(f32('springs.f32', { sum: true }), state.springMarkers);
     view.setSprings(state.springMarkers);
     for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
     for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart', 'power'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
     water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
     state.landscape.title = scene.landscape.title;
+    if (fct > 1) {
+      state.landscape.downsampled = { from: saved, factor: fct };
+      showNotice(`Opened at ${n} x ${n} cells of ${data.cellSize} m, averaged from the saved ${saved} x ${saved}, to fit this device.`);
+    }
     return scene;
   }
 

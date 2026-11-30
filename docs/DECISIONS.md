@@ -646,3 +646,14 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a tooltip (none on touch screens); a fixed estimate (not honest across devices).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `setTrees` and `treesCost` in `main.js`; check 61.
+
+### 73. Saved scenes open at the device's grid (open item 26)
+- **Decision:** a scene file saved on a bigger grid than the device takes (a 1024 scene on a phone or in saver, `state.gridCap`) opens averaged down by a power of two.
+  - Heights, change, soil, water depth, plant cover, wetland, land use, soil water and the plants' record become block means. Springs are block sums, so their flow is kept. Land cover goes by the most common class, as for Doyles (decision 63).
+  - The ground is not conditioned again, unlike a tracked scene: it is the scene's own work, dams and ponds included. Averaging can leave a few shallow new pits, which fill as ponds.
+  - A one-line notice says what happened for 7 s, for example "Opened at 512 x 512 cells of 20 m, averaged from the saved 1024 x 1024, to fit this device." The readout's "(coarser cells)" stays.
+  - Saving again saves the smaller grid.
+- **Check 62:** a 1024 scene with rain and a spring, saved and opened with the grid capped at 512. It comes in at 512 cells of 20 m. Mean ground, water volume, spring flow and plant cover are kept to within 1e-7, and the notice shows.
+- **Alternatives:** a warning and opening at 1024 anyway (memory on a phone); refusing to open.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `openScene` and `showNotice` in `main.js`; `downsampleChannels` in `model/resample.js`; check 62.
