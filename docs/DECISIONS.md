@@ -601,3 +601,21 @@ while building inside an approved step and reported afterwards.
   - Half-resolution drawing of the 2048 terrain (the draw is 1.5 ms, not the cost).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `governor` and `FULL_*` in `main.js`; check 59.
+
+### 70. Rain splash (open item 8; amends 47)
+- **Decision:** raindrops detach soil as in the revised Morgan-Morgan-Finney model (Morgan 2001, Catena 44): F = K KE exp(-0.05 h) (1 - GC).
+  - The drops' energy per mm of rain is 11.9 + 8.7 log10 I in the open (Wischmeier and Smith 1978, I up to 76 mm/h), and 15.8 sqrt(PH) - 5.87 as drip under a canopy PH metres tall (Brandt 1990). The canopy share CC of the rain arrives as drip.
+  - h is the water depth in mm. GC is the ground's cover of litter and stems.
+  - K = 0.7 g/J, a loam within the revised MMF's guide range of about 0.1 (clay) to 1.2 (sand). That range is recalled, not checked against the paper (open item 14).
+  - Loose soil is 1300 kg/m^3 (chosen).
+  - Per community (CC, PH, GC), chosen with the USLE's descriptions: cove 0.95, 25 m, 0.98; oak-pine 0.9, 20 m, 0.97; meadow 0.8, 0.5 m, 0.9; riparian 0.9, 15 m, 0.95; wetland 0.8, 1.5 m, 0.9; bare 0, 0, 0.
+  - The plants' effects kernel writes each cell's exposure as cover-weighted means. A splash kernel runs once per batch of water steps, puts the soil knocked loose into the water where water stands over the ground, and takes it from the soil and the bed (times the morphology factor). The existing transport and deposition then carry it or drop it.
+  - Where no water stands, splashed soil lands nearby, for no net change. With the plants not acting there is no splash, so stage 1's bare physics and its calibrations are as before.
+- **Check 40** (one storm of 30 mm/h for an hour on a 9 % plot of 1.64 km^2):
+  - Bare ground loses 392 m^3 (was 49): about 3.1 t/ha, below a rough RUSLE figure for such a storm and plot (tens of t/ha) but nearer.
+  - Meadow loses 3.4 m^3 (was 0): meadow / bare 0.0086, inside the USLE pasture range 0.003-0.013. The check now asserts both ends.
+  - Forest loses 0 (was 0). It soaks up the storm (runoff 0.4 %), so what splashes finds no water to carry it. That is still below the USLE forest range (0.0001-0.001), which counts years of storms, including the rare ones that run off forest soils.
+  - The sediment balance still closes (2.5e-5).
+- **Alternatives:** the Hairsine-Rose framework (a separate re-detachable sediment class, finer; more state per cell); splash scaled by intensity squared (no plant energy terms).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `SPLASH_*` in `model/constants.js`; `k.splash` in `model/erosion.js`; the effects kernel in `model/ecology.js`; check 40.

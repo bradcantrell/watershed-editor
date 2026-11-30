@@ -11,7 +11,8 @@
 // - Soil loss, as the USLE cover factor C, the soil lost under a cover over that from bare
 //   fallow (Wischmeier and Smith 1978, Agriculture Handbook 537): undisturbed forest with full
 //   canopy and litter 0.0001-0.001 (table 11); pasture with 95-100 % grass cover 0.003, 80 %
-//   0.013 (table 10). Expected: forest / bare at most 0.001, meadow / bare at most 0.013.
+//   0.013 (table 10). Expected: forest / bare at most 0.001, meadow / bare 0.003-0.013 (with rain
+//   splash, decision 70; before it, a meadow whose flows stayed under its critical shear lost nothing).
 // Also: the water and sediment balances close with the plants acting.
 export const name = 'plants: forest, meadow and bare plots against plot studies';
 
@@ -63,14 +64,14 @@ export async function run(page) {
     if (!(F.rc < Me.rc && Me.rc < B.rc)) fail(`runoff should rise from forest to meadow to bare: ${(F.rc * 100).toFixed(1)}, ${(Me.rc * 100).toFixed(1)}, ${(B.rc * 100).toFixed(1)} %`);
     const cF = F.lossM3 / B.lossM3, cM = Me.lossM3 / B.lossM3;
     if (!(cF <= 0.001)) fail(`forest / bare soil loss ${cF.toExponential(2)}; USLE C for undisturbed forest with full canopy and litter is 0.0001-0.001`);
-    if (!(cM <= 0.013)) fail(`meadow / bare soil loss ${cM.toExponential(2)}; USLE C for pasture with 80-100 % grass cover is 0.003-0.013`);
+    if (!(cM >= 0.003 && cM <= 0.013)) fail(`meadow / bare soil loss ${cM.toExponential(2)}; USLE C for pasture with 80-100 % grass cover is 0.003-0.013`);
     const pct = (v) => `${(v * 100).toFixed(1)} %`;
     return {
       runoffCoefficient: `forest ${pct(F.rc)}, meadow ${pct(Me.rc)}, bare ${pct(B.rc)} (Maetens et al. 2012: natural vegetation < 5 %, bare 5-10 % as annual means; Price et al. 2010: forest infiltration above all but rare storms, pasture's exceeded by common ones)`,
       soilLostM3: `forest ${F.lossM3.toFixed(2)}, meadow ${Me.lossM3.toFixed(2)}, bare ${B.lossM3.toFixed(1)}`,
       coverFactor: `forest / bare ${cF.toExponential(2)} (USLE 0.0001-0.001), meadow / bare ${cM.toExponential(2)} (USLE 0.003-0.013)`,
       balances: `water ${Math.max(...Object.values(res).map((r) => Math.abs(r.waterResidual))).toExponential(1)}, sediment ${Math.max(...Object.values(res).map((r) => Math.abs(r.sedResidual))).toExponential(1)} (largest residuals)`,
-      note: 'the model has no rain-splash detachment, so a cover whose flows stay under its critical shear loses nothing; USLE C includes splash',
+      note: 'rain splash detaches soil where water stands over the ground (decision 70); the forest soaks up this storm (runoff under 1 %), so what splashes there finds no water to carry it, below the USLE forest range',
     };
   }, { N, DX, SLOPE, RAIN_MM_PER_H, STORM_S, DRAIN_S, BALANCE_TOL });
 }

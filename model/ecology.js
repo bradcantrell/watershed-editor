@@ -212,6 +212,11 @@ export class Ecology {
       const n0 = C.MANNING_N_S_PER_M_1_3;
       SF.element(i).assign(select(on, vec4(ksat, mean(C.ECO_N_SHEET), mean(C.ECO_N_DEEP), tauc), vec4(1, n0, n0, 1)));
       this.longTerm.kMult.element(i).assign(select(on, mean(C.ECO_LT_KSED_MULT), float(1)));
+      // Rain splash (decision 70): each community's exposure, the share of open rain and the drip
+      // energy reaching bare ground, as cover-weighted means.
+      const openShare = C.SPLASH_CC.map((cc, k) => (1 - cc) * (1 - C.SPLASH_GC[k]));
+      const drip = C.SPLASH_CC.map((cc, k) => cc * Math.max(15.8 * Math.sqrt(C.SPLASH_PH_M[k]) - 5.87, 0) * (1 - C.SPLASH_GC[k]));
+      this.longTerm.erosion.splashCover.element(i).assign(select(on, vec2(mean(openShare), mean(drip)), vec2(0, 0)));
     });
     // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
     // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps

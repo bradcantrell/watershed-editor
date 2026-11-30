@@ -24,7 +24,7 @@
 // the bed changes M times the exchange (Roelvink 2006), so the sediment balance reads
 //   sum(bed change) = -M x (sum(suspended) + sum(out through edges)).
 
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, clamp, sqrt } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, clamp, sqrt, log, exp } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
@@ -41,9 +41,10 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
+    this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
       law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
-      speedup: uniform(C.NATURE_SPEEDUP_DEFAULT) };
+      speedup: uniform(C.NATURE_SPEEDUP_DEFAULT), splashSeconds: uniform(0) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
     this.years = 0;                                 // ground time since the last reset
@@ -194,6 +195,29 @@ export class Erosion {
       });
     });
 
+    // 7. Rain splash (decision 70): soil knocked loose by the drops goes into the water where there
+    // is water over the ground (where there is none it lands nearby, for no net change), once per
+    // batch of water steps (u.splashSeconds of water). Transport and deposition then carry it or
+    // drop it like any other suspended sediment.
+    const SC = this.splashCover, rainMap = w.rainMap;
+    this.k.splash = perCell((i, x, y) => {
+      const d = D.element(i), soil = T.element(i), sc = SC.element(i);
+      const rate = w.u.rain.mul(rainMap.element(i));                                  // m/s of rain
+      const iMmH = min(rate.mul(3.6e6), C.SPLASH_KE_MAX_I_MM_PER_H);
+      const keOpen = max(log(max(iMmH, 1e-6)).mul(C.SPLASH_KE_B / Math.LN10).add(C.SPLASH_KE_A), 0);   // J/m^2/mm
+      const kePerMm = sc.x.mul(keOpen).add(sc.y);
+      const mm = rate.mul(1000).mul(this.u.splashSeconds);                               // mm of rain in the batch
+      const kg = kePerMm.mul(mm).mul(C.SPLASH_K_G_PER_J * 1e-3).mul(exp(d.mul(-1000 * C.SPLASH_WATER_DECAY_PER_MM)));
+      const o = w.openU;
+      const outlet = x.equal(0).and(o.w.greaterThan(0.5)).or(x.equal(N - 1).and(o.e.greaterThan(0.5)))
+        .or(y.equal(0).and(o.n.greaterThan(0.5))).or(y.equal(N - 1).and(o.s.greaterThan(0.5)));
+      const wet = d.greaterThan(C.EROSION_MIN_DEPTH_M).and(outlet.not());
+      const e = select(wet, min(kg.div(C.SOIL_BULK_DENSITY_KG_PER_M3).mul(this.u.speedup), soil.div(M)), float(0)).toVar();   // m of sediment (the bed changes M times as fast)
+      S.element(i).addAssign(e);
+      Z.element(i).subAssign(e.mul(M));
+      T.element(i).assign(max(soil.sub(e.mul(M)), 0));
+    });
+
     this.k.reset = perCell((i) => {
       CA.element(i).assign(0);
       S.element(i).assign(0); S2.element(i).assign(0); dZ.element(i).assign(0); SL.element(i).assign(vec4(0)); LG.element(i).assign(0);
@@ -238,6 +262,7 @@ export class Erosion {
   // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
   yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
   _afterBatch(waterSeconds) {
+    if (this.water.u.rain.value > 0) { this.u.splashSeconds.value = waterSeconds; this.renderer.compute(this.k.splash); }
     const y = this.yearsFor(waterSeconds);
     this.years += y;
     if (y > 0) this.creep(y);
