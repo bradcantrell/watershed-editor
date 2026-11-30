@@ -54,6 +54,7 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 // by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
+const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const FULL_SLOW_MS = 20;                 // ms between frames (under 50 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
 const FULL_OK_MS = 17.5;                 // ms between frames under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
 const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
@@ -111,6 +112,7 @@ async function start() {
   const query0 = new URLSearchParams(location.search);
   const gridOverride = [256, 512, 1024, 2048].includes(+query0.get('grid')) ? +query0.get('grid') : null;
   let savedPower = null; try { savedPower = localStorage.getItem('watershed-power'); } catch { /* storage blocked */ }
+  try { const t = localStorage.getItem('watershed-trees'); state.treesChoice = t === 'on' ? true : t === 'off' ? false : null; } catch { /* storage blocked */ }
   state.power = POWER_MODES[query0.get('power')] ? query0.get('power') : POWER_MODES[savedPower] ? savedPower : state.device.defaultPower;
   state.gridOverride = gridOverride;
   state.gridCap = gridCap(state.device, state.power, gridOverride);
@@ -527,6 +529,7 @@ async function start() {
       else if (a === 'image') saveImage();
       else if (a === 'video') toggleVideo();
       else if (a === 'orbit') orbitVideo();
+      else if (a === 'trees') setTrees(view.plantsDrawn === false);
       else if (a === 'contours') { state.contours = state.contours ? 0 : contourInterval(); view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
     },
     keys: {
@@ -774,10 +777,35 @@ async function start() {
   function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
   function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
   function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(stepsWanted(), state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
+  // Trees on or off by choice (remembered); turning them on measures what they cost a frame here,
+  // drawn twice in a batch with and without them, and says so under the toggle (phones have no
+  // tooltips; the frame-rate readout cannot show it under a 30 frames/s cap).
+  async function setTrees(on) {
+    state.treesChoice = on;
+    try { localStorage.setItem('watershed-trees', on ? 'on' : 'off'); } catch { /* storage blocked */ }
+    applyPower();
+    sidebar.showText('trees', on ? 'measuring what the trees cost…' : '');
+    if (!on) return;
+    const r = await treesCost();
+    sidebar.showText('trees', r === null ? 'trees on: none in view from here (they are drawn within about 2 km of the camera in 3D)'
+      : `trees on: about ${r.extra.toFixed(1)} ms more a frame here (${r.withMs.toFixed(1)} ms with, ${r.withoutMs.toFixed(1)} without)${state.power !== 'full' ? `, out of ${Math.round(1000 / GOVERNOR_FPS)} ms a frame at ${GOVERNOR_FPS} frames/s` : ''}`);
+  }
+  async function treesCost(frames = TREES_COST_FRAMES) {
+    if (view.mode !== 'orbit') return null;
+    const q = renderer.backend.device.queue;
+    const time = async () => { await q.onSubmittedWorkDone(); const t0 = performance.now(); for (let k = 0; k < frames; k++) view.render(); await q.onSubmittedWorkDone(); return (performance.now() - t0) / frames; };
+    await time();   // warm up: the first frames with trees compile their shaders
+    const withMs = await time();
+    if (!view.plants?.group.visible && !view.grass?.mesh.visible) return null;
+    view.plantsDrawn = false; const withoutMs = await time(); view.plantsDrawn = true;
+    return { withMs, withoutMs, extra: Math.max(0, withMs - withoutMs) };
+  }
   function applyPower() {
     const P = POWER_MODES[state.power];
     activity.fpsCap = state.onBattery ? (P.batteryFpsCap || P.fpsCap) : P.fpsCap;
-    view.plantsDrawn = P.trees && !(state.device.compact && state.power !== 'full');
+    // Drawn trees and grass: off on phones (unless full power) and in saver, unless chosen (decision 72).
+    view.plantsDrawn = state.treesChoice ?? (P.trees && !(state.device.compact && state.power !== 'full'));
+    document.querySelector('[data-action="trees"]')?.classList.toggle('tg-on', view.plantsDrawn !== false);
     state.stepsCap = null;   // each mode starts with the steps it asks for; the governor trims from there
     sidebar.show('power', state.power);
     if (state.gridCap < C.DEFAULT_GRID_SIZE && sidebar.param('grid') > state.gridCap) sidebar.setParam('grid', SMALL_GRID, false);   // say what the hills button will make
@@ -933,7 +961,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
-    activity, setPower, wakeSim, stepsNow, firstRain, setDrawer, showValueAt,
+    activity, setPower, setTrees, wakeSim, stepsNow, firstRain, setDrawer, showValueAt,
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

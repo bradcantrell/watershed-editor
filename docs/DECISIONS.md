@@ -636,3 +636,13 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a grass texture on the ground only (no parallax, reads as paint up close); billboards (a different style from the trees).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `view/grass.js`; `AUTUMN_A` / `AUTUMN_B` in `view/plants.js`; check 60.
+
+### 72. A trees toggle, with its cost in words (open item 27)
+- **Decision:** a "trees" toggle in the view section turns the drawn trees and grass on or off by choice. It overrides the default (off on phones unless at full power, off in saver), and the choice is remembered in the browser (`watershed-trees`).
+  - Turning it on measures what the trees cost a frame on this device. The view is drawn in a batch with them and without them, after two warm-up batches so the first frames' shader compiling is not counted. The result appears in words under the toggle, because phones have no tooltips and a 30 frames/s cap hides the cost from the frame-rate readout.
+  - Example: "trees on: about 4.0 ms more a frame here (4.7 ms with, 0.6 without), out of 33 ms a frame at 30 frames/s".
+  - With no trees in reach it says so.
+- **Check 61** (phone emulation): trees start off; the toggle turns them on and shows a measured cost; it is remembered; it turns them off. The number above is this workstation's GPU at phone resolution, not a phone's.
+- **Alternatives:** a tooltip (none on touch screens); a fixed estimate (not honest across devices).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `setTrees` and `treesCost` in `main.js`; check 61.
