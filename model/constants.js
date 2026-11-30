@@ -334,3 +334,11 @@ export const ECO_MANAGED_MEADOW = { 21: 0.8, 22: 0.4, 23: 0.15, 24: 0, 81: 1, 82
 export const ECO_BRUSH_RATE = 6;                 // per s at full strength: how fast the plant brush brings cover to its target (an exponential approach); chosen
 export const ECO_BRUSH_LANDUSE_AT = 0.3;         // brush weight above which the brush sets the land use; chosen
 
+
+// Water moving under the ground (open item 13; model/subsurface.js, decision 78).
+export const SUB_KSAT0_M_PER_S = 63e-3 / 3600;     // m/s, saturated conductivity at the surface: 63 mm/h, forest soils of the southern Blue Ridge, 0-25 cm (Price, Jackson and Parker 2010, J. Hydrology 383; as ECO_KSAT_MM_PER_H)
+export const SUB_DRAINABLE_POROSITY = 0.04;        // m^3/m^3, water given up as the water table falls: regolith specific yield 0.01-0.08 (25th-75th percentiles of 21 values, Swain, Mesko and Hollyday 2004, USGS PP 1422-A, p. 7, after Rutledge and Mesko 1996); the middle, chosen
+export const SUB_DECAY_M = 0.25;                   // m, depth over which the conductivity falls by e: TOPMODEL's m over the drainable porosity, 10 mm / 0.04 (m = 10 mm, range 5-100, Wolock 1993, USGS WRI 93-4124, table 3; not a Blue Ridge calibration); chosen, to be tested against the gauges' recession (part 3)
+export const SUB_LEAK_MM_PER_DAY = 0;              // mm/day, leakage from the saturated soil to the bedrock below, lost to the model; none: the regolith's drainage is what returns as base flow (Nelms, Harlow and Hayes 1997, USGS WSP 2457: effective recharge 161-230 mm/yr in Blue Ridge basins); kept for designs that lose water downward; chosen
+export const SUB_MAX_SLOPE = 1.25;                 // tan, steepest soil-mantled slope (SOIL_MANTLED_MAX_GRADIENT): the fastest the wave can run, for the step limit
+export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)

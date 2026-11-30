@@ -1,6 +1,6 @@
 # Plan: water moving under the ground (open item 13)
 
-A draft for Brad's decision, not approved and not built. It would be a stage of its own (open
+Approved by Brad (2026-11-30): built now, in the four parts below, with the plants' wetness from it (part 3) and a USGS gauge for the recession. Part 1 is done (decision 78). It would be a stage of its own (open
 item 13 is sized L).
 
 ## What is missing today

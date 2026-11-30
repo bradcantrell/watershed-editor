@@ -9,6 +9,7 @@ import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
+import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
@@ -121,7 +122,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
-  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -200,6 +201,7 @@ async function start() {
       const brush = terrain?.brush;
       section?.dispose();
       ecology?.dispose();
+      subsurface?.dispose();
       longTerm?.dispose();
       erosion?.dispose();
       water?.dispose();
@@ -207,6 +209,7 @@ async function start() {
       terrain = new Terrain(renderer, size, cellSize);
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
+      subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
       section = new Section(renderer, terrain, water);
@@ -230,6 +233,7 @@ async function start() {
     terrain.setLine(lineSettings);
     terrain.clearUndo();
     water.reset();
+    subsurface.reset();
     erosion.reset();
     longTerm.reset();
     state.groundMode = 'storm';
@@ -980,6 +984,7 @@ async function start() {
     get longTerm() { return longTerm; },
     get section() { return section; },
     get ecology() { return ecology; },
+    get subsurface() { return subsurface; },
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,

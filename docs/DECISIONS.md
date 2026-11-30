@@ -722,3 +722,30 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** overlap for every pair, meadow included (grass persisted under oak-pine, check 38); 0.9 for trees (3 % mixed, too narrow).
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `ECO_NICHE_OVERLAP` in `model/constants.js`; `k.grow` in `model/ecology.js`; checks 35, 37, 38, 44, 65.
+
+### 78. Water under the ground, part 1: the saturated layer (open item 13)
+- **Asked:** Brad approved `docs/PLAN-SUBSURFACE-FLOW.md` to be built now, in its four parts. Part 1 is the saturated layer, its lateral flow and its balance on test slopes. It is not yet coupled to the bucket or the surface water (part 2).
+- **Model (`model/subsurface.js`):** a kinematic wave in one saturated layer per cell above the bedrock, as in TOPMODEL's derivation (Beven and Kirkby 1979) and DHSVM (Wigmosta, Vail and Lettenmaier 1994).
+  - The state is S, m of water. The layer's thickness is S / phi, at most the terrain's soil depth D.
+  - Conductivity falls with depth z as K0 exp(-z / f), so the transmissivity is T(h) = K0 f (exp(-(D - h) / f) - exp(-D / f)).
+  - Each cell sends Q_k = T tan(beta_k) b_k to each lower neighbour, with Quinn et al.'s (1991) contour lengths (0.5 dx on the axes, 0.354 dx on the diagonals). For a flux linear in slope these make the flow vector on a plane the same in every direction (derived; the surface pipes' widths in `model/pipes.js` are for Manning's square root instead).
+  - The plan said to route with the long-term mode's weights. The pipes here are the same idea (eight directions in proportion to slope), but are computed in the step itself so that the flow follows the ground as it changes.
+  - Open edges let the flow out as if the slope went on; walls stop it.
+  - Two kernels a step. The first gives each cell's transmissivity limited to what it holds. The second gathers what the neighbours send. Steps are sub-stepped to Courant 0.5 at the steepest soil-mantled slope (one sub-step per 6 h at 10 m cells).
+  - The ledger (recharge, exfiltration, leakage, out through an edge) is a compensated sum, as the water's (decision 75).
+- **Constants:**
+  - K0 = 63 mm/h (Price, Jackson and Parker 2010, as the plants' Ksat).
+  - phi = 0.04, the middle of regolith specific yields 0.01-0.08 (Swain, Mesko and Hollyday 2004, USGS PP 1422-A).
+  - f = 0.25 m, TOPMODEL's m = 10 mm (Wolock 1993) over phi. It is not a Blue Ridge calibration and is to be tested against the gauges' recession in part 3.
+  - Leakage to bedrock is none by default. In Blue Ridge basins the regolith's drainage is what returns as base flow (Nelms, Harlow and Hayes 1997, USGS WSP 2457), so water leaked out of the model would be missing from the streams.
+- **Gauges found for part 3 (USGS NWIS):** no gauge is in the Doyles box. Inside the scenes:
+  - White Oak Run near Grottoes (01628060, 5.05 km², 1979-96): the catchment of TOPMODEL's first calibration (Hornberger et al. 1985). It is in the Moormans box.
+  - NF Moormans near White Hall (02031500, 29.0 km², 1952-63 and 1982-84): in the Sugar Hollow box.
+  - Moormans near Free Union (02032250, 199 km², running).
+  - Mechums near White Hall (02031000, 247 km², running).
+- **Checks:**
+  - 66 (generated hills, 2 mm/h of recharge for 1.5 days, then 1.5 days without, leakage switched on for the test): the balance closes to 4e-7 of the recharge, and no cell is below empty or above its soil's room.
+  - 67 (a 1 km plane at gradient 0.5 over 1 m of soil, steady recharge set so it saturates 600 m down): the layer matches the analytic profile to 0.002 % of the soil depth. Outflow at the foot and return flow are within 0.02 % of the analytic.
+- **Cost:** 0.06 ms a step at 1024.
+- **Who:** Brad (scope); Claude (hub) relayed; Claude (build).
+- **Revisit:** `model/subsurface.js`; `SUB_*` in `model/constants.js`; checks 66, 67.
