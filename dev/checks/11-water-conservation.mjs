@@ -3,7 +3,7 @@
 // balance cannot pass by leaving one out.
 export const name = 'water is conserved';
 
-const TOLERANCE = 1e-4;   // fraction of the water put in; chosen (float32 sums over a million cells)
+const TOLERANCE = 1e-6;   // fraction of the water put in; chosen (measured 1.6e-7 with the compensated depth, decision 79; was 1e-4)
 
 export async function run(page) {
   return await page.evaluate(async ({ TOLERANCE }) => {

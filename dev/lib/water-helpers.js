@@ -32,7 +32,7 @@ export async function run(water, n, batch = 500) {
 // Totals in m^3, summed in double precision from full readbacks.
 export async function totals(water) {
   const area = water.terrain.cellSize ** 2;
-  const [d, lg] = await Promise.all([water.readDepth(), water.readLedger()]);
+  const [d, lg] = await Promise.all([water.readDepthExact(), water.readLedger()]);
   let stored = 0, rainIn = 0, inf = 0, ev = 0, out = 0;
   for (let k = 0; k < d.length; k++) stored += d[k];
   for (let k = 0; k < lg.length; k += 4) { rainIn += lg[k]; inf += lg[k + 1]; ev += lg[k + 2]; out += lg[k + 3]; }

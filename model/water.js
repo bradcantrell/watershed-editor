@@ -26,7 +26,7 @@ export class Water {
     this.depth = instancedArray(n, 'float');
     this.flux = instancedArray(2 * n, 'vec4');   // m^3/s, axis then diagonal pipes of each cell
     this.flux2 = instancedArray(2 * n, 'vec4');  // the step's new flows, before they replace flux
-    this.velocity = instancedArray(n, 'vec4');   // xy: speed (m/s, x east, y south); z: the critical-shear multiplier passed on to the erosion kernel (kept here: that kernel is at WebGPU's 8 storage buffers)
+    this.velocity = instancedArray(n, 'vec4');   // xy: speed (m/s, x east, y south); z: the critical-shear multiplier passed on to the erosion kernel (kept here: that kernel is at WebGPU's 8 storage buffers); w: the depth's compensation, lo (decision 79)
     // The ground's surface as plants set it (stage 2 part 2): x infiltration multiplier, y Manning's n
     // for sheet flow, z Manning's n for deeper flow (s/m^(1/3)), w critical-shear multiplier.
     // Neutral, (1, n, n, 1), when plants do not act on the water.
@@ -153,20 +153,32 @@ export class Water {
         if (p.ox) qx = qx.add(both.mul(p.ox));
         if (p.oy) qz = qz.add(both.mul(p.oy));
       }
-      const d0 = D.element(i);
-      const d1 = max(d0.add(fin.sub(fout).mul(dt / area)), 0);
-      const src = u.rain.mul(this.rainMap.element(i)).mul(dt).add(this.spring.element(i).mul(dt / area));
+      // The depth is a compensated pair (decision 79, open item 30): hi in the depth buffer (what
+      // every reader sees), lo in the velocity buffer's w (this kernel is at WebGPU's 8 storage
+      // buffers in 'copy' mode). The step's change is added to hi + lo exactly (TwoSum, Knuth
+      // 1969), so the depth no longer loses what float32 rounds away when a thin film carries
+      // large flows; the limits (dry cells, infiltration, evaporation) use the rounded depth.
+      const hi0 = D.element(i).toVar(), lo0 = V.element(i).w.toVar();
+      const d0 = hi0.add(lo0).toVar();
+      const flow = fin.sub(fout).mul(dt / area).toVar();
+      const d1 = max(d0.add(flow), 0);
+      const src = u.rain.mul(this.rainMap.element(i)).mul(dt).add(this.spring.element(i).mul(dt / area)).toVar();
       const d2 = d1.add(src);
       const sf = SF.element(i).toVar();
-      const inf = min(d2, u.infiltration.mul(sf.x).mul(dt));
+      const inf = min(d2, u.infiltration.mul(sf.x).mul(dt)).toVar();
       const d3 = d2.sub(inf);
-      const ev = min(d3, u.evaporation.mul(dt));
-      D.element(i).assign(d3.sub(ev));
+      const ev = min(d3, u.evaporation.mul(dt)).toVar();
+      const xd = lo0.add(flow.add(src).sub(inf).sub(ev)).toVar();
+      const s = hi0.add(xd).toVar(), bp = s.sub(hi0).toVar();
+      const e = hi0.sub(s.sub(bp)).add(xd.sub(bp));
+      // Emptied (the flow, soaking in or evaporation took all of it): exactly dry.
+      const dry = d3.sub(ev).lessThanEqual(0).or(s.lessThanEqual(0));
+      D.element(i).assign(select(dry, float(0), s));
       Lg.element(i).addAssign(vec4(src, inf, ev, edgeOut.mul(dt / area)));
       // Speed at the cell centre: the flux vector over the mean depth (l e = (ox, oy) dx).
       const dm = d0.add(d1).mul(0.5);
       const vel = select(dm.greaterThan(C.WATER_VELOCITY_MIN_DEPTH_M), vec2(qx, qz).div(dm.mul(dx)), vec2(0, 0));
-      V.element(i).assign(vec4(vel.x, vel.y, sf.w, 0));
+      V.element(i).assign(vec4(vel.x, vel.y, sf.w, select(dry, float(0), e)));
     });
     this.k.depth = makeDepth(F2, F);
     this.k.depthB = makeDepth(F2, null); this.k.depthA = makeDepth(F, null);
@@ -177,6 +189,7 @@ export class Water {
       D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec4(0, 0, 1, 0)); Lg.element(i).assign(vec4(0));
     });
     this.k.resetTotals = perCell((i) => { this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
+    this.k.clearLo = perCell((i) => { V.element(i).w.assign(0); });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
     this.k.touchSpring = Fn(() => { this.sumDepth.element(0).assign(this.spring.element(0)); })().compute(1);
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
@@ -238,7 +251,7 @@ export class Water {
       const sd = float(0).toVar(), sl = vec4(0).toVar(), slc = vec4(0).toVar();
       Loop(perS, ({ i: k }) => {
         const c = k.mul(S).add(tid);
-        sd.addAssign(D.element(c));
+        sd.addAssign(D.element(c).add(V.element(c).w));
         // The ledger's total (hi + lo + this batch's), summed with compensation.
         const y = this.ledgerHi.element(c).add(this.ledgerLo.element(c).add(Lg.element(c))).sub(slc).toVar(), t = sl.add(y).toVar();
         slc.assign(t.sub(sl).sub(y)); sl.assign(t);
@@ -341,6 +354,13 @@ export class Water {
 
   async _read(node, Type = Float32Array) { return new Type(await this.renderer.getArrayBufferAsync(node.value)); }
   readDepth() { return this._read(this.depth); }
+  // The depth with its compensation (hi + lo, decision 79), in double precision, for balances.
+  async readDepthExact() {
+    const [d, v] = await Promise.all([this._read(this.depth), this._read(this.velocity)]);
+    const out = new Float64Array(d.length);
+    for (let k = 0; k < d.length; k++) out[k] = d[k] + v[4 * k + 3];
+    return out;
+  }
   // Bare stage 1 ground: no plant effects on infiltration, roughness or critical shear.
   setSurfaceNeutral() { this.renderer.compute(this.k.surfaceNeutral); }
   // Speeds as (x, y) pairs per cell.
@@ -357,7 +377,7 @@ export class Water {
   setDepth(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Water.setDepth: wrong length');
     const a = this.depth.value; a.array.set(array); a.needsUpdate = true;
-    this.renderer.compute(this.k.touch);   // upload now (see Terrain.setHeights)
+    this.renderer.compute([this.k.touch, this.k.clearLo]);   // upload now (see Terrain.setHeights); a set depth has no compensation
   }
 
   // Small readout for the screen: discharge by edge (m^3/s), stored water and ledger totals (m^3).

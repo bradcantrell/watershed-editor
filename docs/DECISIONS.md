@@ -749,3 +749,20 @@ while building inside an approved step and reported afterwards.
 - **Cost:** 0.06 ms a step at 1024.
 - **Who:** Brad (scope); Claude (hub) relayed; Claude (build).
 - **Revisit:** `model/subsurface.js`; `SUB_*` in `model/constants.js`; checks 66, 67.
+
+### 79. The water depth keeps its rounding (open item 30)
+- **Cause:** each step's depth update, d + (in - out) dt / area + rain - soaked in - evaporated, rounds to float32. Where a thin film carries large flows, the change is small against d, and its low bits are lost every step. With the ledger exact (decision 75), this showed as 4e-5 of the rain lost on a long run on a plane, and 1.3e-4 on check 40's meadow plot.
+- **Decision:** the depth is a compensated pair. Hi stays in the depth buffer, so every reader (flow, erosion, plants, the view, the section) is unchanged. Lo goes in the velocity buffer's spare w, which no one read. The depth kernel is at WebGPU's 8 storage buffers in 'copy' mode, so there is no room for another buffer.
+  - The step's change is added to hi + lo by TwoSum (Knuth 1969, The Art of Computer Programming vol. 2, 4.2.2), which is exact.
+  - The limits use the rounded depth: no more flow than the cell holds, soaking in, and evaporation.
+  - A cell they empty is set exactly dry, hi and lo both 0.
+  - `setDepth` clears lo. `readDepthExact` returns hi + lo in double precision, and the checks' totals and the readout's stored water use it.
+- **Result:**
+  - Check 63's long-run plane: 1.2e-8 of the exact rain (was 4e-5).
+  - Check 40's plots: 5.5e-8 (was 1.3e-4).
+  - Check 11: 1.6e-7. Check 17: 1.5e-7.
+  - Ping-pong still equals copy bit for bit (check 64), and the water still repeats exactly (check 13).
+- **Tolerances tightened** to 1e-6 in checks 11, 17, 63 and check 40's water balance. The last now has its own limit, apart from the sediment's 1e-3.
+- **Alternative:** flows as fixed-point integers. That would need atomics or an integer depth buffer, and a scale that fits both a thin film and a deep pool.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `makeDepth`, `readDepthExact` in `model/water.js`; checks 11, 17, 40, 63, 64.

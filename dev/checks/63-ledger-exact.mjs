@@ -6,7 +6,7 @@
 export const name = 'water ledger exact over a long run';
 
 const LEDGER_TOL = 1e-6;    // relative; the ledger against the exact rain; chosen (measured 1.3e-7)
-const BALANCE_TOL = 1e-4;   // relative; rain minus stored, soaked in, evaporated and out, against the exact rain (the float32 depth updates; open item 30); as check 17
+const BALANCE_TOL = 1e-6;   // relative; rain minus stored, soaked in, evaporated and out, against the exact rain; chosen (measured 1.2e-8 with the compensated depth, decision 79; was 1e-4 for the float32 depth's 4e-5)
 
 export async function run(page) {
   return await page.evaluate(async ({ LEDGER_TOL, BALANCE_TOL }) => {
@@ -25,6 +25,6 @@ export async function run(page) {
     if (Math.abs(led) > LEDGER_TOL) fail(`the ledger's rain is off by ${led.toExponential(2)} of the rain that fell`);
     if (Math.abs(shown) > LEDGER_TOL) fail(`the readout's rain is off by ${shown.toExponential(2)}`);
     if (Math.abs(bal) > BALANCE_TOL) fail(`the water balance against the exact rain is off by ${bal.toExponential(2)}`);
-    return { ledger: `${led.toExponential(2)} of the exact rain (readout ${shown.toExponential(2)})`, balance: `${bal.toExponential(2)} of the exact rain lost in the depth updates (open item 30)` };
+    return { ledger: `${led.toExponential(2)} of the exact rain (readout ${shown.toExponential(2)})`, balance: `${bal.toExponential(2)} of the exact rain lost in the depth updates` };
   }, { LEDGER_TOL, BALANCE_TOL });
 }

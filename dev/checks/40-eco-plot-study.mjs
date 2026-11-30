@@ -18,7 +18,8 @@ export const name = 'plants: forest, meadow and bare plots against plot studies'
 
 // Balance tolerance: the water ledgers are float32 per cell, and over this run's 28,800 steps each
 // step adds about 5e-7 m to sums near 0.02 m; the same plot with plants off drifts by 2e-4 (chosen).
-const BALANCE_TOL = 1e-3;
+const BALANCE_TOL = 1e-3;          // sediment; chosen
+const WATER_BALANCE_TOL = 1e-6;    // chosen: measured 5.5e-8 with the compensated depth (decision 79); was 1e-3 with the sediment's
 const N = 256, DX = 5, SLOPE = 0.09, RAIN_MM_PER_H = 30, STORM_S = 3600, DRAIN_S = 3600;
 
 export async function run(page) {
@@ -50,7 +51,7 @@ export async function run(page) {
       let bed = 0, susp = 0, gone = 0;
       for (let k = 0; k < z.length; k++) { bed += z[k]; susp += s[k]; gone += lg[k]; }
       const waterResidual = (tot.rainIn - tot.stored - tot.infiltrated - tot.evaporated - tot.out) / tot.rainIn;
-      if (Math.abs(waterResidual) > P.BALANCE_TOL) fail(`${name}: water balance off by ${(waterResidual * 100).toFixed(4)} % of the rain`);
+      if (Math.abs(waterResidual) > P.WATER_BALANCE_TOL) fail(`${name}: water balance off by ${(waterResidual * 100).toFixed(4)} % of the rain`);
       const moved = M * (susp + gone);
       if (moved > 0 && Math.abs(bed + moved) / moved > P.BALANCE_TOL) fail(`${name}: sediment balance off by ${(Math.abs(bed + moved) / moved * 100).toFixed(3)} %`);
       res[name] = { rc: tot.out / tot.rainIn, lossM3: gone * area * M, waterResidual, sedResidual: moved > 0 ? (bed + moved) / moved : 0 };
@@ -73,5 +74,5 @@ export async function run(page) {
       balances: `water ${Math.max(...Object.values(res).map((r) => Math.abs(r.waterResidual))).toExponential(1)}, sediment ${Math.max(...Object.values(res).map((r) => Math.abs(r.sedResidual))).toExponential(1)} (largest residuals)`,
       note: 'rain splash detaches soil where water stands over the ground (decision 70); the forest soaks up this storm (runoff under 1 %), so what splashes there finds no water to carry it, below the USLE forest range',
     };
-  }, { N, DX, SLOPE, RAIN_MM_PER_H, STORM_S, DRAIN_S, BALANCE_TOL });
+  }, { N, DX, SLOPE, RAIN_MM_PER_H, STORM_S, DRAIN_S, BALANCE_TOL, WATER_BALANCE_TOL });
 }

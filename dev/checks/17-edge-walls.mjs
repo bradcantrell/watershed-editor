@@ -23,7 +23,8 @@ export async function run(page) {
     if (q.south !== 0) fail(`water leaves through the south wall: ${q.south} m3/s`);
     if (!(q.east > 0 && q.west > 0)) fail('no water leaves by the open side edges');
     const residual = Math.abs(s.rainIn - (s.stored + s.infiltrated + s.evaporated + s.out)) / s.rainIn;
-    if (residual > 1e-4) fail(`water balance off by ${residual}`);
+    if (residual > 1e-6) fail(   // chosen: measured 1.5e-7 with the compensated depth (decision 79); was 1e-4
+      `water balance off by ${residual}`);
     const atWall = d[(N - 1) * N + N / 2], upslope = d[(N - 200) * N + N / 2];
     if (!(atWall > 2 * upslope)) fail(`no pond against the wall: ${atWall} m at the wall, ${upslope} m upslope`);
     W.restore(w);
