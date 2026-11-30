@@ -11,6 +11,7 @@ import {
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Grass } from './grass.js';
 import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, LITTER, NEAR_M as TREE_NEAR_M, CANOPY_SHADE, MIDSUMMER_DAY, SUMMER, COMMUNITY_NAMES } from './plants.js';
 
 // View settings (not physics). All chosen.
@@ -200,10 +201,14 @@ export class TerrainView {
       this.scene.add(this.waterMesh);
     }
     if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
+    if (this.grass) { this.scene.remove(this.grass.mesh); this.grass.dispose(); this.grass = null; }
     if (ecology) {
       this.plants = new Plants({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
         haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR } });
       this.scene.add(this.plants.group);
+      this.grass = new Grass({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
+        haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR } });
+      this.scene.add(this.grass.mesh);
     }
     this.setSprings([]);
     this._buildCameras(terrain.extent);
@@ -578,6 +583,9 @@ export class TerrainView {
       this.plants.group.visible = show;
       this.treesShown.value = show ? 1 : 0;
       if (show) this.plants.update(this.orbitControls.target, this.orbitCamera.position);
+      // Grass and reeds with the trees, and only with the camera near the ground (decision 71).
+      const grass = this.grass && this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false && this.grass.inReach(this.orbitControls.target, this.orbitCamera.position);
+      if (this.grass) { this.grass.mesh.visible = !!grass; if (grass) this.grass.update(this.orbitCamera.position); }
     }
   }
 

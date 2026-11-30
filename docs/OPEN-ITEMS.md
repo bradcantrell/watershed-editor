@@ -11,10 +11,8 @@ M (a part-day), L (a part of its own).
 | 23 | While the page rests, the water clock stops, so ponds left after rain stop soaking in until something wakes it, and the water look's speed streaks stand still. | decision 63 | Accept, or wake for a moment every few minutes while water remains. | S |
 | 26 | Saved scenes open at their own grid size, so a 1024 scene file on a phone loads at 1024 (memory). | decision 63 | Average scene files down at open, plants and all, or warn. | M |
 | 27 | Drawn trees are off on phones with no control to turn them on (only full power draws them). | decision 64 | A "trees" toggle in the view section. | S |
-| 28 | Close autumn views: pasture and meadow read as smooth pale sand or dune; October pasture in the Blue Ridge is still green-tan and textured. | `close-autumn` (decision 67's pictures) | A cooler autumn pasture tone (sage to tan) and fine grass texture or noise; later item 10's grass geometry. | S-M |
 | 29 | At 2048 the water runs at about 69 % of its usual speed (11 of 16 steps a frame) to hold 60 frames/s; one step costs 1.15 ms there, memory-bound. | decision 69, check 59 | A tiled shared-memory flux and depth kernel (perhaps a quarter less), or ping-pong flow buffers instead of copying them each step. | M |
 | 7 | Speed streaks: they drift along the flow at its speed in the "water" look, but not in the "depth" overlay; the stage 1 plan pairs them ("coloured by depth, with speed shown as streaks"). | `view/terrainView.js` (streaks), stage 1 plan | Add the same streaks over the depth colours. | S |
-| 10 | Meadow grass and wetland reeds have no geometry (ground colour only). | close-ups of meadow and wetland | Instanced tufts and blades near the camera, as the trees. | M |
 | 11 | Plant cover is close to all-or-nothing per cell (competition picks one community), so stands have crisp edges. | close-ups (cove clusters) | A little coexistence in the cover model (niche overlap), or accept as a model choice. | M |
 | 12 | Storm water ledgers drift by about 2e-4 over very long runs (float32 per cell; check 40 allows 1e-3). | check 40 | Compensated (Kahan) sums, or periodic flushing of the ledgers into a double total on the CPU. | S-M |
 | 13 | Saturation excess has no lateral subsurface flow between cells (TOPMODEL's deficit stands in for it). | decision 44 | A subsurface flow solver, if a later stage needs return flow and baseflow. | L |
@@ -22,6 +20,8 @@ M (a part-day), L (a part of its own).
 | 17 | The model against NLCD (check 44): after part 6's calibration (decision 59) it agrees with NLCD on about 96 % of natural ground on Doyles and 95 % on Moormans (held out), but kappa stays near 0: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 %) are not placed where NLCD has them. | check 44, decision 59 | Places that stay open naturally (balds, rock outcrops, beaver meadows) need processes the model lacks (fire, grazing history, very thin soil over rock); revisit if a later stage adds them. | M |
 
 ## Done
+
+- Grass and reeds near the camera, and October meadow (were 10 and 28): tufts and reeds within about 200 m of the camera (0.26 ms), meadow's autumn sage into tan; decision 71, check 60. Reeds not yet looked at (no wetland on Doyles).
 
 - Rain splash (was 8): the revised MMF's drop-energy detachment, sheltered by canopy and ground cover; bare plot 49 to 392 m^3 a storm, meadow / bare 0 to 0.0086 (USLE 0.003-0.013), forest still 0 (it soaks up the storm); decision 70, check 40.
 

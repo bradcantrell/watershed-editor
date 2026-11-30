@@ -33,8 +33,9 @@ export const SUMMER = [
 ];
 const SPRING = [[0.36, 0.52, 0.28], [0.50, 0.56, 0.31], [0.56, 0.64, 0.34], [0.44, 0.62, 0.29], [0.38, 0.54, 0.40]];
 // Autumn: muted rust, ochre, bronze and olive; each crown (or patch of ground) between two.
-const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.70, 0.62, 0.40], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, straw, ochre, ochre
-const AUTUMN_B = [[0.50, 0.37, 0.19], [0.46, 0.40, 0.22], [0.60, 0.50, 0.34], [0.46, 0.44, 0.24], [0.52, 0.46, 0.30]];   // bronze, olive-bronze, ...
+// Meadow in October is still green-tan, sage into tan, not straw (open item 28; was 0.70, 0.62, 0.40 and 0.60, 0.50, 0.34).
+const AUTUMN_A = [[0.66, 0.53, 0.24], [0.52, 0.31, 0.17], [0.52, 0.56, 0.38], [0.64, 0.56, 0.28], [0.60, 0.51, 0.32]];   // ochre, rust, sage, ochre, ochre
+const AUTUMN_B = [[0.50, 0.37, 0.19], [0.46, 0.40, 0.22], [0.60, 0.55, 0.37], [0.46, 0.44, 0.24], [0.52, 0.46, 0.30]];   // bronze, olive-bronze, tan, ...
 const WINTER = [[0.40, 0.35, 0.32], [0.46, 0.40, 0.34], [0.64, 0.58, 0.44], [0.52, 0.46, 0.40], [0.60, 0.51, 0.38]];
 export const EVERGREEN = [0.12, 0.24, 0.18];        // pine crowns, all year
 export const EVERGREEN_SHARE = [0.08, 0.3, 0, 0, 0];   // share of evergreens: white pine in coves, pitch, Table Mountain and Virginia pine in oak-pine; chosen. Eastern hemlock, once a large share of the coves, has been largely killed since the 1990s-2000s by the hemlock woolly adelgid (decision 57)

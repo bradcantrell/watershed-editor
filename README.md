@@ -40,7 +40,7 @@ The code is in three layers, `interface/` (sidebar, tools, keys, scenes, guide),
 
 ## Checks
 
-Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (60 checks). `node dev/harness.mjs 48` runs one check.
+Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (61 checks). `node dev/harness.mjs 48` runs one check.
 
 The checks open the page with `?start=noise`, so they start on the noise generator's hills. Check 48 covers the grown hills and the scene the app opens on. Several checks compare the model against references made offline, namely Landlab's drainage and SPACE runs on Doyles River, the 10Be erosion rates, and NLCD.
 
