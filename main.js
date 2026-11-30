@@ -55,6 +55,10 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
+const DRAWER_SLIDE_MS = 300;             // ms; the drawer's 0.25 s slide (style.css) and a little more, before the guide measures it
+const FIRST_RAIN_MS = 10000;             // ms; the first rain on a landscape, in balanced or saver, runs more water steps for this long; chosen (the hub: the first 10 s should look wet)
+const FIRST_RAIN_BOOST = 4;              // times the water steps a frame during the first rain, as far as the step governor allows; chosen (2x makes up 30 frames/s against 60, 2x more for a visible first rain)
+const GUIDE_GAP_PX = 10;                 // px between the guide card and the drawer below it, and above a control it points at; chosen
 
 async function start() {
   const canvas = document.getElementById('view');
@@ -240,6 +244,7 @@ async function start() {
     const tbl = document.getElementById('tb-landscape');
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
+    state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
     wakeSim();
   }
 
@@ -290,6 +295,9 @@ async function start() {
   }
   function setRain(on) {
     waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off');
+    // The first rain on a landscape at 30 frames/s: more water steps for a few seconds, so a first
+    // visit sees the water gather (decision 65).
+    if (on && !state.firstRainUsed && POWER_MODES[state.power].governor) { state.firstRainUsed = true; state.firstRainUntil = performance.now() + FIRST_RAIN_MS; }
     const b = document.getElementById('tb-rain'); b.textContent = on ? 'rain on' : 'rain off'; b.setAttribute('aria-pressed', String(on));
     wakeSim();
   }
@@ -537,15 +545,40 @@ async function start() {
     },
   });
   sidebar.showText('season', MONTHS[6]);
-  const guide = new Guide(document, GUIDE_STEPS);
-  document.getElementById('guide-btn').addEventListener('click', () => guide.toggle());
-
   // Compact layout (phones, small tablets, narrow windows; decision 64): the top bar and the drawer.
   const side = document.getElementById('sidebar'), scrim = document.getElementById('drawer-scrim'), tbMenu = document.getElementById('tb-menu');
   function setDrawer(open) {
     side.classList.toggle('open', open); scrim.classList.toggle('open', open);
     tbMenu.setAttribute('aria-expanded', String(open));
   }
+  // The guide on a phone: a step whose controls are in the drawer docks the card at the top, opens
+  // the drawer in the space below the card and scrolls those controls to the drawer's top; other
+  // steps shut it again.
+  const root = document.documentElement;
+  const settle = (ms) => new Promise((res) => setTimeout(res, ms));
+  function guideDrawer(els) {
+    if (!root.classList.contains('compact')) return null;
+    const inside = els.filter((el) => side.contains(el));
+    root.classList.toggle('guide-drawer', inside.length > 0);
+    if (!inside.length) {
+      side.style.maxHeight = '';
+      if (!side.classList.contains('open')) return null;
+      setDrawer(false); return settle(DRAWER_SLIDE_MS);
+    }
+    const card = document.getElementById('guide-card').getBoundingClientRect();
+    side.style.maxHeight = `${Math.round(innerHeight - card.bottom - GUIDE_GAP_PX)}px`;
+    const slid = side.classList.contains('open') ? Promise.resolve() : (setDrawer(true), settle(DRAWER_SLIDE_MS));
+    return slid.then(() => {
+      const title = side.querySelector('.title')?.getBoundingClientRect().bottom ?? side.getBoundingClientRect().top;
+      const first = Math.min(...inside.map((el) => el.getBoundingClientRect().top));
+      side.scrollTop += first - title - GUIDE_GAP_PX;
+    });
+  }
+  const guide = new Guide(document, GUIDE_STEPS, {
+    prepare: guideDrawer,
+    onClose: () => { if (root.classList.contains('guide-drawer')) { root.classList.remove('guide-drawer'); side.style.maxHeight = ''; setDrawer(false); } },
+  });
+  document.getElementById('guide-btn').addEventListener('click', () => guide.toggle());
   tbMenu.addEventListener('click', () => setDrawer(!side.classList.contains('open')));
   document.getElementById('drawer-close').addEventListener('click', () => setDrawer(false));
   scrim.addEventListener('click', () => setDrawer(false));
@@ -719,11 +752,13 @@ async function start() {
   function governor() {
     const P = POWER_MODES[state.power];
     if (!P.governor) { state.stepsCap = null; return; }
-    const target = 1000 / GOVERNOR_FPS, cur = Math.min(state.stepsCap ?? state.waterSteps, P.steps ?? Infinity);
+    const want = stepsWanted(), target = 1000 / GOVERNOR_FPS, cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
     if (state.frameMs > target * 1.2 && cur > 1) state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
-    else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= state.waterSteps ? null : state.stepsCap + 1;
+    else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1;
   }
-  function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(state.waterSteps, state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
+  function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
+  function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
+  function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(stepsWanted(), state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
   function applyPower() {
     const P = POWER_MODES[state.power];
     activity.fpsCap = state.onBattery ? (P.batteryFpsCap || P.fpsCap) : P.fpsCap;
@@ -883,7 +918,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
-    activity, setPower, wakeSim, stepsNow, setDrawer, showValueAt,
+    activity, setPower, wakeSim, stepsNow, firstRain, setDrawer, showValueAt,
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

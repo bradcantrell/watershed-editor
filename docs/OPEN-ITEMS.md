@@ -15,7 +15,6 @@ M (a part-day), L (a part of its own).
 | 22 | Frame times on Apple silicon are estimated, not measured (decision 63: an M2 at about 45-60 ms a frame at 1024, 12-18 ms at 512). | decision 63 | Brad's report from the MacBook; then tune `UNKNOWN_FRAME_MS`, the 30 frames/s cap and the step governor. | S |
 | 23 | While the page rests, the water clock stops, so ponds left after rain stop soaking in until something wakes it, and the water look's speed streaks stand still. | decision 63 | Accept, or wake for a moment every few minutes while water remains. | S |
 | 24 | Real iOS WebKit (Safari, and Chrome on iOS) is untested: safe areas, `dvh`, touch, WebGPU limits and memory at 512. | decision 64 | Brad's phone; then fix what shows. | S-M |
-| 25 | On a phone, guide steps that point at controls in the drawer do not open it, so their spotlight is off screen. | `out/phone/4-guide.png` | Open the drawer and scroll the target into view for those steps. | S |
 | 26 | Saved scenes open at their own grid size, so a 1024 scene file on a phone loads at 1024 (memory). | decision 63 | Average scene files down at open, plants and all, or warn. | M |
 | 27 | Drawn trees are off on phones with no control to turn them on (only full power draws them). | decision 64 | A "trees" toggle in the view section. | S |
 | 7 | Speed streaks: they drift along the flow at its speed in the "water" look, but not in the "depth" overlay; the stage 1 plan pairs them ("coloured by depth, with speed shown as streaks"). | `view/terrainView.js` (streaks), stage 1 plan | Add the same streaks over the depth colours. | S |
@@ -29,6 +28,8 @@ M (a part-day), L (a part of its own).
 | 17 | The model against NLCD (check 44): after part 6's calibration (decision 59) it agrees with NLCD on about 96 % of natural ground on Doyles and 95 % on Moormans (held out), but kappa stays near 0: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 %) are not placed where NLCD has them. | check 44, decision 59 | Places that stay open naturally (balds, rock outcrops, beaver meadows) need processes the model lacks (fire, grazing history, very thin soil over rock); revisit if a later stage adds them. | M |
 
 ## Done
+
+- Guide steps in the drawer on a phone (was 25): the drawer opens below the card and scrolls to the step's controls; decision 65, check 55. A first rain on phones (more water steps for 10 s) came with it, check 56.
 
 - Hills grown by erosion (was 6): four seeds shipped under the hills button (seed 2, a single watershed, offered first); decision 60, check 48. The app opens on Doyles River (decision 61). The needles that remain to be explained stay as item 6.
 

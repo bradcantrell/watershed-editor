@@ -517,3 +517,15 @@ while building inside an approved step and reported afterwards.
 - **Who:** Claude (hub), approved by Brad; Claude (build). The message text is for Brad's prose check.
 - **Revisit:** `html.compact` in `interface/style.css`; `Pointer` (`interface/sidebar.js`); `_twist` in `view/terrainView.js`; `showNoGpu` in `main.js`; checks 51-54.
 
+### 65. Phones: the guide opens the drawer, and a first rain
+- **Guide (open item 25):** on a phone, a guide step whose controls are in the drawer docks the card at the top. The drawer then opens in the space below the card, and those controls scroll to its top. A step about something outside the drawer, or about nothing on the page, shuts the drawer. Closing the guide shuts it too.
+  - A long step's text scrolls inside the card, and back / next stay in reach.
+  - `Guide` takes `prepare(elements)` and `onClose()`; the drawer logic stays in `main.js`.
+- **First rain:** in balanced and saver (30 frames/s), the first rain on each landscape runs up to 4x the water steps a frame for 10 s (`FIRST_RAIN_BOOST`, `FIRST_RAIN_MS`), as far as the step governor allows. Then the steps go back. Full power gets no boost. Saver keeps its 6-step cap.
+  - At 30 frames/s the usual 16 steps give 8 min of water in the first 4 s of rain, too little to show (the live page at 4 s was dry). On this GPU, the first 10 s now give 75 min of water (3.8x), 25 % of the cells are deeper than 5 mm at 12 s, and streams show along every valley.
+  - On a slow GPU the governor cuts the extra steps back once frames pass 40 ms. So a phone gets only what its frame budget allows.
+  - The water clock shows the faster time honestly.
+- **Checks:** 55 walks all 19 guide steps on the phone screen. 16 open the drawer with their control in view, 3 leave it shut, and "done" shuts it. 56 checks the first rain: more steps, back to 16 after 10 s, at least 2x the water time of a plain 30 frames/s rain, and no boost on full power.
+- **Alternatives:** heavier rain for the first seconds (changes the physics the readout reports); a first rain on every page load instead of per landscape; pointing the landscape step at the top bar's landscape menu instead of the drawer.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `guideDrawer` and `stepsWanted` in `main.js`; `html.compact.guide-drawer` in `interface/style.css`; checks 55, 56.

@@ -193,6 +193,9 @@ html.compact #section { left: calc(var(--sal) + 8px); width: calc(100vw - var(--
 html.compact #fatal { inset: auto calc(var(--sar) + 12px) calc(var(--sab) + 12px) calc(var(--sal) + 12px); }
 html.compact #guide-card { left: calc(var(--sal) + 12px) !important; right: calc(var(--sar) + 12px); width: auto; top: auto !important; bottom: calc(var(--sab) + 12px); font-size: 14px; }
 html.compact #guide-card button { padding: 8px 14px; font-size: 14px; }
+/* A guide step about controls in the drawer: the drawer opens and the card sits at the top. */
+html.compact.guide-drawer #guide-card { top: calc(var(--sat) + var(--bar) + 8px) !important; bottom: auto; max-height: 34dvh; overflow-y: auto; }
+html.compact.guide-drawer #guide-card .g-nav { position: sticky; bottom: -12px; background: var(--card); padding: 6px 0 12px 0; margin-bottom: -12px; }   /* back / next stay in reach when a long step scrolls */
 
 /* The value under a finger (a long press on the view). */
 #touch-value {

@@ -2,10 +2,14 @@
 // A spotlight lights one part of the page and a card beside it explains it; back / next, Esc or ?
 // closes it, arrow keys and Enter move through it. The model keeps running behind it.
 // Steps: [{ id, target: selector | [selectors] | () => Element | null, title, text: '<p>...</p>' }].
+// Options: prepare(elements) runs before a step is placed (the page can open a panel or scroll the
+// step's controls into view; a returned promise places the step again when it settles), and
+// onClose() runs when the guide closes.
 
 export class Guide {
-  constructor(doc, steps) {
+  constructor(doc, steps, { prepare = null, onClose = null } = {}) {
     this.doc = doc; this.steps = steps; this.i = 0; this.open = false;
+    this.prepare = prepare; this.onClose = onClose; this.turn = 0;
     this.spot = doc.createElement('div'); this.spot.id = 'guide-spot'; this.spot.hidden = true;
     this.card = doc.createElement('div'); this.card.id = 'guide-card'; this.card.hidden = true;
     doc.body.append(this.spot, this.card);
@@ -27,7 +31,7 @@ export class Guide {
 
   toggle() { if (this.open) this.close(); else this.show(this.i); }
   show(i = 0) { this.open = true; this.spot.hidden = false; this.card.hidden = false; this.go(i); }
-  close() { this.open = false; this.spot.hidden = true; this.card.hidden = true; }
+  close() { this.open = false; this.spot.hidden = true; this.card.hidden = true; this.turn++; this.onClose?.(); }
   go(i) {
     if (i >= this.steps.length) { this.close(); this.i = 0; return; }
     this.i = Math.max(0, i);
@@ -35,12 +39,19 @@ export class Guide {
     this.card.innerHTML = `<div class="g-title"><span>${s.title}</span><span>${this.i + 1} / ${this.steps.length}</span></div>${s.text}`
       + `<div class="g-nav"><button data-g="back"${this.i === 0 ? ' disabled' : ''}>&#9664; back</button><button data-g="close">&#10005;</button>`
       + `<button data-g="next">${this.i === this.steps.length - 1 ? 'done' : 'next &#9654;'}</button></div>`;
+    const turn = ++this.turn;
+    const ready = this.prepare?.(this._elements(s));
     this._place();
+    if (ready?.then) ready.then(() => { if (this.open && turn === this.turn) this._place(); });
+  }
+
+  _elements(s) {
+    const t = typeof s.target === 'function' ? s.target() : s.target;
+    return (Array.isArray(t) ? t : [t]).filter(Boolean).map((x) => (typeof x === 'string' ? this.doc.querySelector(x) : x)).filter(Boolean);
   }
 
   _target(s) {
-    const t = typeof s.target === 'function' ? s.target() : s.target;
-    const list = (Array.isArray(t) ? t : [t]).filter(Boolean).map((x) => (typeof x === 'string' ? this.doc.querySelector(x) : x)).filter(Boolean);
+    const list = this._elements(s);
     if (!list.length) return null;
     const r = list.map((el) => el.getBoundingClientRect());
     return { left: Math.min(...r.map((q) => q.left)), top: Math.min(...r.map((q) => q.top)), right: Math.max(...r.map((q) => q.right)), bottom: Math.max(...r.map((q) => q.bottom)) };
