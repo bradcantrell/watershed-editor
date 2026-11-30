@@ -464,3 +464,28 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a fourth tab beside river, coast and flume (the option the stage 1 plan left open).
 - **Who:** Brad.
 - **Revisit:** README; a tab would mean adding the site to SITE_TABS in the sediment interface repos.
+
+### 63. Power: rest when settled, size to the device, a power control
+- **Date:** 2026-11-29
+- **Decision:** the page draws only while something is happening (`interface/activity.js`). It runs frames while the simulation is awake or for 0.6 s after any touch of the view; otherwise it requests no frames at all, so a settled scene sends nothing to the GPU (check 49: no submits and no frames over 2 s). Camera drags, hovering and the wheel only draw; anything else (sidebar, keys, tool strokes, springs, landscapes, plant starts, undo) wakes the simulation. It also rests while the tab is hidden or the canvas off screen, and after 60 s with the window in the background. How rest is decided, after each readout (every 0.5 s) while there is no rain, spring, stroke or recording:
+  - **receding:** the water stored on the map changes by under 0.5 % a second for 2 s. After 10 s of rain on Doyles River the page rests about 23-26 s after the rain stops (1024 and 512), with 1.3 m³/s still leaving: the recession goes on for hours of water time, which would have kept a laptop busy for tens of minutes;
+  - **still:** under 0.05 m³/s leaving and, from one readback, no water deeper than 1 mm moving faster than 2 cm/s;
+  - **dry:** no water at all.
+
+  While resting, the water clock, ground time and plant growth stand still, and the HUD says "resting". The app already opened with rain off and the water running, so it starts settled and rests within about a second; kept.
+- **Device and grid:** the device is requested with the adapter's buffer limits (WebGPU's defaults if that fails), and the largest grid is set from them (16 bytes a cell for the largest buffer). Built-in adapters (Apple silicon, Intel, Qualcomm, ARM) and touch screens under 900 px start **balanced** at 512 cells: 20 m cells over the same 10 km. For the real scenes and grown hills, the 1024 heights are averaged in 2 x 2 blocks at load, the land cover is taken by majority, and the result is conditioned again: Doyles at 512 changes 1,620 cells (0.62 %) and then drains as loaded (check 50). Discrete cards (NVIDIA, AMD) start **full** at 1024 as before. An adapter that does not say what it is (Safari can withhold it) starts balanced at 1024 and is timed on its first 10 frames; over 12 ms a frame, it drops to 512. If the first landscape does not fit in graphics memory, it is made again at 256.
+- **Power control** (sidebar, remembered per browser):
+  - **full:** every frame, the whole grid;
+  - **balanced:** at most 30 frames/s, and water steps cut back while frames take over 40 ms;
+  - **saver:** 512 cells, 30 frames/s, at most 6 water steps and no drawn trees.
+
+  The Battery API is not relied on (Safari has none).
+- **Frame costs measured here** (workstation NVIDIA card, Doyles raining, 16 water steps, batched): 3.9 ms a frame at 1024 (water 3.2, draw 0.5); 1.15 ms at 512 (water 0.85, draw 0.24). The water step is memory-bound.
+- **Estimate for an M2 (not measured):** unified memory at about 100 GB/s against about 1.8 TB/s here.
+  - At 1024: about 45-60 ms a frame, 17-22 frames/s; balanced's step cut would hold 30 frames/s with slower water.
+  - At 512: about 12-18 ms, comfortably inside the 30 frames/s cap.
+  - Settled: no frames at all.
+- **Alternatives:** a fixed 30 frames/s everywhere (still busy when nothing moves); rest only when the water is physically still (tens of minutes after rain); trusting the Battery API; sizing by `navigator.deviceMemory` (Chrome only, coarse).
+- **Who:** Claude (hub), from Brad's report of fans on a MacBook Pro M2; Claude (build) for the rest tests and thresholds.
+- **Revisit:** `SETTLED_*` and `RECEDING_*` in `main.js`; `interface/activity.js`, `interface/device.js`; checks 49 and 50.
+

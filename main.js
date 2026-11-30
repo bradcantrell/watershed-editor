@@ -19,6 +19,9 @@ import { Sidebar, Pointer } from './interface/sidebar.js';
 import { Guide } from './interface/guide.js';
 import { GUIDE_STEPS } from './interface/guide-text.js';
 import { makeZip, readZip } from './interface/zip.js';
+import { Activity } from './interface/activity.js';
+import { classifyDevice, gridCap, POWER_MODES, FALLBACK_GRID, SMALL_GRID, UNKNOWN_FRAME_MS } from './interface/device.js';
+import { downsampleHeights, downsampleClasses } from './model/resample.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
 const LINE_TOOLS = new Set(['wall', 'channel']);
@@ -40,6 +43,18 @@ const CUTFILL_SCALE_MS = 2000;     // how often the cut/fill colour scale is ref
 const IMAGE_WIDTH_PX = 4096;       // saved stills are this wide; chosen (print and slides)
 const SECTION_READ_MS = 120;       // how often the section profile is read back while drawing; chosen
 const SCENE_FORMAT = 'watershed-editor-scene/1';
+// Resting when settled (decision 63): with no rain, springs or tool at work, the water is settled
+// when almost nothing leaves the map and nothing on it moves faster than SETTLED_SPEED.
+const SETTLED_OUTFLOW_M3_PER_S = 0.05;   // m^3/s leaving at the edges; chosen (a trickle; a rained-on Doyles River sends out 3.5)
+const SETTLED_SPEED_M_PER_S = 0.02;      // m/s, fastest water deeper than SETTLED_DEPTH_M; chosen (2 cm/s: still ponds, the last films seeping)
+const SETTLED_DEPTH_M = 0.001;           // m; thinner films are ignored for the speed test; chosen
+const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_MS apart) that must pass before the speed test; chosen
+// ... or the water is only receding: after rain, Doyles River still sends out about 1 m^3/s for
+// hours of water time (minutes on screen), so the page also rests once the water on the map changes
+// by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
+const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
+const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
+const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
 
 async function start() {
   const canvas = document.getElementById('view');
@@ -50,23 +65,43 @@ async function start() {
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
+    sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
+    power: 'full', stepsCap: null, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
+  let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('WebGPU is present but found no graphics adapter.');
   const info = adapter.info ?? {};
   const adapterInfo = { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, isFallbackAdapter: !!info.isFallbackAdapter };
 
-  const renderer = new WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance', trackTimestamp: true });
-  // The colours in the shaders are authored as they should look (display values), and every look
-  // since phase D was judged on stills read back from render targets, which three.js leaves
-  // unconverted. So the canvas draws them unconverted too: the screen matches the stills
-  // (decision 56; before, the screen was converted to sRGB and looked paler and greyer).
-  renderer.outputColorSpace = LinearSRGBColorSpace;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  await renderer.init();
+  // Ask for the adapter's own buffer limits (the grid is sized from them, decision 63); if the
+  // device cannot be made with them, try WebGPU's defaults.
+  const wanted = {};
+  for (const k of ['maxBufferSize', 'maxStorageBufferBindingSize']) if (adapter.limits?.[k]) wanted[k] = adapter.limits[k];
+  const makeRenderer = (requiredLimits) => {
+    const r = new WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance', trackTimestamp: true, requiredLimits });
+    // The colours in the shaders are authored as they should look (display values), and every look
+    // since phase D was judged on stills read back from render targets, which three.js leaves
+    // unconverted. So the canvas draws them unconverted too: the screen matches the stills
+    // (decision 56; before, the screen was converted to sRGB and looked paler and greyer).
+    r.outputColorSpace = LinearSRGBColorSpace;
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    return r;
+  };
+  let renderer = makeRenderer(wanted);
+  try { await renderer.init(); }
+  catch (e) { console.warn(`WebGPU device with the adapter's limits failed (${e.message || e}); using the defaults`); renderer.dispose?.(); renderer = makeRenderer({}); await renderer.init(); }
   if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
+  // What this device can carry, and its power mode (decision 63).
+  state.device = classifyDevice(adapterInfo, renderer.backend.device.limits);
+  const query0 = new URLSearchParams(location.search);
+  const gridOverride = [256, 512, 1024, 2048].includes(+query0.get('grid')) ? +query0.get('grid') : null;
+  let savedPower = null; try { savedPower = localStorage.getItem('watershed-power'); } catch { /* storage blocked */ }
+  state.power = POWER_MODES[query0.get('power')] ? query0.get('power') : POWER_MODES[savedPower] ? savedPower : state.device.defaultPower;
+  state.gridOverride = gridOverride;
+  state.gridCap = gridCap(state.device, state.power, gridOverride);
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
@@ -133,10 +168,17 @@ async function start() {
   // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
+    const askedSize = size;
+    // Made-up ground: 512 and 1024 cells span 10 km, 2048 spans 20 km; on a smaller grid cap the
+    // same span is drawn with coarser cells (decision 63).
+    if (kind === 'generated' || kind === 'flat') {
+      const extent = Math.max(size, C.DEFAULT_GRID_SIZE) * C.CELL_SIZE_M;
+      size = Math.min(size, state.gridCap); cellSize = extent / size;
+    }
     // Grown hills: landscapes grown by erosion offline (dev/analysis/grow-landscapes.mjs), shipped for
     // the seeds in GROWN_SEEDS (decision 60); loaded like a real scene.
     if (kind === 'grown') { if (!GROWN_SEEDS.includes(seed)) throw new Error(`no grown landscape for seed ${seed}`); scene = `scenes/grown-${seed}/scene.json`; }
-    if (kind === 'scene' || kind === 'grown') { loaded = await loadScene(scene); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
+    if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
@@ -190,7 +232,23 @@ async function start() {
     state.landcover = loaded?.landcover ?? null;
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
-    state.landscape = { kind, seed, size, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind) };
+    state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
+    wakeSim();
+  }
+
+  // A scene on a coarser grid than it was made at: heights averaged over blocks of cells, land
+  // cover by the commonest class, then conditioned again (averaging can leave small pits).
+  function shrinkScene(loaded, cap) {
+    let f = 1;
+    while (loaded.meta.size / f > cap) f *= 2;
+    if (f === 1) return loaded;
+    const n = loaded.meta.size, m = n / f;
+    const heights = downsampleHeights(loaded.heights, n, f);
+    const w = loaded.meta.walls ?? {}, open = { north: !w.north, south: !w.south, west: !w.west, east: !w.east };
+    const r = conditionDem(heights, m, open, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
+    const meta = { ...loaded.meta, size: m, cellSize_m: loaded.meta.cellSize_m * f, downsampled: { from: n, factor: f, conditionedCells: r.changed, conditionedShare: r.share } };
+    delete meta.heightRange_m;
+    return { meta, heights, landcover: loaded.landcover ? downsampleClasses(loaded.landcover, n, f) : null };
   }
 
   // Start the plants again on the same ground: 'nlcd' (today's cover and land use, scenes with land
@@ -203,6 +261,7 @@ async function start() {
     else ecology.start({ bare: start === 'bare' });
     state.plantStart = start;
     sidebar?.show('plantStart', start);
+    wakeSim();
   }
 
   function setTool(t) {
@@ -221,7 +280,7 @@ async function start() {
     sidebar.setParam('radius', terrain.brush.radius, false);
     sidebar.setParam('strength', Math.round(terrain.brush.strength * 100), false);
   }
-  function setRain(on) { waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off'); }
+  function setRain(on) { waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off'); wakeSim(); }
   // Walls on map edges: water cannot leave through a walled edge. (Pits are filled toward the
   // open edges only when a landscape is made, so walls added later can leave ponds behind them.)
   function setWalls(walls) {
@@ -229,6 +288,7 @@ async function start() {
     terrain.openEdges = open;
     water.setOpenEdges(open);
     sidebar?.showFlags('walls', walls);
+    wakeSim();
   }
   // Storms: the water model with event erosion. Long term: the landscape-evolution step (water paused).
   function setGroundMode(mode) {
@@ -237,10 +297,11 @@ async function start() {
     if (mode === 'longterm') { water.reset(); longTerm.setAnnualRainfall(erosionSettings.annualRainMm); }
     view.setDayOfYear(mode === 'longterm' ? MIDSUMMER_DAY : state.seasonDay);   // the long-term mode shows mid-summer (decision 37)
     sidebar.show('groundMode', mode);
+    wakeSim();
   }
   // The season the plants are drawn in (storm mode), as a day of the year.
   function setSeasonDay(d) { state.seasonDay = ((Math.round(d) % 365) + 365) % 365; if (state.groundMode !== 'longterm') view.setDayOfYear(state.seasonDay); }
-  function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); }
+  function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); wakeSim(); }
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
     sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
@@ -270,12 +331,13 @@ async function start() {
   }
   // Undo the last change, to the ground or to the plants, whichever came last.
   function undo() {
+    wakeSim();
     if (state.lastEdit === 'plants' && ecology.undoLast()) { state.lastEdit = 'ground'; return; }
     if (terrain.undoLast()) state.sectionData = null;
   }
   function restart() {
     const L = state.landscape;
-    return newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.size, scene: L.scene });
+    return newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.askedSize ?? L.size, scene: L.scene });
   }
 
   // ---- files: image, video, scene ----------------------------------------------------
@@ -383,7 +445,7 @@ async function start() {
     water.setSpringField(f32('springs.f32'), state.springMarkers);
     view.setSprings(state.springMarkers);
     for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
-    for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
+    for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart', 'power'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
     water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
     state.landscape.title = scene.landscape.title;
@@ -404,10 +466,11 @@ async function start() {
       else if (group === 'plantBrush') { state.plantBrush = v; if (state.tool !== 'plants') setTool('plants'); }
       else if (group === 'plantKind') { state.plantKind = v; state.plantBrush = 'plant'; sidebar.show('plantBrush', 'plant'); if (state.tool !== 'plants') setTool('plants'); }
       else if (group === 'plantStart') startPlants(v).catch((e) => { sidebar.showFatal(String(e.message || e)); });
+      else if (group === 'power') setPower(v).catch((e) => sidebar.showFatal(String(e.message || e)));
       else if (group === 'start') {
         const seed = Math.max(0, Math.floor(sidebar.param('seed') || 0)), size = sidebar.param('grid');
         // Hills: the landscape grown by erosion for this seed if there is one (at its 1024 grid), else noise hills.
-        const grown = v === 'generated' && GROWN_SEEDS.includes(seed) && size === C.DEFAULT_GRID_SIZE;
+        const grown = v === 'generated' && GROWN_SEEDS.includes(seed) && size <= C.DEFAULT_GRID_SIZE;
         const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: grown ? 'grown' : v, seed, size });
         p.catch((e) => sidebar.showFatal(String(e.message || e)));
       }
@@ -477,6 +540,7 @@ async function start() {
       pick();
       if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) { terrain.saveUndo(); state.lastEdit = 'ground'; }
       if (state.tool === 'plants') { ecology.saveUndo(); state.lastEdit = 'plants'; }
+      wakeSim();
       if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke();
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },
@@ -495,6 +559,7 @@ async function start() {
     const p = await terrain.readPick();
     if (!p.hit) return;
     water.addSpringAtPick(p.x, p.z);
+    wakeSim();
     state.springMarkers.push({ x: p.x, y: p.y, z: p.z });
     view.setSprings(state.springMarkers);
   }
@@ -517,8 +582,9 @@ async function start() {
         // Plants over the same years, with the wetness index from this step's routing (summer state).
         renderer.compute(ecology.k.twi); ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR);
       } else {
-        water.step(state.waterSteps);
-        const sec = state.waterSteps * water.dt;
+        const steps = stepsNow();
+        water.step(steps);
+        const sec = steps * water.dt;
         ecology.afterWater(sec, erosion.enabled ? erosion.yearsFor(sec) : 0);
       }
     }
@@ -553,15 +619,121 @@ async function start() {
   }
   window.addEventListener('resize', resize);
 
+  // ---- resting and power (decision 63) -------------------------------------------------
+  // The simulation runs while the water is running and not settled; the Activity draws while it
+  // runs or while the view is being touched, and otherwise requests no frames at all.
+  function simAwake() { return state.waterRunning && !state.sim.asleep; }
+  function wakeSim() {
+    const s = state.sim;
+    s.asleep = false; s.passes = 0; s.receding = 0; s.prev = null; s.need = SETTLED_READOUTS; s.wokeAt = performance.now();
+    activity?.wake();
+  }
+  function rest() { state.sim.asleep = true; state.sim.restedAt = performance.now(); hud(); }
+  // After each readout: settled when it is quiet (no rain, springs, stroke or recording) and either
+  // the stored water is only receding (RECEDING_SHARE_PER_S), or almost nothing leaves the map and
+  // (one readback) no water deeper than a film moves faster than SETTLED_SPEED. A failed speed test
+  // doubles the readouts before the next one.
+  function settleTest(r) {
+    const s = state.sim;
+    if (s.asleep || s.testing || state.groundMode === 'longterm' || !state.waterRunning) return;
+    const quiet = !waterSettings.rainOn && !state.springMarkers.length && !pointer.stroking && !state.recorder && !state.orbiting;
+    if (!quiet || r.startedAt <= s.wokeAt) { s.passes = 0; s.receding = 0; s.prev = null; return; }
+    // Receding: the stored water changes slowly.
+    const prev = s.prev; s.prev = r;
+    if (prev && r.stored > 0) {
+      const share = Math.abs(r.stored - prev.stored) / r.stored / Math.max((r.startedAt - prev.startedAt) / 1000, 1e-3);
+      s.lastShare = share;
+      s.receding = share < RECEDING_SHARE_PER_S ? (s.receding ?? 0) + 1 : 0;
+      if (s.receding >= RECEDING_READOUTS) { s.restedBy = 'receding'; rest(); return; }
+    }
+    if (r.discharge.total >= SETTLED_OUTFLOW_M3_PER_S) { s.passes = 0; return; }
+    if (++s.passes < s.need) return;
+    if (!(r.stored > 0)) { s.restedBy = 'dry'; rest(); return; }
+    s.testing = true;
+    const woke = s.wokeAt;
+    Promise.all([water.readDepth(), water.readVelocity()]).then(([d, v]) => {
+      if (s.wokeAt !== woke) return;
+      let fastest = 0;
+      for (let k = 0; k < d.length; k++) if (d[k] > SETTLED_DEPTH_M) { const sp = Math.hypot(v[2 * k], v[2 * k + 1]); if (sp > fastest) fastest = sp; }
+      s.lastSpeed = fastest;
+      if (fastest < SETTLED_SPEED_M_PER_S) { s.restedBy = 'still'; rest(); } else { s.passes = 0; s.need = Math.min(s.need * 2, 32); }
+    }).catch(() => {}).finally(() => { s.testing = false; });
+  }
+  // Balanced and saver: cut the water steps per frame while frames take longer than GOVERNOR_FPS
+  // allows, and give them back when there is room.
+  function governor() {
+    const P = POWER_MODES[state.power];
+    if (!P.governor) { state.stepsCap = null; return; }
+    const target = 1000 / GOVERNOR_FPS, cur = Math.min(state.stepsCap ?? state.waterSteps, P.steps ?? Infinity);
+    if (state.frameMs > target * 1.2 && cur > 1) state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
+    else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= state.waterSteps ? null : state.stepsCap + 1;
+  }
+  function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(state.waterSteps, state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
+  function applyPower() {
+    const P = POWER_MODES[state.power];
+    activity.fpsCap = state.onBattery ? (P.batteryFpsCap || P.fpsCap) : P.fpsCap;
+    view.plantsDrawn = P.trees && !(state.device.compact && state.power !== 'full');
+    if (!P.governor) state.stepsCap = null;
+    sidebar.show('power', state.power);
+    activity.wake();
+  }
+  // Power mode: full, balanced or saver. A change of grid cap makes the landscape again at the new size.
+  async function setPower(mode) {
+    if (!POWER_MODES[mode]) throw new Error(`unknown power mode "${mode}"`);
+    state.power = mode;
+    try { localStorage.setItem('watershed-power', mode); } catch { /* storage blocked */ }
+    applyPower();
+    const cap = gridCap(state.device, mode, state.gridOverride);
+    if (cap === state.gridCap) return;
+    state.gridCap = cap;
+    const L = state.landscape, full = L?.meta?.downsampled?.from ?? L?.askedSize ?? L?.size;
+    if (L && L.kind !== 'heights' && (L.size > cap || (L.size < full && L.size < cap))) await restart();
+  }
+  activity = new Activity({ canvas, frame: loop, busy: () => state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting) });
+  // Anything done outside the canvas (sidebar, keys) may change the simulation; on the canvas, a
+  // camera drag or a hover only needs drawing (a tool stroke wakes the simulation itself).
+  for (const type of ['pointerdown', 'keydown', 'input', 'change', 'click']) {
+    document.addEventListener(type, (e) => { if (e.target === canvas) activity.wake(); else wakeSim(); }, { capture: true, passive: true });
+  }
+  for (const type of ['pointermove', 'wheel']) canvas.addEventListener(type, () => activity.wake(), { passive: true });
+  navigator.getBattery?.().then((b) => { const upd = () => { state.onBattery = !b.charging; applyPower(); }; upd(); b.addEventListener('chargingchange', upd); }).catch(() => {});
+  // The first landscape: if it does not fit in the graphics memory, try FALLBACK_GRID cells.
+  async function firstLandscape(opts) {
+    const dev = renderer.backend.device;
+    dev.pushErrorScope('out-of-memory');
+    let err = null;
+    try { await newLandscape(opts); } catch (e) { err = e; }
+    const oom = await dev.popErrorScope().catch(() => null);
+    const memory = oom || (err && /memory|alloc|buffer/i.test(String(err.message || err)));
+    if (!err && !oom) return;
+    if (!memory || state.gridCap <= FALLBACK_GRID) throw err ?? new Error(oom.message);
+    state.fellBack = String(oom?.message ?? err?.message ?? err);
+    console.warn(`the first landscape did not fit (${state.fellBack}); trying ${FALLBACK_GRID} cells`);
+    state.gridCap = FALLBACK_GRID;
+    await newLandscape(opts);
+  }
+
   // The app opens on Doyles River, its plants from NLCD, in July (decision 61); the hills button then
   // gives grown seed 2. index.html?scene=scenes/<name>/scene.json opens another scene instead;
   // index.html?start=noise opens the noise generator's hills (the checks start there, so they
   // measure the generator, not a shipped landscape).
   const query = new URLSearchParams(location.search), startScene = query.get('scene');
-  if (startScene) await newLandscape({ kind: 'scene', scene: startScene });
-  else if (query.get('start') === 'noise') { await newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
-  else { await newLandscape({ kind: 'scene', scene: SCENES.doyles }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
+  if (startScene) await firstLandscape({ kind: 'scene', scene: startScene });
+  else if (query.get('start') === 'noise') { await firstLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
+  else { await firstLandscape({ kind: 'scene', scene: SCENES.doyles }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
+  applyPower();
   resize();
+  // An adapter that does not say what it is: time the first frames at 1024 (water step and draw,
+  // waited for on the GPU); too slow, and the landscape is made again at 512.
+  if (state.device.unknown && state.power === 'balanced' && !gridOverride && terrain.size > SMALL_GRID) {
+    const q = renderer.backend.device.queue;
+    frame(1 / 60); await q.onSubmittedWorkDone();   // warm-up (pipelines)
+    const t0 = performance.now();
+    for (let k = 0; k < 10; k++) frame(1 / 60);   // in one batch: per-frame waits would time the round trip, not the work
+    await q.onSubmittedWorkDone();
+    state.device.firstFrameMs = (performance.now() - t0) / 10;
+    if (state.device.firstFrameMs > UNKNOWN_FRAME_MS) { state.device.lowPower = true; state.gridCap = gridCap(state.device, state.power, null); await restart(); }
+  }
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
   sidebar.setParam('waterSteps', state.waterSteps, false);
@@ -594,22 +766,30 @@ async function start() {
     }
     // Frames per second as drawn (the display's refresh caps it, 60 at most on a 60 Hz screen), and
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
-    lines.push(`<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''}`);
+    const power = `power <span class="hv">${state.power}</span>${terrain.size < (state.landscape.downsampled?.from ?? state.landscape.askedSize ?? terrain.size) ? ' (coarser cells)' : ''}`;
+    lines.push(state.sim.asleep && state.waterRunning
+      ? `resting: the water has settled, so nothing is drawn until something changes &middot; ${power}`
+      : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
       : [`<span class="hv">${clock(water.time)}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
     if (nature) one.push(`${nature}x nature`);
     if (!state.waterRunning) one.push('paused');
+    else if (state.sim.asleep) one.push('resting');
     sidebar.setHud(lines, one.filter(Boolean).join(' &middot; '));
     sidebar.setHelpVisible(!state.waterRunning && !state.helpHidden);
   }
 
+  // One frame of the page, run by the Activity while something is happening (decision 63).
   function loop(now) {
-    const dt = (now - state.last) / 1000;
+    let dt = (now - state.last) / 1000;
     state.last = now;
-    state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05;
+    if (dt > 0.25) dt = 1 / 60;   // after a rest: one frame's step, and the frame time not averaged
+    else state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05;
     if (state.running) {
-      frame(dt);
+      const awake = simAwake();
+      if (awake || pointer.stroking) frame(dt);   // a stroke uses its tool even with the water paused
+      else { if (CURSOR_TOOLS.has(state.tool)) pick(); view.render(); }
       updateSection(now);
       if (view.overlayName === 'cutfill' && !state.cutFillBusy && now - state.cutFillAt > CUTFILL_SCALE_MS) {
         state.cutFillAt = now; state.cutFillBusy = true;
@@ -617,9 +797,10 @@ async function start() {
       }
       drawFurniture();
       state.gpuFrames++;
-      if (now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
+      if (awake && now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
         state.readoutAt = now; state.readoutBusy = true;
-        water.readout().then((r) => { state.readout = r; }).finally(() => { state.readoutBusy = false; });
+        const startedAt = performance.now();
+        water.readout().then((r) => { r.startedAt = startedAt; state.readout = r; settleTest(r); governor(); }).finally(() => { state.readoutBusy = false; });
         // GPU time: the queries hold the total since the last resolve, so divide by the frames since.
         if (!state.gpuBusy) {
           const frames = state.gpuFrames; state.gpuFrames = 0; state.gpuBusy = true;
@@ -630,9 +811,9 @@ async function start() {
       }
       hud();
     }
-    requestAnimationFrame(loop);
   }
-  requestAnimationFrame(loop);
+  activity.started = true;
+  activity.wake();
 
   // Hooks for the headless checks. Not used by the page itself.
   window.watershed = {
@@ -646,6 +827,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
+    activity, setPower, wakeSim, stepsNow,
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },
