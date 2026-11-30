@@ -809,8 +809,8 @@ async function start() {
     sidebar.showText('trees', on ? 'measuring what the trees cost…' : '');
     if (!on) return;
     const r = await treesCost();
-    sidebar.showText('trees', r === null ? 'trees on: none in view from here (they are drawn within about 2 km of the camera in 3D)'
-      : `trees on: about ${r.extra.toFixed(1)} ms more a frame here (${r.withMs.toFixed(1)} ms with, ${r.withoutMs.toFixed(1)} without)${state.power !== 'full' ? `, out of ${Math.round(1000 / GOVERNOR_FPS)} ms a frame at ${GOVERNOR_FPS} frames/s` : ''}`);
+    sidebar.showText('trees', r === null ? 'trees on, but none in view from here (they are drawn within about 2 km of the camera in 3D)'
+      : `trees on, about ${r.extra.toFixed(1)} ms more a frame here (${r.withMs.toFixed(1)} ms with, ${r.withoutMs.toFixed(1)} without)${state.power !== 'full' ? `, out of ${Math.round(1000 / GOVERNOR_FPS)} ms a frame at ${GOVERNOR_FPS} frames/s` : ''}`);
   }
   async function treesCost(frames = TREES_COST_FRAMES) {
     if (view.mode !== 'orbit') return null;
