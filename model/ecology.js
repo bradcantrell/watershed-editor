@@ -151,10 +151,24 @@ export class Ecology {
       const cs = [ca.x, ca.y, ca.z, ca.w, cw].map((v, q) => v.add(sd[q]).toVar());
       const sv = [st.x, st.y, st.z, st.w, e.z].map((v) => v.toVar());
       const rdt = r.map((v) => dt.mul(v).toVar());
-      const after = (q, T) => max(cs[q].mul(exp(rdt[q].mul(sv[q].sub(T)))).sub(sd[q]), 0);
+      // Competition (decision 77): the others at overlap al, its own cover fully, so with T the total
+      // with x = C + seed growing at r x (S - al T - b C), b = 1 - al: dx/dt = r x (a - b x) with
+      // a = S - al T + b seed, logistic, solved exactly over the step with T held,
+      // x1 = x0 e^(r dt a) / (1 + b x0 (e^(r dt a) - 1) / a); at al = 1 the old x0 e^(r dt (S - T)).
+      // Trees share ground only with each other: they feel meadow and wetland (N, from the step's start)
+      // fully, so their pressure is al T + b C + b N = al T_trees + b C + N.
+      const logistic = (q, T, nt) => {
+        const al = C.ECO_NICHE_OVERLAP[q], bb = 1 - al;
+        const a = sv[q].sub(T.mul(al)).add(sd[q].mul(bb)).sub(al < 1 ? nt.mul(bb) : float(0)), rho = rdt[q].mul(a), E = exp(rho);
+        const g = select(a.abs().greaterThan(1e-4), E.sub(1).div(select(a.abs().greaterThan(1e-4), a, float(1))), rdt[q].mul(rho.mul(0.5).add(1)));
+        return max(cs[q].mul(E).div(cs[q].mul(g).mul(bb).add(1)).sub(sd[q]), 0);
+      };
+      // N from the step's start (a midpoint estimate overstated meadow and slowed succession on Doyles by decades).
+      const nonTree = ca.z.add(cw).toVar();
+      const after = (q, T) => logistic(q, T, nonTree);
       const sumAfter = (T) => after(0, T).add(after(1, T)).add(after(2, T)).add(after(3, T)).add(after(4, T));
       // sumAfter(T) - T falls as T rises; it is >= 0 at T = 0 and <= 0 at max(best suitability, total now).
-      const lo = float(0).toVar(), hi = max(max(max(max(sv[0], sv[1]), max(sv[2], sv[3])), sv[4]), tot).toVar();
+      const lo = float(0).toVar(), hi = max(max(max(max(sv[0], sv[1]), max(sv[2], sv[3])), sv[4]), tot).div(Math.min(...C.ECO_NICHE_OVERLAP)).toVar();
       for (let k = 0; k < C.ECO_TOTAL_BISECTIONS; k++) {
         const mid = lo.add(hi).mul(0.5).toVar();
         const up = sumAfter(mid).greaterThan(mid);
@@ -163,6 +177,9 @@ export class Ecology {
       const T = lo.add(hi).mul(0.5);
       let na = vec4(after(0, T), after(1, T), after(2, T), after(3, T)).min(1);
       let nw = after(4, T).min(1);
+      // Coexisting communities can add up to a little more than the best suitability: never more than the whole cell.
+      const over = max(na.x.add(na.y).add(na.z).add(na.w).add(nw), 1);
+      na = na.div(over); nw = nw.div(over);
       // Disturbance (flagged by the env kernel). The ground cut or buried more than ECO_DISTURB_M:
       // each community loses its ECO_LOSS share once. Under deep water: cover is lost at
       // ECO_FLOOD_LOSS_PER_YR for as long as it lasts.

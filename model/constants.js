@@ -248,6 +248,15 @@ export const ECO_SOIL_COVE_M = [0.05, 0.3];       // m of soil over which cove h
 export const ECO_SOIL_PLANTS_M = [0.0, 0.1];     // m of soil over which other plants rise (bare rock grows nothing); chosen
 export const ECO_MEADOW_MAX_SUIT = 0.7;          // meadow's best suitability, below forest's, so forest takes over where it can (succession); chosen
 export const ECO_RATE_PER_YR = [0.12, 0.15, 1.0, 0.3, 0.5];   // 1/yr: cove, oak-pine, meadow, riparian, wetland. Set so that on bare ground meadow covers half its share in 1-5 years and forest overtakes it in 20-100 (eastern old-field succession, Oosting 1942: grasses and forbs in 1-3 years, pines in 5-15, hardwoods by 50-100), riparian shrubs about 5, wetland 2-3 (check 37); chosen in those ranges
+// Niche overlap (decision 77, open item 11): each tree community feels its own cover fully and the
+// other tree communities' at this share (Lotka-Volterra competition, as in MacArthur and Levins
+// 1967), so two whose suitabilities are within that ratio of each other coexist in a cell: an
+// ecotone, such as cove into oak-pine on a mid slope. Whittaker (1956, 1967) found the Smokies' tree
+// species spread in broad, overlapping bands along the moisture gradient, not in sharp zones.
+// Meadow and wetland feel all cover fully, and trees feel them fully, so no grass persists under a
+// closed canopy and a wetland floor stays wetland. At 1 only the best suited stays. The step solves
+// each community's logistic exactly, so it is stable at any length; chosen.
+export const ECO_NICHE_OVERLAP = [0.7, 0.7, 1, 0.7, 1];   // cove, oak-pine, meadow, riparian, wetland
 export const ECO_SEED_NEIGHBOUR = 0.5;           // seed from the four neighbours' mean cover; chosen
 export const ECO_SEED_BACKGROUND = 0.01;         // seed from afar and the soil's seed bank, everywhere; chosen
 export const ECO_DISTURB_M = 0.05;               // m of ground cut or buried since the last disturbance that disturbs plants again; chosen

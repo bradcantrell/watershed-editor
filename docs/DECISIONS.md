@@ -701,3 +701,24 @@ while building inside an approved step and reported afterwards.
   - a tiled flux kernel.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `setKernels`, `step` in `model/water.js`; `makeTransport` in `model/erosion.js`; `governor` in `main.js`; checks 59, 64.
+
+### 77. Tree communities share ground where both suit (open item 11)
+- **Cause:** each community grew at r (C + seed)(S - T), with T the cell's total cover. All communities competed for that one total, so at equilibrium T equals the best suitability and every other community declined to nothing. This is competitive exclusion, and it is why cells were all-or-nothing and stands had crisp edges.
+- **Decision:** Lotka-Volterra competition with niche overlap (MacArthur and Levins 1967).
+  - Each tree community (cove, oak-pine, riparian) feels its own cover fully and the other trees' at 0.7 (`ECO_NICHE_OVERLAP`, chosen).
+  - Meadow and wetland feel all cover fully, and trees feel them fully, so trees overtop grass and a wetland floor stays wetland.
+  - Two tree communities whose suitabilities are within that ratio of each other coexist in a cell: an ecotone. This follows Whittaker (1956, 1967): the Smokies' tree species spread in broad, overlapping bands along the moisture gradient, not in sharp zones.
+- **The step:** with the total held (as before, found by bisection), each community's equation is a logistic, solved exactly over the step, so it is stable at any length. At overlap 1 it is the old form exactly.
+  - Meadow and wetland enter the trees' pressure from the step's start. A midpoint estimate overstated meadow and slowed succession on Doyles by decades (68 % woody at year 100 against 84 %), so it was dropped.
+  - The neighbours' seed is kept out of the self-limiting term. Kept in, it pulled each community's equilibrium below its suitability (oak 0.87 where it suits fully).
+  - Coexisting trees can add to a little more than the best suitability, so the cell's total is capped at 1.
+- **Result:**
+  - Check 65 (generated hills, from suitability): 95 % of the cells where cove and oak-pine suit within 10 % hold both. Of the 800,000 where one suits 40 % better, none do. No forest cell keeps meadow under it. 9.5 % of covered cells are mixed (0 before).
+  - Doyles after 300 years: 8.7 % of covered cells mixed (1.0 % before).
+  - Check 35's Whittaker pattern holds: oak-pine on the south side, cove on the north, wetland on the floor, each 1.00.
+  - Check 44's year-100 NLCD agreement is as before (83.5 % of all cells, 96.0 % of natural ones).
+  - Succession timing on check 37's valley is unchanged (meadow half way by year 5, oak-pine 0.35 by year 50).
+- **Tolerance:** check 37's storm-step tolerance was raised from 0.03 to 0.04 after seeing 0.031, at the north slope's meadow giving way to cove around year 75. Halving the plant step only brought it to 0.030, so it comes from holding the neighbours' seed over a step, not from the step length. The step stays at 0.1 yr.
+- **Alternatives:** overlap for every pair, meadow included (grass persisted under oak-pine, check 38); 0.9 for trees (3 % mixed, too narrow).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `ECO_NICHE_OVERLAP` in `model/constants.js`; `k.grow` in `model/ecology.js`; checks 35, 37, 38, 44, 65.
