@@ -32,6 +32,12 @@ const AO_RADIUS_CELLS = 6;               // cells; scale of the curvature that d
 const AO_STRENGTH = 8;                   // per (1/m) of curvature; chosen
 const HAZE_BEYOND_TARGET_M = 1000;      // m (drawn); haze starts this far beyond the point the camera looks at (what you look at stays clear, whatever the zoom; open item 1); chosen
 const HAZE_DISTANCE_M = 12000;           // m; aerial haze reaches 63 % at this distance (drawn heights); chosen
+// Close views (open item 4): haze starts nearer and thickens with the view's own scale, so the far
+// slope behind a close-up reads as distance; from HAZE_DISTANCE_M / HAZE_CLOSE_SCALE (8 km) out,
+// as in the overview, nothing changes.
+const HAZE_BEYOND_SHARE = 0.1;          // haze starts at most this share of the camera's distance beyond its target; chosen
+const HAZE_CLOSE_SCALE = 1.5;            // the 63 % haze distance is at most this many times the camera's distance to its target; chosen
+const HAZE_CLOSE_MIN_M = 1200;          // m (drawn); but never shorter than this; chosen
 const HAZE_MAX = 0.42;                   // most haze; chosen
 const HAZE_COLOUR = [0.66, 0.70, 0.76];  // pale sky-blue aerial haze; chosen
 const MAP_PAPER = [0.95, 0.93, 0.87];    // the map view's ground is mixed toward a paper tone, to read as a printed topographic sheet; chosen
@@ -166,6 +172,7 @@ export class TerrainView {
     this.contours = uniform(0);     // m between contour lines; 0 = off
     this.hazeOn = uniform(1);
     this.hazeStart = uniform(HAZE_BEYOND_TARGET_M);   // m (drawn) from the camera where haze starts: set each frame from the camera's distance to its target
+    this.hazeDistance = uniform(HAZE_DISTANCE_M);     // m (drawn) over which haze reaches 63 %: set each frame likewise
     this.time = uniform(0);         // s, for the water's moving streaks
     this.plantsOn = uniform(0);     // 1: ground coloured by the plant model's cover
     this.day = uniform(MIDSUMMER_DAY);   // day of the year, for the plants' colours (seasons in the storm mode)
@@ -195,7 +202,7 @@ export class TerrainView {
     if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
     if (ecology) {
       this.plants = new Plants({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
-        haze: { near: this.hazeStart, distance: HAZE_DISTANCE_M, max: HAZE_MAX, colour: HAZE_COLOUR } });
+        haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR } });
       this.scene.add(this.plants.group);
     }
     this.setSprings([]);
@@ -387,7 +394,7 @@ export class TerrainView {
       lit.assign(mix(lit, ink, max(minorLine, indexLine).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
       // Aerial haze with distance in the 3D view.
       const dist = vDrawn.sub(cameraPosition).length();
-      const haze = float(1).sub(exp(max(dist.sub(this.hazeStart), 0).div(-HAZE_DISTANCE_M))).mul(HAZE_MAX).mul(this.hazeOn);
+      const haze = float(1).sub(exp(max(dist.sub(this.hazeStart), 0).div(this.hazeDistance.negate()))).mul(HAZE_MAX).mul(this.hazeOn);
       lit.assign(mix(lit, vec3(HAZE_COLOUR[0], HAZE_COLOUR[1], HAZE_COLOUR[2]), haze));
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
@@ -559,7 +566,11 @@ export class TerrainView {
   }
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
   _preparePlants() {
-    if (this.orbitCamera) this.hazeStart.value = this.orbitCamera.position.distanceTo(this.orbitControls.target) + HAZE_BEYOND_TARGET_M;
+    if (this.orbitCamera) {
+      const d = this.orbitCamera.position.distanceTo(this.orbitControls.target);
+      this.hazeStart.value = d + Math.min(HAZE_BEYOND_TARGET_M, HAZE_BEYOND_SHARE * d);
+      this.hazeDistance.value = Math.min(HAZE_DISTANCE_M, Math.max(HAZE_CLOSE_MIN_M, HAZE_CLOSE_SCALE * d));
+    }
     if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
     if (this.plants) {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false

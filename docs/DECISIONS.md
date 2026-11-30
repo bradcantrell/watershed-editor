@@ -547,3 +547,18 @@ while building inside an approved step and reported afterwards.
   - Lowering the grown hills' relief until the default rule works. That is item 6's regrowing; the steepness itself stays.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `SOIL_STEADY_*` and `SOIL_MANTLED_*` in `model/constants.js`; `setSoilStart` and `resetGround` in `model/terrain.js`; check 57.
+
+### 67. Close views: rust reds, round crowns, haze at the view's scale (open items 2-4)
+- **Autumn reds (2):** `AUTUMN_RED` moves from 0.58, 0.22, 0.14 toward rust, 0.50, 0.25, 0.16. Saturation falls from 0.76 to 0.68, and the reds read as red maple and scarlet oak, not paint.
+- **Crowns (3):**
+  - The broadleaf crowns in a 120 x 120 slot square (1.1 km) round the camera's ground point are drawn from a three-times subdivided icosahedron (162 vertices). The rest keep the once-subdivided one (42). The main mesh skips the near square's slots, so no tree is drawn twice.
+  - Crown normals are the squashed ellipsoid's, not the unit sphere's, so shading follows the drawn shape.
+  - The finer crowns everywhere cost 3.4 ms a frame with full cover (9.7 to 13.1 ms). The near square costs about 0.3 ms (10.0 ms, within the run's noise).
+- **Haze (4):**
+  - In the 3D view, haze starts at the camera's distance to its target plus the smaller of 1 km and a tenth of that distance. It reaches 63 % over the smaller of 12 km and 1.5 times that distance, but at least 1.2 km.
+  - From 8 km out (the overview is about 10 km) nothing changes. In a close-up, 1.2 km from the target, the far slope 2-4 km away now takes 20-35 % of the pale blue-grey haze and reads as distance, not a brown-olive smear. What the camera looks at stays clear (open item 1).
+  - Trees and ground share the two uniforms.
+- **Check 42:** canopy against ground 12.1 levels in summer, 12.7 in autumn (was 12.1 and 12.1; limit 15). Autumn red-green fell from +48 to +44 levels with the rust reds. Frame time with full cover at 1024 is 10.0 ms (was 9.7).
+- **Alternatives:** finer crowns for every tree (3.4 ms); haze by camera distance alone, without the view's scale (fogs the overview or leaves close-ups clear); more value contrast in the ground's canopy texture at range (does not make it read as distance).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `AUTUMN_RED`, `CROWN_DETAIL_NEAR`, `NEAR_SLOTS` in `view/plants.js`; `HAZE_*` in `view/terrainView.js`; check 42.

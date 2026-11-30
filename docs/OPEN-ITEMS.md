@@ -6,9 +6,6 @@ M (a part-day), L (a part of its own).
 
 | # | Item | Where seen | Suggested fix | Effort |
 |---|------|------------|---------------|--------|
-| 2 | Close autumn: the red crowns are a touch saturated. | `after/doyles-close-autumn.png` | Lower `AUTUMN_RED` saturation (toward rust). | S |
-| 3 | Close views: crowns read as low-poly facets. | close-ups | Smooth crown normals (from the ellipsoid, not the faces), or more segments for trees nearest the camera. | S-M |
-| 4 | Close views: the distant slope beyond the trees reads as a brown-olive smear, not blue-grey aerial haze. | close-ups, autumn most | Haze by distance from the camera within the close view too (start nearer, cooler), or more value contrast in the ground's canopy texture at that range. | S |
 | 5 | Check 42's canopy-against-ground match: 12.1 levels on the generated hills (limit 15) after weighting the crown pick by height (it reached 15.4 when the cove evergreens changed). | check 42 report | Recalibrate `CROWN_GAIN` / `CANOPY_SHADE` against more views and scenes. | S |
 | 6 | Grown hills (remainder): a few river cells keep their river's sediment while growing and stand as needles, tens to hundreds of metres tall (about 0.01 % of cells, more in the single watersheds); the shipped seeds are despiked afterwards (decision 60). More routing sweeps halved them but did not end them. | `dev/analysis/grow-landscapes.mjs`, decision 60 | Find the cells: log the routing fill and discharge at a needle as it starts (the guard now stops a seed at 100 m), likely a pit in the fill on long flats or a cell whose deposition outruns its outflow; then regrow without the despike. The despike leaves lumps under 30 m along the trunks (dark bumps in `4-grown-seed-2-3d.png`); a clean regrow removes those too. | M (needs the GPU lease) |
 | 23 | While the page rests, the water clock stops, so ponds left after rain stop soaking in until something wakes it, and the water look's speed streaks stand still. | decision 63 | Accept, or wake for a moment every few minutes while water remains. | S |
@@ -25,6 +22,8 @@ M (a part-day), L (a part of its own).
 | 17 | The model against NLCD (check 44): after part 6's calibration (decision 59) it agrees with NLCD on about 96 % of natural ground on Doyles and 95 % on Moormans (held out), but kappa stays near 0: the few natural non-woody cells (grassland, barren, emergent wetland, under 1 %) are not placed where NLCD has them. | check 44, decision 59 | Places that stay open naturally (balds, rock outcrops, beaver meadows) need processes the model lacks (fire, grazing history, very thin soil over rock); revisit if a later stage adds them. | M |
 
 ## Done
+
+- Close views (were 2-4): rust autumn reds, round crowns near the camera (162 vertices in a 1.1 km square, ellipsoid normals, about 0.3 ms), and haze at the view's own scale, so the far slope in a close-up reads as distance; decision 67, check 42 (12.1 / 12.7 levels).
 
 - Tan bare patches on the grown hills (was 21): they start with steady-state soil, 1.02 m (Heimsath et al. 1997 against the Blue Ridge 10Be rate), on slopes up to Sc = 1.25; bare ground 22-74 % to 0.8-2.7 % (Doyles 0.9 %); decision 66, check 57.
 

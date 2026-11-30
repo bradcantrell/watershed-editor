@@ -47,7 +47,8 @@ export const LITTER = [0.22, 0.16, 0.11];           // dark brown leaf litter on
 const VALUE_SPREAD = 0.16;                          // crowns and patches vary this much in value (fraction); chosen
 // Scattered bright crowns in autumn (trees only): red maple, sourwood, scarlet oak; yellow hickory,
 // tulip poplar. Shares of the broadleaf crowns; chosen.
-const AUTUMN_RED = [0.58, 0.22, 0.14], AUTUMN_RED_SHARE = 0.12;
+const AUTUMN_RED = [0.50, 0.25, 0.16],   // toward rust (open item 2; was 0.58, 0.22, 0.14)
+      AUTUMN_RED_SHARE = 0.12;
 const AUTUMN_YELLOW = [0.76, 0.63, 0.27], AUTUMN_YELLOW_SHARE = 0.10;
 // Phenology, days of the year. Chosen.
 const GREEN_UP = [105, 130];        // leaves out
@@ -124,6 +125,9 @@ const TREE = [
 const CROWN_SIZE_SPREAD = [0.8, 1.3];   // each crown's radius times this (random), and by (height / mean height)^0.7 (younger, smaller trees); chosen
 const CROWN_SQUASH = [0.75, 1.1];       // crown height over width (deep crowns: about half the tree's height); chosen
 const CROWN_TILT = 0.18;                // most lean of a crown (fraction of its height per unit width); chosen
+const CROWN_DETAIL = 1;                 // icosahedron subdivisions of a broadleaf crown: 42 vertices; chosen
+const CROWN_DETAIL_NEAR = 3;            // and of the crowns nearest the camera: 162 vertices, whose outline does not read as facets close up (open item 3); chosen
+const NEAR_SLOTS = 120;                 // slots across the square round the camera's ground point drawn with CROWN_DETAIL_NEAR (1.1 km); chosen for frame time
 const CROWN_LUMP = 0.16;                // crowns' irregularity (fraction of the radius); chosen
 export const CROWN_GAIN = 1.25;         // crowns' light; with CANOPY_SHADE it makes the drawn trees seen from above match the ground's canopy colour (no band where they fade; check 42). Set from the measurement on Doyles: trees came out 0.67 of the ground's colour at 1.0
 export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D view, where trees grow: a canopy shades itself; chosen with CROWN_GAIN
@@ -159,7 +163,7 @@ function joined(parts) {
 }
 
 export class Plants {
-  // opts: { camera (uniform vec3 of the camera position), renderer, terrain, ecology, exaggeration, day, hazeOn, haze: { near, distance, max, colour }, sun (Vector3) }
+  // opts: { camera (uniform vec3 of the camera position), renderer, terrain, ecology, exaggeration, day, hazeOn, haze: { near, distance (uniforms), max, colour }, sun (Vector3) }
   constructor(opts) {
     Object.assign(this, opts);
     const t = this.terrain, N = t.size, dx = t.cellSize, L = t.extent;
@@ -167,6 +171,7 @@ export class Plants {
     this.count = K;
     this.focus = uniform(new Vector2(L / 2, L / 2));
     this.cameraPos = uniform(new Vector3());
+    this.nearOrigin = uniform(new Vector2());   // global slot (x, z) of the near square's corner
     this.inst = instancedArray(K * 4, 'vec4');   // [4i] world x, drawn ground y, world z, size (0: none); [4i+1] community, evergreen 0/1, height m, colour jitter; [4i+2] crown radius m, squash, lean x, lean z; [4i+3] the ground's normal as drawn
     const H = t.heightReadOnly(), Z = t.changeReadOnly();
     const eco = this.ecology.drawNodes();
@@ -238,21 +243,37 @@ export class Plants {
 
     this.group = new Group();
     this.broad = this._mesh(false);
+    this.broadNear = this._mesh(false, true);
     this.conifer = this._mesh(true);
-    this.group.add(this.broad, this.conifer);
+    this.group.add(this.broad, this.broadNear, this.conifer);
   }
 
-  _mesh(conifer) {
+  // near: the broadleaf crowns in the square round the camera, finer; the main broadleaf mesh skips them.
+  _mesh(conifer, near = false) {
     const geo = conifer
       ? joined([[new ConeGeometry(1, 1, 7, 1, true).translate(0, 0.5, 0), 0], [new CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), 1]])
-      : joined([[new IcosahedronGeometry(1, 1), 0], [new CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), 1]]);
-    geo.instanceCount = this.count;
+      : joined([[new IcosahedronGeometry(1, near ? CROWN_DETAIL_NEAR : CROWN_DETAIL), 0], [new CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0), 1]]);
+    const S = SLOTS_ACROSS, Sn = NEAR_SLOTS;
+    geo.instanceCount = near ? Sn * Sn : this.count;
     const A = storage(this.inst.value, 'vec4', this.count * 4).toReadOnly();
-    const i = int(instanceIndex);
+    // The near square in the window's slots (the window's corner as the placing pass finds it).
+    const nl = this.nearOrigin.sub(floor(this.focus.div(SLOT_M)).sub(S / 2));
+    let i, inWindow = float(1).greaterThan(0);
+    if (near) {
+      const j = int(instanceIndex), sx = nl.x.add(float(j.mod(Sn))), sz = nl.y.add(float(j.div(Sn)));
+      inWindow = sx.greaterThanEqual(0).and(sz.greaterThanEqual(0)).and(sx.lessThan(S)).and(sz.lessThan(S));
+      i = int(clamp(sz, 0, S - 1)).mul(S).add(int(clamp(sx, 0, S - 1)));
+    } else {
+      i = int(instanceIndex);
+      if (!conifer) {
+        const sx = float(i.mod(S)).sub(nl.x), sz = float(i.div(S)).sub(nl.y);
+        inWindow = sx.lessThan(0).or(sz.lessThan(0)).or(sx.greaterThanEqual(Sn)).or(sz.greaterThanEqual(Sn));   // outside the near square
+      }
+    }
     const a = A.element(i.mul(4)), b = A.element(i.mul(4).add(1)), c = A.element(i.mul(4).add(2)), gnd = A.element(i.mul(4).add(3)).xyz;
     const local = attribute('position', 'vec3'), nrm = attribute('normal', 'vec3'), part = attribute('part', 'float');
     const height = b.z, isCrown = part.lessThan(0.5), r = c.x, squash = c.y, lean = vec2(c.z, c.w);
-    const keep = select((conifer ? b.y.greaterThan(0.5) : b.y.lessThan(0.5)).and(a.w.greaterThan(0)), float(1), float(0));
+    const keep = select((conifer ? b.y.greaterThan(0.5) : b.y.lessThan(0.5)).and(a.w.greaterThan(0)).and(inWindow), float(1), float(0));
     const sink = a.w;   // 1 near the camera, toward 0 as the tree fades: heights scale by it, widths by 0.6-1
     // Crowns: broadleaf a soft ellipsoid, squashed, leaning and lumpy (each vertex pushed in or out
     // by a hash of its direction and the tree), its top at the tree's height; conifer a narrow
@@ -273,7 +294,10 @@ export class Plants {
     const world = vec3(a.x, a.y, a.z).add(p.mul(vec3(sink.mul(0.4).add(0.6), sink, sink.mul(0.4).add(0.6))).mul(keep));
     const mat = new MeshBasicNodeMaterial();
     mat.positionNode = world;
-    const vN = varying(nrm, 'vPlantNormal'), vUp = varying(local.y.mul(0.5).add(0.5), 'vPlantUp');
+    // The crown's normal as the squashed ellipsoid's, not the unit sphere's (smooth shading that
+    // follows the drawn shape; conifers and trunks keep theirs).
+    const shapedN = conifer ? nrm : select(isCrown, normalize(vec3(nrm.x.div(r), nrm.y.div(r.mul(squash)), nrm.z.div(r))), nrm);
+    const vN = varying(shapedN, 'vPlantNormal'), vUp = varying(local.y.mul(0.5).add(0.5), 'vPlantUp');
     const vQ = varying(b.x, 'vPlantQ'), vJit = varying(b.w, 'vPlantJitter'), vCrown = varying(select(isCrown, float(1), float(0)), 'vPlantCrown');
     const vDrawn = varying(world, 'vPlantDrawn');
     const vGround = varying(gnd, 'vPlantGround');
@@ -296,7 +320,7 @@ export class Plants {
       const light = slopeLight.mul(form).mul(ao).mul(CROWN_GAIN);
       const lit = col.mul(light);
       const dist = vDrawn.sub(cameraPosition).length();
-      const haze = float(1).sub(exp(max(dist.sub(hz.near), 0).div(-hz.distance))).mul(hz.max).mul(this.hazeOn);
+      const haze = float(1).sub(exp(max(dist.sub(hz.near), 0).div(hz.distance.negate()))).mul(hz.max).mul(this.hazeOn);
       return mix(lit, vec3(hz.colour[0], hz.colour[1], hz.colour[2]), haze);
     })();
     const mesh = new Mesh(geo, mat);
@@ -314,11 +338,12 @@ export class Plants {
   update(target, camera) {
     this.focus.value.set(target.x, target.z);
     this.cameraPos.value.copy(camera);
+    this.nearOrigin.value.set(Math.floor(camera.x / SLOT_M) - NEAR_SLOTS / 2, Math.floor(camera.z / SLOT_M) - NEAR_SLOTS / 2);
     this.renderer.compute(this.place);
   }
 
   dispose() {
-    for (const m of [this.broad, this.conifer]) { m.geometry.dispose(); m.material.dispose(); }
+    for (const m of [this.broad, this.broadNear, this.conifer]) { m.geometry.dispose(); m.material.dispose(); }
     this.inst.value.dispose?.();
   }
 }
