@@ -669,3 +669,18 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** the infiltration-only catch-up (exact only for still water, and a jump); waking for a moment every few minutes while water remains (power spent on an unwatched page).
 - **Who:** Claude (hub) asked for the catch-up if exact; Claude (build).
 - **Revisit:** `rest` and `hud` in `main.js`; check 49.
+
+### 75. The water ledger keeps an exact count (open item 12)
+- **Decision:** the per-cell water ledger (rain and springs in, soaked in, evaporated, out through an edge) is flushed every 16 water steps (`LEDGER_FLUSH_STEPS`, and at the end of each batch) into a running total kept as a compensated pair (Kahan 1965), then zeroed. The step kernels still add to a small float32 sum.
+  - The flush is its own kernel, so the depth kernel stays at its 8 storage buffers.
+  - The readout's sums are compensated too. `readLedger()` returns the total in double precision.
+  - The plants' soil bucket reads the total (it took the per-cell infiltration from the ledger, which the flush would otherwise zero).
+- **Measured (new check 63):** a tilted 10 km plane with 50 mm/h on every cell for 8,000 steps, where the rain that fell is known exactly.
+  - The ledger's rain was 4.4e-5 short before. It is now 1.3e-7 off, about 330 times better.
+- **What it showed:** the depth updates themselves lose water.
+  - Against the exact rain, rain minus stored, soaked in, evaporated and out is 4.24e-5, the same before and after. Before, the ledger's shortfall cancelled it, and check 17's balance read 1.6e-6 by luck. It now reads 4.2e-5 (its limit is 1e-4).
+  - Check 40's meadow plot, with sheet flow through every cell, reads 1.3e-4 (was 2.4e-4; limit 1e-3).
+  - The loss is float32 rounding in d + (in - out) dt / area where a thin film carries large flows. That is open item 30, not fixed here. The tolerances stay as they were; check 63 adds the tight one (1e-6) for the ledger.
+- **Alternatives:** flushing to the CPU in doubles (a readback each batch); Kahan sums inside the step kernels (past the 8 storage buffers phones allow).
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `flushLedger` and `readLedger` in `model/water.js`; the bucket kernel in `model/ecology.js`; checks 17, 40, 63.

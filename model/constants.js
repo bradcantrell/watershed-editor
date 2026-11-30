@@ -78,6 +78,7 @@ export const INFILTRATION_DEFAULT_MM_PER_H = 6.8;  // mm/h; saturated hydraulic 
 export const EVAPORATION_DEFAULT_MM_PER_DAY = 5;   // mm/day; chosen, warm-season open-water evaporation in the eastern US is about 3-6 mm/day
 export const SPRING_DEFAULT_M3_PER_S = 2;          // m^3/s; chosen, a strong spring or a small stream entering
 export const GAUGE_PARTS = 64;                     // threads per edge summing the outflow; chosen
+export const LEDGER_FLUSH_STEPS = 16;               // water steps between flushes of the per-cell ledger into its compensated total (decision 75); chosen (a frame's steps)
 export const SUM_PARTS = 1024;                     // threads summing a whole-grid field for the readout; chosen
 
 // Soil, erosion and deposition (stage 1 part 3). A capacity model as in Mei, Decaudin and Hu

@@ -31,7 +31,11 @@ export class Water {
     // for sheet flow, z Manning's n for deeper flow (s/m^(1/3)), w critical-shear multiplier.
     // Neutral, (1, n, n, 1), when plants do not act on the water.
     this.surface = instancedArray(n, 'vec4');
-    this.ledger = instancedArray(n, 'vec4');     // per cell, since the last reset, in m of water: x in (rain + springs), y infiltrated, z evaporated, w out through an edge
+    this.ledger = instancedArray(n, 'vec4');     // per cell, in m of water, since the last flush: x in (rain + springs), y infiltrated, z evaporated, w out through an edge
+    // The ledger's running total since the last reset, as a compensated (Kahan) pair: hi + lo. Each
+    // batch of steps flushes the small per-step ledger into it, so float32 rounding no longer grows
+    // with the length of a run (decision 75, open item 12).
+    this.ledgerHi = instancedArray(n, 'vec4'); this.ledgerLo = instancedArray(n, 'vec4');
     this.rainMap = instancedArray(n, 'float');   // 0..1, where rain falls
     this.spring = instancedArray(n, 'float');    // m^3/s added in each cell
     this.gauge = instancedArray(4 * C.GAUGE_PARTS, 'float');      // outflow (m^3/s) by edge, partial sums
@@ -163,9 +167,19 @@ export class Water {
     this.k.reset = perCell((i) => {
       D.element(i).assign(0); for (const o of [0, 1]) { F.element(i.mul(2).add(o)).assign(vec4(0)); F2.element(i.mul(2).add(o)).assign(vec4(0)); } V.element(i).assign(vec4(0, 0, 1, 0)); Lg.element(i).assign(vec4(0));
     });
+    this.k.resetTotals = perCell((i) => { this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
     this.k.touchSpring = Fn(() => { this.sumDepth.element(0).assign(this.spring.element(0)); })().compute(1);
-    this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); });
+    this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
+    // Flush the step ledger into the running total, compensated: y = x - lo; t = hi + y;
+    // lo = (t - hi) - y; hi = t (Kahan 1965).
+    this.k.flushLedger = perCell((i) => {
+      const x = Lg.element(i).toVar(), hi = this.ledgerHi.element(i).toVar(), lo = this.ledgerLo.element(i).toVar();
+      const y = x.sub(lo).toVar(), t = hi.add(y).toVar();
+      this.ledgerLo.element(i).assign(t.sub(hi).sub(y));
+      this.ledgerHi.element(i).assign(t);
+      Lg.element(i).assign(vec4(0));
+    });
     this.k.fillRain = perCell((i) => { this.rainMap.element(i).assign(u.fill); });
     this.k.clearSprings = perCell((i) => { this.spring.element(i).assign(0); });
 
@@ -211,11 +225,13 @@ export class Water {
     const S = C.SUM_PARTS, perS = total / S;
     this.k.sums = Fn(() => {
       const tid = int(instanceIndex);
-      const sd = float(0).toVar(), sl = vec4(0).toVar();
+      const sd = float(0).toVar(), sl = vec4(0).toVar(), slc = vec4(0).toVar();
       Loop(perS, ({ i: k }) => {
         const c = k.mul(S).add(tid);
         sd.addAssign(D.element(c));
-        sl.addAssign(Lg.element(c));
+        // The ledger's total (hi + lo + this batch's), summed with compensation.
+        const y = this.ledgerHi.element(c).add(this.ledgerLo.element(c).add(Lg.element(c))).sub(slc).toVar(), t = sl.add(y).toVar();
+        slc.assign(t.sub(sl).sub(y)); sl.assign(t);
       });
       this.sumDepth.element(tid).assign(sd);
       this.sumLedger.element(tid).assign(sl);
@@ -260,14 +276,14 @@ export class Water {
     if (this._batchN !== n) {
       this._batch = [];
       const a = this.coupled?.afterFlux ?? [], b = this.coupled?.afterDepth ?? [];
-      for (let s = 0; s < n; s++) this._batch.push(this.k.flux, ...a, this.k.depth, ...b);
+      for (let s = 0; s < n; s++) { this._batch.push(this.k.flux, ...a, this.k.depth, ...b); if ((s + 1) % C.LEDGER_FLUSH_STEPS === 0 || s === n - 1) this._batch.push(this.k.flushLedger); }   // decision 75
       this._batchN = n;
     }
     this.renderer.compute(this._batch);
     this.time += n * this.dt;
     this.coupled?.afterBatch?.(n * this.dt);
   }
-  reset() { this.renderer.compute(this.k.reset); this.time = 0; }
+  reset() { this.renderer.compute([this.k.reset, this.k.resetTotals]); this.time = 0; }
   // Rain-paint step of dt seconds with the terrain's brush at its last pick (strength sets the rate).
   paintRain(dt) {
     const t = this.terrain;
@@ -298,7 +314,13 @@ export class Water {
   // Speeds as (x, y) pairs per cell.
   async readVelocity() { const v = await this._read(this.velocity), out = new Float32Array(v.length / 2); for (let k = 0; k < out.length / 2; k++) { out[2 * k] = v[4 * k]; out[2 * k + 1] = v[4 * k + 1]; } return out; }
   readSurface() { return this._read(this.surface); }
-  readLedger() { return this._read(this.ledger); }
+  // The ledger since the last reset, per cell (x in, y infiltrated, z evaporated, w out; m), in double precision.
+  async readLedger() {
+    const [a, hi, lo] = await Promise.all([this._read(this.ledger), this._read(this.ledgerHi), this._read(this.ledgerLo)]);
+    const out = new Float64Array(a.length);
+    for (let k = 0; k < a.length; k++) out[k] = hi[k] + lo[k] + a[k];
+    return out;
+  }
   readRainMap() { return this._read(this.rainMap); }
   setDepth(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Water.setDepth: wrong length');
@@ -332,6 +354,6 @@ export class Water {
   }
 
   dispose() {
-    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
+    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.ledgerHi, this.ledgerLo, this.rainMap, this.spring, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
   }
 }

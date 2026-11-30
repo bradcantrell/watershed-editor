@@ -51,7 +51,7 @@ export class Ecology {
 
   _build() {
     const t = this.terrain, w = this.water, N = t.size, dx = t.cellSize, total = t.cellCount;
-    const H = t.height, Z = t.change, T = t.soil, D = w.depth, WL = w.ledger;
+    const H = t.height, Z = t.change, T = t.soil, D = w.depth, WL = w.ledger, WH = w.ledgerHi, WO = w.ledgerLo;
     const E = this.env, S = this.suit, B = this.bucket, LG = this.ledger, u = this.u;
     const idx = t._idx, ground = t._ground, wg = [C.WORKGROUP_SIZE];
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
@@ -64,7 +64,8 @@ export class Ecology {
 
     // 1. Soil-moisture bucket over `seconds` of water time.
     this.k.bucket = [0, 1].map((s) => perCell((i) => {
-      const b = B.element(i).toVar(), inf = WL.element(i).y;
+      // Infiltration since the water ledger's last reset: its compensated total and the current batch (decision 75).
+      const b = B.element(i).toVar(), inf = WH.element(i).y.add(WO.element(i).y.add(WL.element(i).y));
       // The water ledger counts from its last reset; if it was reset since, all of it is new.
       const inflow = select(inf.lessThan(b.y), inf, inf.sub(b.y));
       const cap = float(C.ECO_BUCKET_M);
