@@ -108,16 +108,38 @@ export class Sidebar {
 
 // Pointer on the canvas: reports the position in normalised device coordinates,
 // clicks and left-button strokes. Right and middle buttons are left to the camera.
+// Touch (decision 64): one finger is the left button; a second finger ends the stroke (two
+// fingers move the camera); holding one finger still for LONG_PRESS_MS asks for the value there.
+const LONG_PRESS_MS = 550;      // ms; chosen (iOS's own long press is about 500)
+const LONG_PRESS_SLOP_PX = 10;  // px a finger may wander and still be a long press; chosen
 export class Pointer {
   constructor(canvas, handlers) {
     this.canvas = canvas;
     this.h = handlers;
     this.ndc = null;          // {x, y} in [-1, 1] while over the canvas
     this.stroking = false;
-    canvas.addEventListener('pointermove', (e) => this._move(e));
+    this.touches = new Set();
+    this._press = null;
+    canvas.addEventListener('pointermove', (e) => {
+      this._move(e);
+      if (this._press && e.pointerId === this._press.id && Math.hypot(e.clientX - this._press.x, e.clientY - this._press.y) > LONG_PRESS_SLOP_PX) this._cancelPress();
+    });
     canvas.addEventListener('pointerleave', () => { if (!this.stroking) this.ndc = null; });
     canvas.addEventListener('pointerdown', (e) => {
       this._move(e);
+      if (e.pointerType === 'touch') {
+        this.touches.add(e.pointerId);
+        if (this.touches.size > 1) {   // two fingers: the camera's, not the tool's
+          this._cancelPress();
+          if (this.stroking) { this.stroking = false; this.h.onStrokeEnd?.(); }
+          return;
+        }
+        if (this.h.wantsLongPress?.()) {
+          const p = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          p.timer = setTimeout(() => { if (this._press === p) { this._press = null; this.h.onLongPress?.(p.x, p.y); } }, LONG_PRESS_MS);
+          this._press = p;
+        }
+      }
       if (e.button !== 0) return;
       if (this.h.wantsClick?.()) { this.h.onClick?.(); return; }
       if (!this.h.wantsStroke?.()) return;
@@ -126,6 +148,7 @@ export class Pointer {
       this.h.onStrokeStart?.();
     });
     const end = (e) => {
+      if (e.pointerType === 'touch') { this.touches.delete(e.pointerId); if (this._press?.id === e.pointerId) this._cancelPress(); }
       if (!this.stroking || e.button !== 0) return;
       this.stroking = false;
       this.h.onStrokeEnd?.();
@@ -134,6 +157,7 @@ export class Pointer {
     canvas.addEventListener('pointercancel', end);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
+  _cancelPress() { if (this._press) clearTimeout(this._press.timer); this._press = null; }
   _move(e) {
     const r = this.canvas.getBoundingClientRect();
     this.ndc = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1 };

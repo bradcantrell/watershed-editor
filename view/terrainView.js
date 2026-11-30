@@ -4,7 +4,7 @@
 
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
-  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, Group, CylinderGeometry, LinearSRGBColorSpace,
+  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, LinearSRGBColorSpace,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -154,6 +154,7 @@ export class TerrainView {
   constructor(renderer, canvas) {
     this.renderer = renderer;
     this.canvas = canvas;
+    this._twist(canvas);
     this.scene = new Scene();
     this.scene.background = displayColour(BACKGROUND);
     this.exaggeration = uniform(DEFAULT_VERTICAL_EXAGGERATION);
@@ -465,6 +466,35 @@ export class TerrainView {
     this.planControls.mouseButtons = isBrush
       ? { LEFT: -1, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
       : { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+    // Touch (decision 64): one finger turns the view (pans the map), or uses the tool when one is
+    // chosen; two fingers pan and pinch to zoom, and a twist turns the 3D view (_twist).
+    this.orbitControls.touches = { ONE: isBrush ? -1 : TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
+    this.planControls.touches = { ONE: isBrush ? -1 : TOUCH.PAN, TWO: TOUCH.DOLLY_PAN };
+  }
+
+  // Two fingers twisting turn the 3D view about the point it looks at (OrbitControls pans and
+  // zooms with two fingers but does not turn). The map keeps north up.
+  _twist(canvas) {
+    const touches = new Map();
+    let angle = null;
+    const pairAngle = () => { const [a, b] = [...touches.values()]; return Math.atan2(b.y - a.y, b.x - a.x); };
+    canvas.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); angle = touches.size === 2 ? pairAngle() : null; });
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch' || !touches.has(e.pointerId)) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size !== 2 || angle === null || this.mode !== 'orbit' || !this.orbitControls?.enabled) return;
+      const a = pairAngle();
+      let d = a - angle; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+      angle = a;
+      const t = this.orbitControls.target, p = this.orbitCamera.position, c = Math.cos(-d), s = Math.sin(-d);
+      const x = p.x - t.x, z = p.z - t.z;
+      p.x = t.x + x * c - z * s; p.z = t.z + x * s + z * c;
+      this.orbitControls.update();
+      this.twisted = (this.twisted ?? 0) + d;
+    });
+    const up = (e) => { if (e.pointerType !== 'touch') return; touches.delete(e.pointerId); angle = touches.size === 2 ? pairAngle() : null; };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
   }
 
   setPlants(on) { this.plantsOn.value = on ? 1 : 0; }

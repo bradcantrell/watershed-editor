@@ -9,7 +9,7 @@ import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
-import { MIDSUMMER_DAY } from './view/plants.js';
+import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
@@ -70,9 +70,10 @@ async function start() {
   };
 
   let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
-  if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use a recent Chrome or Edge on a computer with a graphics card.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) throw new Error('WebGPU is present but found no graphics adapter.');
+  // Without WebGPU, a plain page says what is needed, with a still of Doyles River.
+  if (!navigator.gpu) return showNoGpu('none');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (!adapter) return showNoGpu('adapter');
   const info = adapter.info ?? {};
   const adapterInfo = { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, isFallbackAdapter: !!info.isFallbackAdapter };
 
@@ -92,8 +93,12 @@ async function start() {
   };
   let renderer = makeRenderer(wanted);
   try { await renderer.init(); }
-  catch (e) { console.warn(`WebGPU device with the adapter's limits failed (${e.message || e}); using the defaults`); renderer.dispose?.(); renderer = makeRenderer({}); await renderer.init(); }
-  if (!renderer.backend.isWebGPUBackend) throw new Error('three.js fell back to WebGL. This editor needs WebGPU.');
+  catch (e) {
+    console.warn(`WebGPU device with the adapter's limits failed (${e.message || e}); using the defaults`);
+    renderer.dispose?.(); renderer = makeRenderer({});
+    try { await renderer.init(); } catch (e2) { return showNoGpu('device', String(e2.message || e2)); }
+  }
+  if (!renderer.backend.isWebGPUBackend) return showNoGpu('webgl');
   // What this device can carry, and its power mode (decision 63).
   state.device = classifyDevice(adapterInfo, renderer.backend.device.limits);
   const query0 = new URLSearchParams(location.search);
@@ -232,6 +237,8 @@ async function start() {
     state.landcover = loaded?.landcover ?? null;
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
+    const tbl = document.getElementById('tb-landscape');
+    if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     wakeSim();
   }
@@ -272,6 +279,7 @@ async function start() {
     sectionView.show(t === 'section');
     if (t === 'section') sectionView.draw(state.sectionData, view.exaggeration.value);
     sidebar.show('tool', t);
+    document.getElementById('tb-tool').value = t;
   }
   function setView(mode) { view.setMode(mode); sidebar.show('view', mode); }
   function setBrush(b) {
@@ -280,7 +288,11 @@ async function start() {
     sidebar.setParam('radius', terrain.brush.radius, false);
     sidebar.setParam('strength', Math.round(terrain.brush.strength * 100), false);
   }
-  function setRain(on) { waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off'); wakeSim(); }
+  function setRain(on) {
+    waterSettings.rainOn = on; water.setRain({ on }); sidebar.show('rain', on ? 'on' : 'off');
+    const b = document.getElementById('tb-rain'); b.textContent = on ? 'rain on' : 'rain off'; b.setAttribute('aria-pressed', String(on));
+    wakeSim();
+  }
   // Walls on map edges: water cannot leave through a walled edge. (Pits are filled toward the
   // open edges only when a landscape is made, so walls added later can leave ponds behind them.)
   function setWalls(walls) {
@@ -527,6 +539,23 @@ async function start() {
   sidebar.showText('season', MONTHS[6]);
   const guide = new Guide(document, GUIDE_STEPS);
   document.getElementById('guide-btn').addEventListener('click', () => guide.toggle());
+
+  // Compact layout (phones, small tablets, narrow windows; decision 64): the top bar and the drawer.
+  const side = document.getElementById('sidebar'), scrim = document.getElementById('drawer-scrim'), tbMenu = document.getElementById('tb-menu');
+  function setDrawer(open) {
+    side.classList.toggle('open', open); scrim.classList.toggle('open', open);
+    tbMenu.setAttribute('aria-expanded', String(open));
+  }
+  tbMenu.addEventListener('click', () => setDrawer(!side.classList.contains('open')));
+  document.getElementById('drawer-close').addEventListener('click', () => setDrawer(false));
+  scrim.addEventListener('click', () => setDrawer(false));
+  document.getElementById('tb-rain').addEventListener('click', () => setRain(!waterSettings.rainOn));
+  document.getElementById('tb-landscape').addEventListener('change', (e) => sidebar.choose('start', e.target.value));
+  document.getElementById('tb-tool').addEventListener('change', (e) => setTool(e.target.value));
+  document.getElementById('tb-guide').addEventListener('click', () => { setDrawer(false); guide.toggle(); });
+  // Safari's own pinch gestures would zoom the page over the canvas.
+  for (const t of ['gesturestart', 'gesturechange']) canvas.addEventListener(t, (e) => e.preventDefault());
+  if (document.documentElement.classList.contains('compact')) sidebar._roll(true);
   document.getElementById('open-file').addEventListener('change', async (e) => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -545,7 +574,33 @@ async function start() {
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },
     onClick: () => placeSpring(),
+    wantsLongPress: () => state.tool === 'look',
+    onLongPress: (x, y) => { showValueAt(x, y).catch(() => {}); },
   });
+
+  // A long press on the view (touch): the ground, the water and the plants under the finger, for a
+  // few seconds (decision 64). One small readback of the pick, then the water and cover grids.
+  const touchValue = document.getElementById('touch-value');
+  async function showValueAt(x, y) {
+    const r = canvas.getBoundingClientRect();
+    pointer.ndc = { x: ((x - r.left) / r.width) * 2 - 1, y: -((y - r.top) / r.height) * 2 + 1 };
+    if (!pick()) return;
+    activity.wake();
+    const p = await terrain.readPick();
+    if (!p.hit) { touchValue.hidden = true; return; }
+    const N = terrain.size, i = Math.min(N - 1, Math.max(0, Math.floor(p.x / terrain.cellSize))), j = Math.min(N - 1, Math.max(0, Math.floor(p.z / terrain.cellSize))), k = j * N + i;
+    const [d, cov] = await Promise.all([water.readDepth(), ecology.readCover()]);
+    const depth = d[k];
+    const wet = depth >= 0.01 ? `water ${depth >= 1 ? `${depth.toFixed(1)} m` : `${Math.round(depth * 100)} cm`} deep` : 'dry';
+    const plants = [0, 1, 2, 3].map((q) => [COMMUNITY_NAMES[q], cov.a[4 * k + q]]).concat([[COMMUNITY_NAMES[4], cov.w[k]]])
+      .filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, v]) => `${n} ${Math.round(v * 100)} %`);
+    touchValue.innerHTML = `ground ${Math.round(p.y)} m &middot; ${wet}<br>${plants.length ? plants.join(', ') : 'bare ground'}`;
+    Object.assign(touchValue.style, { left: `${x}px`, top: `${y}px` });
+    touchValue.hidden = false;
+    state.touchValue = touchValue.textContent;
+    clearTimeout(state.touchValueTimer);
+    state.touchValueTimer = setTimeout(() => { touchValue.hidden = true; }, 3500);
+  }
 
   function pick() {
     if (!pointer.ndc) return false;
@@ -675,6 +730,7 @@ async function start() {
     view.plantsDrawn = P.trees && !(state.device.compact && state.power !== 'full');
     if (!P.governor) state.stepsCap = null;
     sidebar.show('power', state.power);
+    if (state.gridCap < C.DEFAULT_GRID_SIZE && sidebar.param('grid') > state.gridCap) sidebar.setParam('grid', SMALL_GRID, false);   // say what the hills button will make
     activity.wake();
   }
   // Power mode: full, balanced or saver. A change of grid cap makes the landscape again at the new size.
@@ -827,14 +883,31 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
-    activity, setPower, wakeSim, stepsNow,
+    activity, setPower, wakeSim, stepsNow, setDrawer, showValueAt,
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },
   };
 }
 
-start().then(() => { window.watershedReady = true; }, (err) => {
+// The page without WebGPU (decision 64): the editor's controls are hidden, and a message says what
+// the browser needs, over a still of Doyles River. The reason is kept for the checks.
+const NO_GPU_WHY = {
+  none: 'This browser does not offer WebGPU.',
+  adapter: 'This browser offers WebGPU, but found no graphics card it can use.',
+  device: 'This browser offers WebGPU, but could not start the graphics card.',
+  webgl: 'This browser offers only the older WebGL, which cannot run the simulation.',
+};
+function showNoGpu(reason, detail = '') {
+  document.body.classList.add('nogpu');
+  const el = document.getElementById('nogpu');
+  el.hidden = false;
+  document.getElementById('nogpu-why').textContent = NO_GPU_WHY[reason] ?? NO_GPU_WHY.none;
+  window.watershedNoGpu = reason + (detail ? `: ${detail}` : '');
+  return 'nogpu';
+}
+
+start().then((r) => { if (r !== 'nogpu') window.watershedReady = true; }, (err) => {
   console.error(err);
   window.watershedError = String(err?.stack || err);
   const el = document.getElementById('fatal');

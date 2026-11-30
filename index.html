@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Watershed Editor</title>
   <link rel="icon" href="data:,">
   <script type="importmap">
@@ -16,6 +16,15 @@
   }
   </script>
   <link rel="stylesheet" href="interface/style.css">
+  <script>
+    // Phones and small tablets (a touch screen under 900 px, or any window under 900 px wide) get
+    // the compact layout: a top bar and a drawer (decision 64). Set before the page draws.
+    (function () {
+      var touch = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+      function set() { document.documentElement.classList.toggle('compact', touch || innerWidth <= 900); }
+      set(); addEventListener('resize', set);
+    })();
+  </script>
 </head>
 <body>
   <canvas id="view"></canvas>
@@ -28,10 +37,46 @@
   </div>
   <div id="help">drag: use the tool &middot; right drag: turn / pan &middot; wheel: zoom &middot; 1&ndash;9 tools &middot; [ ] size &middot; , . strength &middot; V 3D / map &middot; T rain &middot; L long term &middot; 0 reset view &middot; X section &middot; space pause &middot; R restart &middot; ctrl+Z undo &middot; S save image &middot; H hide keys &middot; ? guide</div>
   <button id="guide-btn" title="A short tour of the ideas and the controls (?)">? guide</button>
+  <div id="topbar">
+    <button id="tb-menu" aria-controls="sidebar" aria-expanded="false">controls</button>
+    <button id="tb-rain" aria-pressed="false">rain off</button>
+    <select id="tb-landscape" aria-label="landscape">
+      <option value="doyles">doyles</option>
+      <option value="generated">hills</option>
+      <option value="flat">flat</option>
+      <option value="moormans">moormans</option>
+      <option value="overview">rivanna</option>
+    </select>
+    <select id="tb-tool" aria-label="tool">
+      <option value="look">look</option>
+      <option value="raise">raise</option>
+      <option value="lower">lower</option>
+      <option value="smooth">smooth</option>
+      <option value="flatten">flatten</option>
+      <option value="wall">wall</option>
+      <option value="channel">channel</option>
+      <option value="rain">paint rain</option>
+      <option value="spring">spring</option>
+      <option value="section">section</option>
+      <option value="plants">plants</option>
+    </select>
+    <button id="tb-guide">? guide</button>
+  </div>
+  <div id="drawer-scrim"></div>
+  <div id="touch-value" hidden></div>
   <div id="fatal" hidden></div>
+  <div id="nogpu" hidden>
+    <div class="nogpu-text">
+      <h1>The Watershed Editor needs WebGPU</h1>
+      <p id="nogpu-why">This browser does not offer WebGPU.</p>
+      <p>The editor runs its water, soil and plants on the graphics card, through WebGPU. It works in a recent Chrome or Edge on a computer, and in Safari on iPhone, iPad and Mac from iOS 26 and macOS 26. Chrome on an iPhone or iPad uses Safari's engine, so it needs iOS 26 too.</p>
+      <p>This is what it shows: Doyles River in the Blue Ridge of Virginia, after rain.</p>
+    </div>
+    <img src="interface/doyles-still.jpg" width="1280" height="720" alt="Doyles River in 3D: forested ridges, fields along the valley floor, and streams running after rain">
+  </div>
 
   <aside id="sidebar">
-    <div class="title">watershed editor</div>
+    <div class="title">watershed editor<button id="drawer-close" aria-label="close the controls">close &#9660;</button></div>
 
     <div class="sect-label">landscape</div>
     <div class="ctrl-toggles" data-group="start">
@@ -48,6 +93,7 @@
       <input id="seed" data-param="seed" type="number" min="0" max="999999" step="1" value="2">
       <label for="grid">grid</label>
       <select id="grid" data-param="grid">
+        <option value="512">512 (10 km, 20 m)</option>
         <option value="1024" selected>1024 (10 km)</option>
         <option value="2048">2048 (20 km)</option>
       </select>

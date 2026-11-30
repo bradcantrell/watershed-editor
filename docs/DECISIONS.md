@@ -489,3 +489,31 @@ while building inside an approved step and reported afterwards.
 - **Who:** Claude (hub), from Brad's report of fans on a MacBook Pro M2; Claude (build) for the rest tests and thresholds.
 - **Revisit:** `SETTLED_*` and `RECEDING_*` in `main.js`; `interface/activity.js`, `interface/device.js`; checks 49 and 50.
 
+### 64. Phones and tablets: compact layout, touch, no-WebGPU page
+- **Date:** 2026-11-29
+- **Decision:** a compact layout for touch screens whose shorter side is under 900 px, and for any window under 900 px wide (the sediment interfaces' breakpoint; set by a small script in the page head before it draws).
+  - The canvas fills the dynamic viewport (`100dvh`).
+  - A top bar holds controls, rain on/off, landscape, tool and the guide.
+  - The sidebar becomes a drawer that slides up from the bottom. Its title row with "close" stays at the top while it scrolls, and a tap on the dimmed view closes it.
+  - The numbers start rolled up, and the key list is hidden.
+  - Every control stays inside the safe areas (`env(safe-area-inset-*)`, with `viewport-fit=cover`). The home bar's inset is the drawer's bottom border, so scrolled controls are clipped above it.
+  - The guide's card docks at the bottom.
+- **Touch:**
+  - One finger turns the view in look mode (pans the map), or uses the tool when one is chosen.
+  - Two fingers pan and pinch to zoom (OrbitControls). A two-finger twist turns the 3D view about its target; the map keeps north up.
+  - A second finger ends a stroke.
+  - A long press (550 ms, 10 px slop) in look mode shows the ground height, the water depth and the two largest plant covers under the finger for 3.5 s.
+  - The canvas has `touch-action: none` and Safari's gesture events are cancelled, so the page neither scrolls nor zooms.
+- **Phones** start balanced at 512 cells (decision 63), without drawn trees, with the step governor holding about 30 frames/s.
+- **Without WebGPU** (no `navigator.gpu`, no adapter, no device, or WebGL only), the editor is hidden. A plain message says what is needed: a recent Chrome or Edge, or Safari from iOS / macOS 26 (Chrome on iOS uses Safari's engine). It shows a still of Doyles River (`interface/doyles-still.jpg`, 1280 x 720, 135 KB).
+- **Checks:** 51-54, in Chromium's phone emulation through the DevTools protocol, in the harness's own browser (no new launch or profile).
+  - Screen: 390 x 844 at 3x, touch, a coarse pointer, and a 47 px notch and 34 px home bar standing in for the safe areas.
+  - 51: layout and the drawer.
+  - 52: orbit (68 degrees for 160 px), pinch (9.9 to 2.8 km), twist (90 degrees for 90), a brush stroke, a long press, no page movement.
+  - 53: the 512 start. Doyles averaged from 1024 drains as loaded; 1.1 ms a frame on this GPU; 28 frames/s under the 30 cap.
+  - 54: the no-WebGPU page.
+- **Real WebKit on iOS is not tested;** Brad's phone is the test.
+- **Alternatives:** a separate mobile page; OrbitControls' default one-finger rotate in every tool (strokes impossible); hiding the sidebar entirely (settings out of reach); a blank page or an error line without WebGPU (the old behaviour).
+- **Who:** Claude (hub), approved by Brad; Claude (build). The message text is for Brad's prose check.
+- **Revisit:** `html.compact` in `interface/style.css`; `Pointer` (`interface/sidebar.js`); `_twist` in `view/terrainView.js`; `showNoGpu` in `main.js`; checks 51-54.
+
