@@ -783,6 +783,11 @@ async function start() {
   function beaverAfterWater(sec, years) {
     beaver.afterWater(sec);
     if (!state.beaversOn) return;   // beavers off: they stop where they are, their dams stay (and still leak)
+    // Above BEAVER_MAX_GROUND_SPEED the beavers keep that pace, so a pond has time to fill before
+    // their next year (decision 94); the readout says so.
+    const pace = erosion.morphFactor > C.BEAVER_MAX_GROUND_SPEED ? C.BEAVER_MAX_GROUND_SPEED / erosion.morphFactor : 1;
+    state.beaverCapped = pace < 1;
+    years *= pace;
     // The yearly rules and the colonies' years run as the ground clock passes whole years; their
     // probes and site list are small readbacks, so a year waits for the last to finish.
     state.beaverYears = (state.beaverYears ?? 0) + years;
@@ -1027,6 +1032,7 @@ async function start() {
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
       const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
       lines.push(`beavers <span class="hv">${beaver.colonies.filter((c) => c.active).length}</span> families, <span class="hv">${beaver.dams.filter((d) => d.standing).length}</span> dams, ponds <span class="hv">${ha(beaver.stats.pondCells)}</span> ha, meadows they left <span class="hv">${ha(beaver.stats.meadowCells)}</span> ha`);
+      if (state.beaverCapped) lines.push(`the beavers keep the pace of ground speed ${C.BEAVER_MAX_GROUND_SPEED}, so their ponds have time to fill`);
     }
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);

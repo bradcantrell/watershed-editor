@@ -1221,3 +1221,14 @@ while building inside an approved step and reported afterwards.
   - Under the old test, halving the steps would have halved the share measured and let it rest early.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `settleTest`, `RECEDING_SHARE_PER_WATER_S` in `main.js`; `Water.readout`; check 49.
+
+### 94. The beavers' clock capped at ground speed 200 (amends decision 92)
+- **Date:** 2026-12-01
+- **Decision:** above ground speed `BEAVER_MAX_GROUND_SPEED` (200, the default), the beavers' years run at 200 / speed of the ground clock's. So a beaver year is never shorter than the default's, about 680 s of water time in the default storm. The plants and the ground keep their full pace.
+  - While the cap acts, the readout adds "the beavers keep the pace of ground speed 200, so their ponds have time to fill".
+- **Why:** decision 92's finding. At the fastest ground speed (2000) a beaver year was about 68 s of water time, too short for a pond to fill before the next year. On Doyles, 24 years passed with four families and no cell ever counted as pond.
+  - Claude (hub) offered a per-site cap (a year no shorter than the pond's filling time) or this simple one. The per-site one needs each pond's catchment and volume, which the model does not track, so this one was chosen, and Claude (hub) agreed. The readout line passed its prose check.
+- **Result:** check 76, at ground speed 2000 for 240 frames: the ground ran 14.5 years and the beavers 0.100 of that (expected 0.1). The readout says so.
+- **Cost:** at high ground speeds the plants run ahead of the beavers, so a pond's flooding kills trees over more plant years per beaver year than at the default.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `BEAVER_MAX_GROUND_SPEED` in `model/constants.js`; `beaverAfterWater`, `hud` in `main.js`; check 76.

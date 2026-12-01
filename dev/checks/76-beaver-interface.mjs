@@ -40,9 +40,15 @@ export async function run(page) {
     const y0 = b.years; await frames(60);
     if (b.years !== y0) fail(`with the beavers off ${b.years - y0} beaver years passed`);
     sb.choose('beavers', 'on');
-    await frames(120);
-    const yearsOn = b.years - y0;
-    if (!(yearsOn >= 1)) fail(`with the beavers on, no beaver year passed in 120 frames (ground clock ${w.erosion.years.toFixed(2)} years)`);
+    // At the fastest ground speed the beavers keep the pace of BEAVER_MAX_GROUND_SPEED (decision 94).
+    const g0 = w.erosion.years, by0 = b.years + b.yearAcc + (w.state.beaverYears ?? 0);
+    await frames(240);
+    const yearsOn = b.years - y0, dg = w.erosion.years - g0, db = b.years + b.yearAcc + (w.state.beaverYears ?? 0) - by0;
+    const pace = C.BEAVER_MAX_GROUND_SPEED / C.MORPH_FACTOR_MAX;
+    if (!(yearsOn >= 1)) fail(`with the beavers on, no beaver year passed in 240 frames (ground clock ${dg.toFixed(2)} years)`);
+    if (Math.abs(db / dg - pace) > 0.01) fail(`at ground speed ${C.MORPH_FACTOR_MAX} the beavers ran ${(db / dg).toFixed(3)} of the ground's years, expected ${pace}`);
+    w.hud();
+    if (!/keep the pace of ground speed/.test(document.getElementById('stats-box').textContent)) fail('the readout does not say the beavers are kept to a slower pace');
     // 4. Ponds and meadows, and the readout.
     if (!(b.stats.pondCells > 0)) fail(`no pond counted after ${yearsOn} years (${b.dams.filter((d) => d.standing).length} dams standing)`);
     v.setOverlay('ponds'); v.render(); await q.onSubmittedWorkDone();
@@ -82,7 +88,7 @@ export async function run(page) {
     v.setOverlay('water'); w.setView('orbit');
     return {
       said: Object.entries(said).map(([k, t]) => `${k}: ${t}`),
-      clock: `beavers off: no year in 60 frames; on: ${yearsOn} years in 120 frames`,
+      clock: `beavers off: no year in 60 frames; on, at ground speed ${C.MORPH_FACTOR_MAX}: ${yearsOn} beaver years in 240 frames while the ground ran ${dg.toFixed(1)} (${(db / dg).toFixed(3)} of its pace)`,
       ponds: `${pondCellsSeen} pond cells counted, ${pondDrawn} drawn as ponds`,
       readout: fam[0],
       map: `legend "${legend.title}", ${inked} px inked; streams ${widen.toFixed(1)} times their cells at ${pxPerCell.toFixed(2)} px a cell`,
