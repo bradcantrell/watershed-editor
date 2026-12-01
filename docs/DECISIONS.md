@@ -970,3 +970,40 @@ while building inside an approved step and reported afterwards.
   - Check 49's base-flow failure now says how and when the page rested. It failed once in a full suite with "nothing seeped up" and passed 8 times in 8 on its own.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `governor`, `loop`, `FULL_*` in `main.js`; `readout` in `model/subsurface.js`; checks 49, 59.
+
+### 85. NLCD's grassland scored as land use too (open item 17)
+- **Date:** 2026-11-30
+- **Decision:** check 44 now also scores the natural classes without NLCD's Grassland/Herbaceous (71), counting it with pasture and hay as land use. Both scores are reported: the natural classes as since stage 2 (decision 53) first, then without grassland. This reclassification was made **after seeing kappa near 0** on the natural classes (decisions 53, 59), so the original score stays beside it. The model is not changed.
+- **Why:**
+  - The NLCD legend for class 71 says "not subject to intensive management such as tilling, but can be utilized for grazing"; class 81 is pasture/hay (MRLC class legend).
+  - NLCD 2019 accuracy (national, not eastern), from Wickham et al. 2023, GIScience & Remote Sensing 60(1), doi:10.1080/15481603.2023.2181143, table 4:
+    - grassland: user's 72 % (88 % with alternate labels);
+    - pasture/hay: user's 70 %.
+    - The paper treats "pasture versus grassland" as an inherent ambiguity.
+  - The scenes' own evidence:
+    - On Doyles, grassland is 0.55 % of cells. Its median elevation is 255 m, its slope 0.13, and its model soil 1.6 m, as deep as the evergreen forest's 1.4. The largest patches (1,061, 583, 469, 442 cells) lie at 230-270 m on the valley floors, and 24 % of its cells are within 30 m of pasture, hay, crops or developed land.
+    - On Moormans, grassland is 0.59 %, at a median of 219 m, with 33 % within 30 m of managed land.
+  - Shenandoah's 1937 inventory counted 14.5 % of the park as open land (pasture, orchard and so on) that has since gone back to forest (NPS, Engle, "Shenandoah: An Abused Landscape?").
+  - Old fields pass through grass-scrub in years 3-18 before pine (Duke Forest's succession page).
+  - Reading: valley-floor grassland on deep soil beside farmland is pasture, hay or a young old field. A model of potential natural vegetation should not place it.
+- **Result (Doyles, from bare ground, 100 years):**
+
+  | Natural classes | Share of cells | Agreement | Kappa | Calling every cell woody |
+  |---|---|---|---|---|
+  | As since stage 2 | 87 % | 96.0 % | 0.00 | 99.2 % |
+  | Without grassland | 86 % | 96.6 % | 0.01 | 99.9 % |
+
+  - Kappa stays near 0. Without grassland, 99.9 % of Doyles' natural cells are NLCD woody, so kappa has almost nothing to measure.
+  - The disagreement left is the model's own open ground on cells NLCD calls forest: meadow 1.0 % and bare 1.8 % of natural land, on thin soils.
+  - Natural barren (31) and emergent wetland (95) are too few to score: none and 8 cells on Doyles; 590 and 233 cells on Moormans.
+- **Recorded, not built (open item 17):**
+  - Outcrop barrens. Virginia DCR's Low-Elevation Outcrop Barrens, up to about 975 m, are "often steeply sloping pavements with warm aspects" with "minimal" soils; High-Elevation Outcrop Barrens lie above about 975 m (Fleming, Patterson and Taverna 2021, The Natural Communities of Virginia, v3.3).
+    - The plants already go bare where soil is under `ECO_SOIL_PLANTS_M`. The gap is in the soil: the model gives a median of 0.66 m of soil at NLCD barren on Moormans.
+    - So this belongs to a later soil stage.
+  - Beaver meadows, for Brad as an option (Claude (hub)). Sketch:
+    - Dams on channel reaches of gradient 6 % or less (optimum) up to 15 % (unsuitable) (Allen 1983, HSI model, FWS/OBS-82/10.30, pp. 9, 12), and none above 23 % (Macfarlane et al. 2017, Geomorphology 277, doi:10.1016/j.geomorph.2015.11.019).
+    - Woody food within 100 m of water (Allen 1983).
+    - A site is occupied 4 years on average (1-20), and the meadow then stays open for decades, over 70 years (Wright, Flecker and Jones 2003, Ecology 84(12)). Pond, marsh and meadow replace each other in the abandonment cycle (Naiman, Johnston and Kelley 1988, BioScience 38(11)).
+    - It needs a dam representation in the water and a stochastic occupancy cycle. It cannot be fitted on today's NLCD, so it would be a teaching and design process.
+- **Who:** Claude (hub) asked for item 17's proposal and agreed it, asking for full transparency; Claude (build).
+- **Revisit:** check 44; open item 17.
