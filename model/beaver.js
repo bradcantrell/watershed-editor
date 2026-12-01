@@ -10,9 +10,10 @@
 //      power rho g Q S, and BRAT's classes for both (can a dam be built, will it last);
 //   4. one suitability (gradient x food x building x lasting) and a code that says which rule
 //      rules a cell out.
-// Read back only for checks and probes (the colony cycle's free-site list comes in part 3).
+// Read back only for checks, probes, saving, and (part 3) the colony cycle's list of free sites,
+// at most once every BEAVER_SITE_REFRESH_YR ground years, plus one cell's probe when a dam is built.
 
-import { Fn, If, Loop, instancedArray, instanceIndex, uniform, int, float, vec4, max, min, abs, floor, fract, sign, select, log, pow, clamp, sqrt, atomicAdd, atomicLoad, atomicStore } from 'three/tsl';
+import { Fn, If, Loop, instancedArray, instanceIndex, uniform, int, uint, float, vec4, max, min, abs, floor, fract, sign, select, log, pow, clamp, sqrt, atomicAdd, atomicLoad, atomicStore } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
@@ -40,14 +41,24 @@ export class Beaver {
     this.damState = instancedArray(C.BEAVER_MAX_DAMS, 'vec4');
     this.damFlow = instancedArray(C.BEAVER_MAX_DAMS, 'int').toAtomic();
     this.probeOut = instancedArray(3, 'vec4');
+    // Part 3: the sites as a list for the colony cycle (A: cell, suitability, first step downstream,
+    // 2-year flood power; B: reach slope, drainage area, food), its count, and the active colonies'
+    // sites for the food kernel (x, z in m, 1 if active).
+    this.siteCount = instancedArray(1, 'uint').toAtomic();
+    this.siteListA = instancedArray(C.BEAVER_MAX_SITES, 'vec4'); this.siteListB = instancedArray(C.BEAVER_MAX_SITES, 'vec4');
+    this.colonySites = instancedArray(C.BEAVER_MAX_COLONIES, 'vec4');
+    this.countOut = instancedArray(1, 'vec4');
     this.u = { op: uniform(0), id: uniform(0), sx: uniform(0), sz: uniform(0), fx: uniform(1), fz: uniform(0), crest: uniform(0), half: uniform(0), share: uniform(0),
-      probe: uniform(0), seconds: uniform(0), floods: uniform(0), erosionOn: uniform(0), morph: uniform(C.MORPH_FACTOR_DEFAULT) };
-    this.dams = [];            // { id, x, y, height, crest, half, dir, slope, omega2, standing, breached, kind }
+      probe: uniform(0), seconds: uniform(0), floods: uniform(0), erosionOn: uniform(0), morph: uniform(C.MORPH_FACTOR_DEFAULT), cutYears: uniform(0) };
+    this.dams = [];            // { id, x, y, height, crest, half, dir, slope, omega2, standing, breached, kind, colony, abandoned }
+    this.colonies = [];        // { id, x, y, i, age, active, target, dams: [dam ids], arrived, left }
+    this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = [];
     this.floodsBreach = false;
     this.yearAcc = 0; this.years = 0;
     this.seed(1);
     this._build();
     this.resetDams();
+    this.renderer.compute(this.k.damTouch);   // the dam buffers exist on the GPU from the start (a scene saved with no dams reads them)
   }
 
   _build() {
@@ -205,6 +216,8 @@ export class Beaver {
       });
     });
     this.k.damClear = perCell((i) => { DC.element(i).assign(vec4(0, 0, -1, 0)); });
+    // Uses the dam buffers once, so values set from the CPU (a scene opened) are on the GPU before anything reads them back.
+    this.k.damTouch = Fn(() => { DC.element(0).assign(DC.element(0)); this.damBase.element(0).assign(this.damBase.element(0)); })().compute(1);
     // After an undo or a brush stroke: each dam cell's material is what the ground stands above the
     // ground before the dam. Where none is left (the undo went back to before the dam, or a brush
     // took it away) the cell is no longer the dam's, and its soil is the ground's own again.
@@ -252,6 +265,36 @@ export class Beaver {
           select(on.and(omega.greaterThan(C.BEAVER_Q2_POWER_W[2])), st.y.add(u.seconds), float(0)), omega, 0));
       });
     })().compute(C.BEAVER_MAX_DAMS, [64]);
+
+    // Part 3: the free-site list (every cell that could take a dam, up to BEAVER_MAX_SITES).
+    const SC = this.siteCount, LA = this.siteListA, LB = this.siteListB;
+    this.k.siteReset = Fn(() => { atomicStore(SC.element(0), uint(0)); })().compute(1);
+    this.k.siteCollect = perCell((i) => {
+      const s = S.element(i);
+      If(floor(s.x).equal(SITE.site), () => {
+        const k = atomicAdd(SC.element(0), uint(1));
+        If(k.lessThan(uint(C.BEAVER_MAX_SITES)), () => {
+          const r = R.element(i);
+          LA.element(k).assign(vec4(float(i), fract(s.x).div(0.99), r.w, s.z)); LB.element(k).assign(vec4(r.x, r.y, s.y, 0));
+        });
+      });
+    });
+    this.k.siteCountRead = Fn(() => { this.countOut.element(0).assign(vec4(float(atomicLoad(SC.element(0))), 0, 0, 0)); })().compute(1);
+    // Food: active colonies cut the woody cover (cove, oak-pine, riparian) within BEAVER_HARVEST_M
+    // of their sites by BEAVER_FOOD_CUT_PER_YR a year; meadow is left as it is.
+    const CS = this.colonySites, cover0 = this.ecology.cover[0], harvest2 = C.BEAVER_HARVEST_M ** 2;
+    this.k.foodCut = perCell((i, x, y) => {
+      const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
+      const near = int(0).toVar();
+      Loop(C.BEAVER_MAX_COLONIES, ({ i: k }) => {
+        const c = CS.element(k);
+        If(c.z.greaterThan(0.5).and(px.sub(c.x).mul(px.sub(c.x)).add(pz.sub(c.y).mul(pz.sub(c.y))).lessThanEqual(harvest2)), () => { near.assign(1); });
+      });
+      If(near.equal(1), () => {
+        const keep = max(float(1).sub(u.cutYears.mul(C.BEAVER_FOOD_CUT_PER_YR)), 0), c = cover0.element(i);
+        cover0.element(i).assign(vec4(c.x.mul(keep), c.y.mul(keep), c.z, c.w.mul(keep)));
+      });
+    });
 
     // The overlay: the code and suitability into the plant overlay's z (heat is not drawn meanwhile).
     const OD = this.ecology.overlayData;
@@ -303,7 +346,7 @@ export class Beaver {
     return { dam: d, probe: p };
   }
   // Bring a breached dam back to its crest (a colony's repairs).
-  repairDam(d) { if (!d.standing) return; this._uniformsFor(d, 1); this.renderer.compute(this.k.dam); d.breached = false; }
+  repairDam(d) { if (!d.standing) return; this._uniformsFor(d, 1); this.renderer.compute(this.k.dam); d.breached = false; d.heightLeft = undefined; }
   // A breach: a notch BEAVER_NOTCH_M either side of the site, BEAVER_BREACH_SHARE of the height.
   breachDam(d) { if (!d.standing) return; this._uniformsFor(d, 3); this.u.half.value = C.BEAVER_NOTCH_M; this.u.share.value = C.BEAVER_BREACH_SHARE; this.renderer.compute(this.k.dam); d.breached = true; }
   // A blowout: the whole dam goes.
@@ -311,7 +354,7 @@ export class Beaver {
   // The ground was changed from outside (an undo, a brush or line stroke): the dams' records follow it.
   afterGroundEdit() { if (this.dams.some((d) => d.standing)) this.renderer.compute(this.k.damReconcile); }
   // Everything gone (a new landscape or a reset).
-  resetDams() { this.renderer.compute([this.k.damClear, this.k.damSlotsClear]); this.dams = []; this.yearAcc = 0; this.years = 0; }
+  resetDams() { this.renderer.compute([this.k.damClear, this.k.damSlotsClear]); this.dams = []; this.colonies = []; this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = []; this.yearAcc = 0; this.years = 0; }
   setFloodsBreach(on) { this.floodsBreach = !!on; this.u.floods.value = on ? 1 : 0; }
   // Yearly chances of a breach and a blowout from the 2-year flood's stream power (BRAT's classes).
   static odds(omega2) {
@@ -325,9 +368,11 @@ export class Beaver {
     this.u.seconds.value = seconds;
     this.renderer.compute(this.floodsBreach ? [this.k.damFlowAcc, this.k.damStep] : [this.k.damStep]);
   }
-  // Years of the ground clock: each whole year, each standing dam may breach or blow out by the
-  // yearly 2-year-flood rule, drawn in the order the dams were built. Returns the events.
-  advance(years) {
+  // Years of the ground clock, a whole year at a time: each standing dam may breach or blow out by
+  // the yearly 2-year-flood rule; then the colonies' year (part 3). Draws are made in a fixed order
+  // (dams in the order built, colonies in the order they came), so the same seed tells the same story.
+  // Returns the year's events.
+  async advance(years) {
     const events = [];
     this.yearAcc += years;
     while (this.yearAcc >= 1) {
@@ -338,8 +383,202 @@ export class Beaver {
         if (r < o.blowout) { this.removeDam(d); events.push({ year: this.years, id: d.id, what: 'blowout' }); }
         else if (!d.breached && r < o.blowout + o.breach) { this.breachDam(d); events.push({ year: this.years, id: d.id, what: 'breach' }); }
       }
+      if (this.colonies.length || this.dams.some((d) => d.standing && d.abandoned !== null && d.abandoned !== undefined)) events.push(...await this._colonyYear());
+    }
+    this.cycleEvents.push(...events);
+    return events;
+  }
+
+  // ---- Colonies (part 3) ----
+  // The shared draws, so the statistics checked are those the cycle uses.
+  // Does a colony that has now stood `age` whole years leave, given a draw r in [0, 1)?
+  static leaves(age, r) { return age >= C.BEAVER_MAX_STAY_YR || r < C.BEAVER_LEAVE_PER_YR; }
+  // A normal draw (Box-Muller) from two uniform draws.
+  static normal(r1, r2) { return Math.sqrt(-2 * Math.log(Math.max(r1, 1e-12))) * Math.cos(2 * Math.PI * r2); }
+  // Dams in a colony's complex, primary included: lognormal (Hafen et al. 2020), rounded, 1 to 21.
+  static complexSize(r1, r2) {
+    const [m, sd] = C.BEAVER_COMPLEX, s2 = Math.log(1 + (sd / m) ** 2), mu = Math.log(m) - s2 / 2;
+    return Math.min(C.BEAVER_COMPLEX_MAX, Math.max(1, Math.round(Math.exp(mu + Math.sqrt(s2) * Beaver.normal(r1, r2)))));
+  }
+  // A dam's height from its kind's mean and SD, kept in the usual range.
+  static height(kind, r1, r2) {
+    const [m, sd] = kind === 'secondary' ? C.BEAVER_SECONDARY_HEIGHT_M : C.BEAVER_PRIMARY_HEIGHT_M;
+    return Math.min(C.BEAVER_HEIGHT_RANGE_M[1], Math.max(C.BEAVER_HEIGHT_RANGE_M[0], m + sd * Beaver.normal(r1, r2)));
+  }
+
+  // The free-site list: the siting map refreshed and compacted on the GPU, read back (a few hundred kB
+  // at most, once every BEAVER_SITE_REFRESH_YR ground years).
+  async loadSites() {
+    this.refresh();
+    this.renderer.compute([this.k.siteReset, this.k.siteCollect, this.k.siteCountRead]);
+    const [cnt, A, B] = await Promise.all([this._read(this.countOut), this._read(this.siteListA), this._read(this.siteListB)]);
+    const n = Math.min(cnt[0], C.BEAVER_MAX_SITES), N = this.terrain.size, sites = new Map();
+    for (let k = 0; k < n; k++) {
+      const i = Math.round(A[4 * k]);
+      sites.set(i, { i, x: i % N, y: Math.floor(i / N), suit: A[4 * k + 1], dir: A[4 * k + 2], omega2: A[4 * k + 3], slope: B[4 * k], area: B[4 * k + 1], food: B[4 * k + 2] });
+    }
+    this.sites = sites; this.sitesYear = this.years; this.sitesTruncated = cnt[0] > C.BEAVER_MAX_SITES;
+    return sites;
+  }
+  async _ensureSites() { if (!this.sites || this.years - this.sitesYear >= C.BEAVER_SITE_REFRESH_YR) await this.loadSites(); }
+  _dist(a, b) { const dx = this.terrain.cellSize; return Math.hypot(a.x - b.x, a.y - b.y) * dx; }
+  _free(site) { return !this.colonies.some((c) => c.active && this._dist(c, site) < C.BEAVER_TERRITORY_M); }
+
+  // A colony settles at a site: it takes over an abandoned dam still standing within BEAVER_REUSE_M
+  // (and repairs it), or builds its primary dam there. Returns the colony, or null.
+  async _settle(site, how) {
+    if (this.colonies.filter((c) => c.active).length >= C.BEAVER_MAX_COLONIES) return null;
+    const c = { id: this.nextColony, x: site.x, y: site.y, i: site.i, age: 0, active: true, dams: [], arrived: this.years, left: null, how,
+      target: Beaver.complexSize(this.random(), this.random()) };
+    const old = this.dams.find((d) => d.standing && d.colony !== undefined && d.colony !== null && !this.colonies.find((o) => o.id === d.colony)?.active && this._dist(d, site) <= C.BEAVER_REUSE_M);
+    c.reused = !!old;
+    if (old) {
+      old.colony = c.id; old.abandoned = null; old.leak = 1; this._writeSlots(); this.repairDam(old);
+      c.dams.push(old.id); c.x = old.x; c.y = old.y; c.i = old.y * this.terrain.size + old.x;
+    } else {
+      const { dam } = await this.buildDam({ x: site.x, y: site.y, kind: 'primary', height: Beaver.height('primary', this.random(), this.random()) });
+      if (!dam) return null;
+      dam.colony = c.id; dam.abandoned = null; c.dams.push(dam.id);
+    }
+    this.nextColony++;
+    this.colonies.push(c);
+    this._writeColonySites();
+    return c;
+  }
+  _writeColonySites() {
+    const a = this.colonySites.value, dx = this.terrain.cellSize; a.array.fill(0);
+    this.colonies.filter((c) => c.active).slice(0, C.BEAVER_MAX_COLONIES).forEach((c, k) => a.array.set([(c.x + 0.5) * dx, (c.y + 0.5) * dx, 1, 0], 4 * k));
+    a.needsUpdate = true;
+  }
+  // "Release beavers" at cell (x, y): the best free site within BEAVER_RELEASE_SNAP_M. Returns
+  // { colony } or { colony: null, why } (the clicked cell's own reason when no site is near).
+  async release(x, y) {
+    await this._ensureSites();
+    const dx = this.terrain.cellSize, here = { x, y };
+    let best = null;
+    for (const s of this.sites.values()) if (this._dist(s, here) <= C.BEAVER_RELEASE_SNAP_M && (!best || s.suit > best.suit)) best = s;
+    if (!best) { const p = await this.probeCell(y * this.terrain.size + x); return { colony: null, why: p.code === SITE.site ? 'no site' : SITE_NAMES[p.code] }; }
+    if (!this._free(best)) return { colony: null, why: 'another colony lives here' };
+    const colony = await this._settle(best, 'released');
+    return colony ? { colony } : { colony: null, why: 'too many colonies' };
+  }
+
+  // One year of the colonies: each active colony ages and may leave; one that stays repairs its
+  // dams, adds a secondary dam, and may send out a disperser; dams no colony keeps up lose height;
+  // and the colonies cut the woody cover near their sites.
+  async _colonyYear() {
+    const events = [];
+    await this._ensureSites();
+    const byId = new Map(this.dams.map((d) => [d.id, d]));
+    for (const c of this.colonies.slice()) {
+      if (!c.active) continue;
+      c.age++;
+      if (Beaver.leaves(c.age, this.random())) {
+        c.active = false; c.left = this.years;
+        for (const id of c.dams) { const d = byId.get(id); if (d?.standing && d.colony === c.id) { d.abandoned = this.years; d.leak = C.BEAVER_LEAK_ABANDONED; } }
+        this._writeSlots(); this._writeColonySites();
+        events.push({ year: this.years, colony: c.id, what: 'left', age: c.age });
+        continue;
+      }
+      for (const id of c.dams) { const d = byId.get(id); if (d?.standing && d.breached) { this.repairDam(d); events.push({ year: this.years, colony: c.id, id, what: 'repaired' }); } }
+      // A secondary dam at the head of its own pond, downstream of the colony's last dam.
+      const standing = c.dams.map((id) => byId.get(id)).filter((d) => d?.standing);
+      if (standing.length && standing.length < c.target) {
+        for (let k = 0; k < C.BEAVER_SECONDARY_PER_YR; k++) {
+          const h = Beaver.height('secondary', this.random(), this.random());
+          const at = this._downstream(standing[standing.length - 1], h);
+          if (!at) { c.target = standing.length; break; }
+          const { dam } = await this.buildDam({ x: at.x, y: at.y, kind: 'secondary', height: h });
+          if (!dam) { c.target = standing.length; break; }
+          dam.colony = c.id; dam.abandoned = null; c.dams.push(dam.id); standing.push(dam); byId.set(dam.id, dam);
+          events.push({ year: this.years, colony: c.id, id: dam.id, what: 'secondary' });
+        }
+      }
+      // A disperser.
+      if (c.age >= C.BEAVER_DISPERSE_AGE_YR && this.random() < C.BEAVER_DISPERSE_PER_YR) {
+        const site = this._pickSite(c, this.random());
+        if (site) {
+          const n = await this._settle(site, 'dispersed');
+          if (n) events.push({ year: this.years, colony: n.id, from: c.id, what: 'settled', reused: n.reused });
+        }
+      }
+    }
+    // Untended dams lose height; low enough, they are gone.
+    for (const d of this.dams) {
+      if (!d.standing || d.abandoned === null || d.abandoned === undefined) continue;
+      const before = d.heightLeft ?? d.height;
+      d.heightLeft = before - C.BEAVER_DECAY_PER_YR * d.height;
+      if (d.heightLeft < C.BEAVER_DECAY_GONE_M) { this.removeDam(d); events.push({ year: this.years, id: d.id, what: 'gone' }); continue; }
+      this._uniformsFor(d, 3); this.u.share.value = 1 - d.heightLeft / before; this.renderer.compute(this.k.dam);
+      events.push({ year: this.years, id: d.id, what: 'decayed', heightLeft: +d.heightLeft.toFixed(2) });
+    }
+    // Food.
+    if (this.colonies.some((c) => c.active) && this.ecology.side === 0) {
+      this.u.cutYears.value = 1; this.renderer.compute([this.k.foodCut, this.ecology.k.effects]);
     }
     return events;
+  }
+  // The site where a dam h high, built below `from`, would back water up to it: down the stream by
+  // the pond's length h / slope (at least two cells). null if the stream there can't take a dam.
+  _downstream(from, h) {
+    const N = this.terrain.size, dx = this.terrain.cellSize;
+    let s = this.sites.get(from.y * N + from.x);
+    if (!s) return null;
+    const cells = Math.max(2, Math.round(h / Math.max(s.slope, 0.005) / dx));
+    let x = from.x, y = from.y;
+    for (let k = 0; k < cells; k++) {
+      const p = PIPES[Math.round(s.dir)];
+      if (!p) return null;
+      x += p.ox; y += p.oy;
+      s = this.sites.get(y * N + x);
+      if (!s) return null;
+    }
+    if (this.dams.some((d) => d.standing && d.x === x && d.y === y)) return null;
+    return s;
+  }
+  // A disperser's new site: free, suitable enough, chosen with weight suitability x exp(-distance / D).
+  _pickSite(from, r) {
+    const cand = [];
+    let total = 0;
+    for (const s of this.sites.values()) {
+      if (s.suit < C.BEAVER_SETTLE_SUIT || !this._free(s)) continue;
+      const wgt = s.suit * Math.exp(-this._dist(s, from) / C.BEAVER_DISPERSAL_M);
+      cand.push([s, wgt]); total += wgt;
+    }
+    if (!cand.length) return null;
+    let t = r * total;
+    for (const [s, wgt] of cand) { t -= wgt; if (t <= 0) return s; }
+    return cand[cand.length - 1][0];
+  }
+
+  // ---- Saving (scene files) ----
+  // The beavers as JSON: clocks, the random stream, colonies, dams, and the dam cells (sparse).
+  async saveState() {
+    const [dc, base] = await Promise.all([this._read(this.damCell), this._read(this.damBase)]);
+    const cells = { index: [], material: [], soil: [], owner: [], base: [], washed: [] };
+    for (let k = 0; k < dc.length / 4; k++) {
+      if (dc[4 * k + 2] < 0 && dc[4 * k + 3] === 0) continue;
+      cells.index.push(k); cells.material.push(dc[4 * k]); cells.soil.push(dc[4 * k + 1]); cells.owner.push(dc[4 * k + 2]); cells.base.push(base[k]); cells.washed.push(dc[4 * k + 3]);
+    }
+    return { years: this.years, yearAcc: this.yearAcc, rng: this.rngState, nextColony: this.nextColony, floodsBreach: this.floodsBreach,
+      colonies: this.colonies, dams: this.dams, cells };
+  }
+  setState(st) {
+    this.resetDams();
+    const dc = this.damCell.value, base = this.damBase.value, n = this.terrain.cellCount, c = st.cells;
+    dc.array.fill(0); for (let k = 0; k < n; k++) dc.array[4 * k + 2] = -1;   // no dam anywhere, as damClear
+    base.array.fill(0);
+    for (let k = 0; k < c.index.length; k++) {
+      const i = c.index[k];
+      if (!(i >= 0 && i < n)) throw new Error(`Beaver.setState: dam cell ${i} is off this grid`);
+      dc.array.set([c.material[k], c.soil[k], c.owner[k], c.washed[k]], 4 * i); base.array[i] = c.base[k];
+    }
+    dc.needsUpdate = true; base.needsUpdate = true;
+    this.years = st.years; this.yearAcc = st.yearAcc; this.rngState = st.rng >>> 0; this.nextColony = st.nextColony;
+    this.colonies = st.colonies.map((o) => ({ ...o, dams: [...o.dams] })); this.dams = st.dams.map((o) => ({ ...o }));
+    this.setFloodsBreach(!!st.floodsBreach);
+    this._writeSlots(); this._writeColonySites();
+    this.renderer.compute(this.k.damTouch);
   }
   // "Floods breach dams": a small readback of the dams' timers, made only after water has run (so
   // never while the page rests). A dam whose storm power stayed over the blowout level for
@@ -368,5 +607,5 @@ export class Beaver {
   // For checks and probes: per cell, site (code + suit x 0.99, food, Q2 power, low-flow power) and reach (slope, area, walked).
   async readSiting() { const [site, reach] = await Promise.all([this._read(this.site), this._read(this.reach)]); return { site, reach }; }
 
-  dispose() { for (const b of [this.reach, this.foodRow, this.site, this.damCell, this.damBase, this.damA, this.damB, this.damState, this.damFlow, this.probeOut]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.reach, this.foodRow, this.site, this.damCell, this.damBase, this.damA, this.damB, this.damState, this.damFlow, this.probeOut, this.siteCount, this.siteListA, this.siteListB, this.colonySites, this.countOut]) b.value.dispose?.(); }
 }

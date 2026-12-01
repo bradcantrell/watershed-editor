@@ -457,6 +457,9 @@ async function start() {
       // (years since disturbance, ground at the last disturbance, wetland suitability, wetness index);
       // the land cover map (NLCD class codes) if the scene has one, for starting the plants again.
       plants: { start: state.plantStart, season: state.seasonDay, cover: 'plant-cover.f32', wetland: 'plant-wetland.f32', landuse: 'landuse.f32', bucket: 'soil-water.f32', record: 'plant-record.f32', landcover: state.landcover ? 'landcover.u8' : null },
+      // The beavers (stage 3): their clocks and random stream, colonies, dams, and the cells the dams
+      // hold (sparse: material, soil set aside, owner, ground before the dam, material washed out).
+      beavers: await beaver.saveState(),
     };
     return [{ name: 'scene.json', data: JSON.stringify(scene, null, 2) },
       { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs },
@@ -501,6 +504,8 @@ async function start() {
       if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
     }
     beaver.refresh();
+    // The beavers, if saved and on the grid they were saved on (averaged down, their dams stay as ground).
+    if (scene.beavers && fct === 1) beaver.setState(scene.beavers);
     state.springMarkers = scene.springs ?? [];
     water.setSpringField(f32('springs.f32', { sum: true }), state.springMarkers);
     view.setSprings(state.springMarkers);
@@ -734,7 +739,13 @@ async function start() {
   // once a second of watching (a small readback, only while water runs: never while resting).
   function beaverAfterWater(sec, years) {
     beaver.afterWater(sec);
-    beaver.advance(years);
+    // The yearly rules and the colonies' years run as the ground clock passes whole years; their
+    // probes and site list are small readbacks, so a year waits for the last to finish.
+    state.beaverYears = (state.beaverYears ?? 0) + years;
+    if (!state.beaverBusy && beaver.yearAcc + state.beaverYears >= 1) {
+      const y = state.beaverYears; state.beaverYears = 0; state.beaverBusy = true;
+      beaver.advance(y).catch((e) => console.error(e)).finally(() => { state.beaverBusy = false; });
+    }
     const now = performance.now();
     if (beaver.floodsBreach && !state.beaverFloodBusy && now - (state.beaverFloodAt ?? 0) > BEAVER_FLOOD_LOOK_MS) {
       state.beaverFloodBusy = true; state.beaverFloodAt = now;

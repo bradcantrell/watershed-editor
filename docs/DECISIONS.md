@@ -1129,3 +1129,37 @@ while building inside an approved step and reported afterwards.
 - **Not found** (open item 14): Hornberger et al. 1985 and Scanlon et al. 2000 (the TOPMODEL parameters, so `SUB_TD_S_PER_M` stays PENDING SOURCE); Morgan's per-texture K table; the full text of Godsey and Kirchner 2014; and the beaver sources, items 8-12.
 - **Who:** Claude (hub) found and checked the sources (open-access search); Claude (build).
 - **Revisit:** `MANNING_N_S_PER_M_1_3`, `ECO_N_DEEP`, `SPLASH_*` in `model/constants.js`; check 40; decisions 70, 82; open item 14.
+
+### 91. Beavers part 3: colonies (stage 3)
+- **Date:** 2026-12-01
+- **Decision:** a seeded colony cycle runs on the ground clock, a whole year at a time, in `model/beaver.js`. Colonies are a short list on the CPU. Their dams, the food they cut and the free sites are on the GPU. Each year:
+  - **The dams' yearly rule** (decision 89). Then, for each active colony in the order they came:
+  - **It ages, and may leave:** 0.25 a year (`BEAVER_LEAVE_PER_YR`), and always at 20 years. So the stay is geometric with mean (1 - 0.75^20) / 0.25 = 3.99 years, Wright et al. 2003's "average of 4 years (range 1-20)" (p. 3163).
+  - **One that stays repairs its breached dams**, and adds a secondary dam a year until its complex is built.
+    - The complex size is drawn once, lognormal with mean 4.7 and SD 2.0, 1-21 dams (Hafen et al. 2020).
+    - Each secondary dam goes downstream of the last by its own pond's length, height / slope (at least two cells), so its pond reaches the dam above.
+    - Heights are drawn from Hafen's means and SDs (primary 1.33 ± 0.47 m, secondary 0.87 ± 0.31 m), kept to 0.2-2.2 m.
+  - **From two years old it may send out a disperser:** 0.5 a year, chosen. The disperser settles at a free site: suitability at least 0.5, and no active colony within 1 km (chosen; no Virginia colony density was found).
+    - The site is chosen with weight suitability × exp(-distance / 3.5 km) (chosen, pending Sun et al. 2000).
+    - A colony settling within 100 m of an abandoned dam still standing takes it over and repairs it.
+    - At most 32 colonies.
+  - **Dams no colony keeps up** leak 5 times as much and lose a quarter of their height a year, and go under 0.1 m (chosen; Wright et al. 2003: "Once abandoned, dams disintegrate causing ponds to drain"). Dams built through the API without a colony do not decay.
+  - **Active colonies cut 5 % a year** of the woody cover within 100 m of their sites (chosen). Meadow is left, and ecology regrows the rest.
+- **The free-site list:** the siting map compacted on the GPU (atomic append, up to 32,768 sites), read back at most once every 10 ground years (`BEAVER_SITE_REFRESH_YR`), plus one cell's probe when a dam is built. This is the readback decision 87 allowed. It runs only as ground years pass, while water runs, never while the page rests. In the page, a year waits for the last one's readbacks to finish.
+- **"Release beavers":** `release(x, y)` settles a colony at the best site within 50 m, or returns the reason it can't: the clicked cell's siting code, "another colony lives here" or "too many colonies". Part 4 gives it a tool.
+- **Scene files** keep the beavers: clocks, the random stream, colonies, dams, and the dam cells (sparse: material, soil set aside, owner, ground before the dam, material washed out). A scene opened averaged down to a smaller grid keeps the dams as ground only.
+- **Result:**
+  - Check 74, from the cycle's own draw functions over 20,000 colonies:
+    - Stay 3.961 ± 0.024 years (expected 3.987). 25.4 % leave after one year; the longest stay is 20.
+    - Complexes 4.68 ± 2.01 dams, 1-21. Heights: primary 1.324 m, secondary 0.871 m.
+  - Check 75, the gentle test valley under cove forest with a 5 m³/s spring, 2,600 water steps a year (about the app's pace):
+    - The colony released stayed 6 years. Its complex was drawn as 3 and it built 3 (two secondary, each downstream). One disperser settled in year 3.
+    - All the dams were gone within 3 years of the colonies leaving.
+    - 11 cells flooded deeper than 0.5 m in year 4, and their trees were gone two years on. The pond drained in year 9.
+    - Two years later the old pond was 0.59 meadow and wetland and 0.07 trees.
+    - It is still open after 101 years. The control (the same cells, no beavers, 15 years) keeps 0.82 trees.
+    - The same seed tells the same story, and a scene file brings colonies, dams and dam cells back exactly.
+- **Finding: in this model a beaver meadow does not revert.** Plants grow toward their suitability less the cover already there (stage 2's cover rule; trees feel meadow and wetland fully, decision 77), so once meadow and wetland fill a drained floor, trees cannot come back in. Wright et al. 2003 say meadows "rarely, if ever, revert back to the original, forested riparian zone" (p. 3164), and the model agrees. But the agreement comes from the model's structure (competition, no tree establishment through meadow), not from a fitted rate, so the model cannot say how long a meadow lasts. Reported, not passed on (decision 87).
+- **Not yet:** the tool, the overlay of pond and meadow ages, lodges drawn, the readout and the guide (part 4).
+- **Who:** Claude (hub) asked (stage 3 part 3; dam records in scene files); Claude (build).
+- **Revisit:** `model/beaver.js` (colonies, saving); `BEAVER_*` part 3 in `model/constants.js`; `beaverAfterWater`, `sceneFiles`, `openScene` in `main.js`; checks 74, 75.

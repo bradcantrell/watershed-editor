@@ -44,7 +44,7 @@ export async function run(page) {
         r.dam.omega2 = omega; dams.push(r.dam);
       }
       b.seed(7);
-      const events = b.advance(30);
+      const events = await b.advance(30);
       return { events, standing: dams.map((d) => d.standing) };
     };
     const s1 = await story(), s2 = await story();

@@ -1,6 +1,6 @@
 # Stage 3 plan: beaver meadows
 
-Approved 2026-12-01 (Claude (hub), delegated by Brad; Brad approved beaver meadows as a stage), with the decisions at the end (DECISIONS.md 87). Part 1 is done (decision 88): the siting map and the "beaver sites" overlay, check 70. Part 2 is done (decision 89): dams, leakage, the yearly 2-year-flood rule and the "floods breach dams" option, checks 71-73. Brad said yes to beaver meadows as a stage (2026-12-01, relayed by Claude (hub)); decision 85 and open item 17 recorded the idea. Every number below is either from a source I read (named, with the page or table) or marked **chosen**. Where a source was found but not read, it says so; those are on open item 14's library list.
+Approved 2026-12-01 (Claude (hub), delegated by Brad; Brad approved beaver meadows as a stage), with the decisions at the end (DECISIONS.md 87). Part 1 is done (decision 88): the siting map and the "beaver sites" overlay, check 70. Part 2 is done (decision 89): dams, leakage, the yearly 2-year-flood rule and the "floods breach dams" option, checks 71-73. Part 3 is done (decision 91): the colony cycle, dispersal, decay, food, scene files, checks 74-75. Brad said yes to beaver meadows as a stage (2026-12-01, relayed by Claude (hub)); decision 85 and open item 17 recorded the idea. Every number below is either from a source I read (named, with the page or table) or marked **chosen**. Where a source was found but not read, it says so; those are on open item 14's library list.
 
 ## What a student or designer should be able to do
 
