@@ -13,7 +13,7 @@
 // Read back only for checks, probes, saving, and (part 3) the colony cycle's list of free sites,
 // at most once every BEAVER_SITE_REFRESH_YR ground years, plus one cell's probe when a dam is built.
 
-import { Fn, If, Loop, instancedArray, instanceIndex, uniform, int, uint, float, vec4, max, min, abs, floor, fract, sign, select, log, pow, clamp, sqrt, atomicAdd, atomicLoad, atomicStore } from 'three/tsl';
+import { Fn, If, Loop, instancedArray, instanceIndex, uniform, int, uint, float, vec2, vec4, max, min, abs, floor, fract, sign, select, log, pow, clamp, sqrt, atomicAdd, atomicLoad, atomicStore } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
@@ -48,10 +48,15 @@ export class Beaver {
     this.siteListA = instancedArray(C.BEAVER_MAX_SITES, 'vec4'); this.siteListB = instancedArray(C.BEAVER_MAX_SITES, 'vec4');
     this.colonySites = instancedArray(C.BEAVER_MAX_COLONIES, 'vec4');
     this.countOut = instancedArray(1, 'vec4');
+    // Part 4: per cell, x years under a beaver pond, y years since its pond drained (0 if never one);
+    // and their counts for the readout (pond cells, meadow cells).
+    this.pondAge = instancedArray(n, 'vec2');
+    this.ageCount = instancedArray(2, 'uint').toAtomic();
     this.u = { op: uniform(0), id: uniform(0), sx: uniform(0), sz: uniform(0), fx: uniform(1), fz: uniform(0), crest: uniform(0), half: uniform(0), share: uniform(0),
-      probe: uniform(0), seconds: uniform(0), floods: uniform(0), erosionOn: uniform(0), morph: uniform(C.MORPH_FACTOR_DEFAULT), cutYears: uniform(0) };
+      probe: uniform(0), seconds: uniform(0), floods: uniform(0), erosionOn: uniform(0), morph: uniform(C.MORPH_FACTOR_DEFAULT), cutYears: uniform(0), overlayMode: uniform(0), dilate: uniform(0) };
     this.dams = [];            // { id, x, y, height, crest, half, dir, slope, omega2, standing, breached, kind, colony, abandoned }
     this.colonies = [];        // { id, x, y, i, age, active, target, dams: [dam ids], arrived, left }
+    this.stats = { pondCells: 0, meadowCells: 0 };
     this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = [];
     this.floodsBreach = false;
     this.yearAcc = 0; this.years = 0;
@@ -217,7 +222,7 @@ export class Beaver {
     });
     this.k.damClear = perCell((i) => { DC.element(i).assign(vec4(0, 0, -1, 0)); });
     // Uses the dam buffers once, so values set from the CPU (a scene opened) are on the GPU before anything reads them back.
-    this.k.damTouch = Fn(() => { DC.element(0).assign(DC.element(0)); this.damBase.element(0).assign(this.damBase.element(0)); })().compute(1);
+    this.k.damTouch = Fn(() => { DC.element(0).assign(DC.element(0)); this.damBase.element(0).assign(this.damBase.element(0)); this.pondAge.element(0).assign(this.pondAge.element(0)); })().compute(1);
     // After an undo or a brush stroke: each dam cell's material is what the ground stands above the
     // ground before the dam. Where none is left (the undo went back to before the dam, or a brush
     // took it away) the cell is no longer the dam's, and its soil is the ground's own again.
@@ -298,7 +303,57 @@ export class Beaver {
 
     // The overlay: the code and suitability into the plant overlay's z (heat is not drawn meanwhile).
     const OD = this.ecology.overlayData;
-    this.k.overlay = perCell((i) => { const o = OD.element(i); OD.element(i).assign(vec4(o.x, o.y, S.element(i).x, o.w)); });
+    // On the map the streams are one cell wide, under a pixel; a cell off the streams takes the most
+    // telling value within u.dilate cells (a site before a reason, the better site first), so the
+    // streams draw about 3 px wide (the view's SITE_LINE_PX) (Claude (hub)'s part 1 review). u.overlayMode 1
+    // writes the ponds' and meadows' ages instead: 0 neither, -(1 + pond years / 100) for a pond, 1 + meadow
+    // years / 200 for a meadow (opposite signs, so the view's interpolation between cells never passes
+    // through the other kind).
+    const PA = this.pondAge;
+    const rank = (v) => { const c = floor(v); return select(c.equal(SITE.site), float(10).add(fract(v)), c); };
+    this.k.overlay = perCell((i, x, y) => {
+      const o = OD.element(i);
+      If(u.overlayMode.equal(0), () => {
+        const best = S.element(i).x.toVar(), bestRank = rank(best).toVar();
+        If(floor(best).equal(SITE.notStream).and(u.dilate.greaterThan(0)), () => {
+          for (let oy = -3; oy <= 3; oy++) for (let ox = -3; ox <= 3; ox++) {
+            if (!ox && !oy) continue;
+            const xx = x.add(ox), yy = y.add(oy);
+            If(float(Math.max(Math.abs(ox), Math.abs(oy))).lessThanEqual(u.dilate).and(xx.greaterThanEqual(0)).and(xx.lessThan(N)).and(yy.greaterThanEqual(0)).and(yy.lessThan(N)), () => {
+              const v = S.element(idx(xx, yy)).x, r = rank(v);
+              If(r.greaterThan(bestRank), () => { best.assign(v); bestRank.assign(r); });
+            });
+          }
+        });
+        OD.element(i).assign(vec4(o.x, o.y, best, o.w));
+      }).Else(() => {
+        const a = PA.element(i);
+        const v = select(a.y.greaterThan(0), float(1).add(min(a.y, 199).div(200)), select(a.x.greaterThan(0), float(-1).sub(min(a.x, 99).div(100)), float(0)));
+        OD.element(i).assign(vec4(o.x, o.y, v, o.w));
+      });
+    });
+    // Once a ground year: is each cell under a beaver pond now (water over BEAVER_POND_DEPTH_M,
+    // below a standing dam's crest, within BEAVER_POND_REACH_M upstream of it and its half-length
+    // across)? Pond years count up; once it is not, years since it drained count up.
+    const AC = this.ageCount;
+    this.k.ageReset = Fn(() => { atomicStore(AC.element(0), uint(0)); atomicStore(AC.element(1), uint(0)); })().compute(1);
+    this.k.ages = perCell((i, x, y) => {
+      const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx), g = ground(i), dep = this.water.depth.element(i);
+      const inPond = int(0).toVar();
+      If(dep.greaterThan(C.BEAVER_POND_DEPTH_M), () => {
+        Loop(C.BEAVER_MAX_DAMS, ({ i: k }) => {
+          const a = this.damA.element(k), b = this.damB.element(k);
+          const rx = px.sub(a.x), rz = pz.sub(a.y);
+          const up = rx.mul(a.z).add(rz.mul(a.w)).negate(), across = abs(rx.mul(a.w.negate()).add(rz.mul(a.z)));
+          If(b.y.greaterThan(0).and(up.greaterThanEqual(-dx)).and(up.lessThanEqual(C.BEAVER_POND_REACH_M)).and(across.lessThanEqual(b.y)).and(g.lessThan(b.x)), () => { inPond.assign(1); });
+        });
+      });
+      const a = PA.element(i);
+      If(inPond.equal(1), () => { PA.element(i).assign(vec2(a.x.add(1), 0)); atomicAdd(AC.element(0), uint(1)); })
+        .ElseIf(a.x.greaterThan(0), () => { PA.element(i).assign(vec2(a.x, a.y.add(1))); atomicAdd(AC.element(1), uint(1)); });
+    });
+    this.k.ageCountRead = Fn(() => { this.countOut.element(0).assign(vec4(float(atomicLoad(AC.element(0))), float(atomicLoad(AC.element(1))), 0, 0)); })().compute(1);
+    this.k.agesClear = perCell((i) => { PA.element(i).assign(vec2(0, 0)); });
   }
 
   // ---- Dams (part 2) ----
@@ -354,7 +409,7 @@ export class Beaver {
   // The ground was changed from outside (an undo, a brush or line stroke): the dams' records follow it.
   afterGroundEdit() { if (this.dams.some((d) => d.standing)) this.renderer.compute(this.k.damReconcile); }
   // Everything gone (a new landscape or a reset).
-  resetDams() { this.renderer.compute([this.k.damClear, this.k.damSlotsClear]); this.dams = []; this.colonies = []; this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = []; this.yearAcc = 0; this.years = 0; }
+  resetDams() { this.renderer.compute([this.k.damClear, this.k.damSlotsClear, this.k.agesClear]); this.stats = { pondCells: 0, meadowCells: 0 }; this.dams = []; this.colonies = []; this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = []; this.yearAcc = 0; this.years = 0; }
   setFloodsBreach(on) { this.floodsBreach = !!on; this.u.floods.value = on ? 1 : 0; }
   // Yearly chances of a breach and a blowout from the 2-year flood's stream power (BRAT's classes).
   static odds(omega2) {
@@ -384,6 +439,7 @@ export class Beaver {
         else if (!d.breached && r < o.blowout + o.breach) { this.breachDam(d); events.push({ year: this.years, id: d.id, what: 'breach' }); }
       }
       if (this.colonies.length || this.dams.some((d) => d.standing && d.abandoned !== null && d.abandoned !== undefined)) events.push(...await this._colonyYear());
+      if (this.dams.length) await this._yearAges();
     }
     this.cycleEvents.push(...events);
     return events;
@@ -560,8 +616,10 @@ export class Beaver {
       if (dc[4 * k + 2] < 0 && dc[4 * k + 3] === 0) continue;
       cells.index.push(k); cells.material.push(dc[4 * k]); cells.soil.push(dc[4 * k + 1]); cells.owner.push(dc[4 * k + 2]); cells.base.push(base[k]); cells.washed.push(dc[4 * k + 3]);
     }
+    const pa = await this._read(this.pondAge), ages = { index: [], pond: [], meadow: [] };
+    for (let k = 0; k < pa.length / 2; k++) if (pa[2 * k] > 0) { ages.index.push(k); ages.pond.push(pa[2 * k]); ages.meadow.push(pa[2 * k + 1]); }
     return { years: this.years, yearAcc: this.yearAcc, rng: this.rngState, nextColony: this.nextColony, floodsBreach: this.floodsBreach,
-      colonies: this.colonies, dams: this.dams, cells };
+      colonies: this.colonies, dams: this.dams, cells, ages, stats: this.stats };
   }
   setState(st) {
     this.resetDams();
@@ -574,6 +632,9 @@ export class Beaver {
       dc.array.set([c.material[k], c.soil[k], c.owner[k], c.washed[k]], 4 * i); base.array[i] = c.base[k];
     }
     dc.needsUpdate = true; base.needsUpdate = true;
+    const pa = this.pondAge.value; pa.array.fill(0);
+    if (st.ages) for (let k = 0; k < st.ages.index.length; k++) pa.array.set([st.ages.pond[k], st.ages.meadow[k]], 2 * st.ages.index[k]);
+    pa.needsUpdate = true; this.stats = st.stats ?? { pondCells: 0, meadowCells: 0 };
     this.years = st.years; this.yearAcc = st.yearAcc; this.rngState = st.rng >>> 0; this.nextColony = st.nextColony;
     this.colonies = st.colonies.map((o) => ({ ...o, dams: [...o.dams] })); this.dams = st.dams.map((o) => ({ ...o }));
     this.setFloodsBreach(!!st.floodsBreach);
@@ -601,11 +662,28 @@ export class Beaver {
   // Recompute the siting map from the current routing (the plants' wetness index refresh) and cover.
   refresh() { this.renderer.compute([this.k.reach, this.k.foodRow, this.k.food, this.k.site]); }
   // Each frame while the beaver overlay is shown, after the plant overlay's own update.
-  updateOverlay() { this.renderer.compute(this.k.overlay); }
+  updateOverlay(mode = 'sites', dilate = 0) { this.u.overlayMode.value = mode === 'ponds' ? 1 : 0; this.u.dilate.value = dilate; this.renderer.compute(this.k.overlay); }
+  // The ponds' and meadows' ages a year on, and their counts (a 16-byte readback, once a ground year).
+  async _yearAges() {
+    this.renderer.compute([this.k.ageReset, this.k.ages, this.k.ageCountRead]);
+    const c = await this._read(this.countOut);
+    this.stats = { pondCells: c[0], meadowCells: c[1] };
+  }
+  readPondAges() { return this._read(this.pondAge); }
+  // What the view draws: a lodge at each active colony's first standing dam (on its crest, the pond's level).
+  lodges() {
+    const dx = this.terrain.cellSize, out = [];
+    for (const c of this.colonies) {
+      if (!c.active) continue;
+      const d = c.dams.map((id) => this.dams.find((o) => o.id === id && o.standing)).find(Boolean);
+      if (d) out.push({ x: (d.x + 0.5) * dx - d.fx * dx * 1.5, y: d.crest, z: (d.y + 0.5) * dx - d.fz * dx * 1.5, colony: c.id });
+    }
+    return out;
+  }
 
   async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }
   // For checks and probes: per cell, site (code + suit x 0.99, food, Q2 power, low-flow power) and reach (slope, area, walked).
   async readSiting() { const [site, reach] = await Promise.all([this._read(this.site), this._read(this.reach)]); return { site, reach }; }
 
-  dispose() { for (const b of [this.reach, this.foodRow, this.site, this.damCell, this.damBase, this.damA, this.damB, this.damState, this.damFlow, this.probeOut, this.siteCount, this.siteListA, this.siteListB, this.colonySites, this.countOut]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.reach, this.foodRow, this.site, this.damCell, this.damBase, this.damA, this.damB, this.damState, this.damFlow, this.probeOut, this.siteCount, this.siteListA, this.siteListB, this.colonySites, this.countOut, this.pondAge, this.ageCount]) b.value.dispose?.(); }
 }

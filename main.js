@@ -28,10 +28,10 @@ import { downsampleHeights, downsampleClasses, downsampleChannels } from './mode
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
 const LINE_TOOLS = new Set(['wall', 'channel']);
 const STROKE_TOOLS = new Set([...SCULPT_TOOLS, ...LINE_TOOLS, 'rain', 'section', 'plants']);
-const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring', 'plants']);
+const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring', 'plants', 'beaver']);
 const PICK_TOOLS = new Set([...CURSOR_TOOLS, ...LINE_TOOLS, 'section']);
 const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'wall', 'channel', 'rain', 'spring'];   // keys 1-9
-const TOOLS = [...TOOL_KEYS, 'section', 'plants'];
+const TOOLS = [...TOOL_KEYS, 'section', 'plants', 'beaver'];
 const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];   // the plant brush's communities, in the model's order
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const GROWN_SEEDS = [1, 2, 3, 4];   // seeds with a landscape grown by erosion in scenes/grown-<seed>/ (decision 60)
@@ -57,6 +57,21 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
 const BEAVER_FLOOD_LOOK_MS = 1000;       // ms between looks at the storm's power over the dams ("floods breach dams" on); chosen
+// What "release beavers" says (stage 3 part 4), by the model's reason.
+const BEAVER_NOTICES = {
+  settled: 'Beavers settled here and built their first dam.',
+  'not a stream': 'No stream here. Click on a stream to release beavers.',
+  'too steep': 'Too steep here. Beavers build on gentle streams.',
+  'no trees near': 'No trees close by for beavers to eat and build with.',
+  'floods too strong': 'Floods here would wash a dam away.',
+  'too much water to dam': 'Too much water here for beavers to dam.',
+  'another colony lives here': 'Another family of beavers already lives on this stretch of stream.',
+  'too many colonies': 'This map has as many beaver families as it can hold.',
+  'too many dams': 'This map has as many dams as it can hold.',
+  'no site': 'The beavers found no place to build here.',
+  off: 'Turn the beavers on to release some.',
+  longterm: 'Beavers need years to work. Set the ground clock to storms, then release them.',
+};
 const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -74,7 +89,7 @@ const GUIDE_GAP_PX = 10;                 // px between the guide card and the dr
 async function start() {
   const canvas = document.getElementById('view');
   const state = {
-    tool: 'look', running: true, waterRunning: true, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
+    tool: 'look', running: true, waterRunning: true, beaversOn: true, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
@@ -221,6 +236,7 @@ async function start() {
       ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);
       section.attachEcology(ecology);
       beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
+      beaver.setFloodsBreach(state.damStorms);
       view.beaver = beaver;
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
@@ -254,7 +270,7 @@ async function start() {
     view.setSprings([]);
     applyWaterSettings();
     state.sectionData = null;
-    beaver.resetDams();
+    beaver.resetDams(); view.setLodges([]);
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
@@ -304,7 +320,7 @@ async function start() {
   function setTool(t) {
     if (!TOOLS.includes(t)) throw new Error(`unknown tool "${t}"`);
     state.tool = t;
-    view.setBrushTool(STROKE_TOOLS.has(t) || t === 'spring');
+    view.setBrushTool(STROKE_TOOLS.has(t) || t === 'spring' || t === 'beaver');
     view.setCursorVisible(CURSOR_TOOLS.has(t));
     sectionView.show(t === 'section');
     if (t === 'section') sectionView.draw(state.sectionData, view.exaggeration.value);
@@ -505,7 +521,7 @@ async function start() {
     }
     beaver.refresh();
     // The beavers, if saved and on the grid they were saved on (averaged down, their dams stay as ground).
-    if (scene.beavers && fct === 1) beaver.setState(scene.beavers);
+    if (scene.beavers && fct === 1) { beaver.setState(scene.beavers); view.setLodges(beaver.lodges()); }
     state.springMarkers = scene.springs ?? [];
     water.setSpringField(f32('springs.f32', { sum: true }), state.springMarkers);
     view.setSprings(state.springMarkers);
@@ -526,6 +542,8 @@ async function start() {
       if (group === 'view') setView(v);
       else if (group === 'tool') setTool(v);
       else if (group === 'overlay') { if (v === 'beavers') beaver.refresh(); view.setOverlay(v); }
+      else if (group === 'beavers') state.beaversOn = v === 'on';
+      else if (group === 'damFloods') { state.damStorms = v === 'storms'; beaver.setFloodsBreach(state.damStorms); }
       else if (group === 'rain') setRain(v === 'on');
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
       else if (group === 'waterRun') state.waterRunning = v === 'run';
@@ -647,7 +665,7 @@ async function start() {
 
   const pointer = new Pointer(canvas, {
     wantsStroke: () => STROKE_TOOLS.has(state.tool),
-    wantsClick: () => state.tool === 'spring',
+    wantsClick: () => state.tool === 'spring' || state.tool === 'beaver',
     onStrokeStart: () => {
       pick();
       if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) { terrain.saveUndo(); state.lastEdit = 'ground'; }
@@ -657,7 +675,7 @@ async function start() {
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },
     onStrokeEnd: () => { if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) beaver.afterGroundEdit(); },   // the dams' records follow the edited ground
-    onClick: () => placeSpring(),
+    onClick: () => (state.tool === 'beaver' ? releaseBeavers() : placeSpring()),
     wantsLongPress: () => state.tool === 'look',
     onLongPress: (x, y) => { showValueAt(x, y).catch(() => {}); },
   });
@@ -703,6 +721,29 @@ async function start() {
     view.setSprings(state.springMarkers);
   }
 
+  // "Release beavers" where the pointer is: a family settles at the best site nearby, or a notice
+  // says why not (stage 3 part 4). Returns what was said.
+  async function releaseBeavers() {
+    if (!pick()) return null;
+    const p = await terrain.readPick();
+    if (!p.hit) return null;
+    return releaseAt(p.x, p.z);
+  }
+  async function releaseAt(x, z) {
+    let why;
+    if (!state.beaversOn) why = 'off';
+    else if (state.groundMode === 'longterm') why = 'longterm';
+    else {
+      const dx = terrain.cellSize, r = await beaver.release(Math.floor(x / dx), Math.floor(z / dx));
+      why = r.colony ? 'settled' : r.why;
+      view.setLodges(beaver.lodges());
+      wakeSim();
+    }
+    const text = BEAVER_NOTICES[why] ?? BEAVER_NOTICES['no site'];
+    showNotice(text);
+    return text;
+  }
+
   // One frame: pick under the pointer, use the tool, move the water, draw.
   function frame(dt) {
     if (PICK_TOOLS.has(state.tool) && (CURSOR_TOOLS.has(state.tool) || pointer.stroking)) {
@@ -739,12 +780,13 @@ async function start() {
   // once a second of watching (a small readback, only while water runs: never while resting).
   function beaverAfterWater(sec, years) {
     beaver.afterWater(sec);
+    if (!state.beaversOn) return;   // beavers off: they stop where they are, their dams stay (and still leak)
     // The yearly rules and the colonies' years run as the ground clock passes whole years; their
     // probes and site list are small readbacks, so a year waits for the last to finish.
     state.beaverYears = (state.beaverYears ?? 0) + years;
     if (!state.beaverBusy && beaver.yearAcc + state.beaverYears >= 1) {
       const y = state.beaverYears; state.beaverYears = 0; state.beaverBusy = true;
-      beaver.advance(y).catch((e) => console.error(e)).finally(() => { state.beaverBusy = false; });
+      beaver.advance(y).then(() => view.setLodges(beaver.lodges())).catch((e) => console.error(e)).finally(() => { state.beaverBusy = false; });
     }
     const now = performance.now();
     if (beaver.floodsBreach && !state.beaverFloodBusy && now - (state.beaverFloodAt ?? 0) > BEAVER_FLOOD_LOOK_MS) {
@@ -978,6 +1020,10 @@ async function start() {
     ];
     const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
     if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink), <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
+    if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
+      const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
+      lines.push(`beavers <span class="hv">${beaver.colonies.filter((c) => c.active).length}</span> families, <span class="hv">${beaver.dams.filter((d) => d.standing).length}</span> dams, ponds <span class="hv">${ha(beaver.stats.pondCells)}</span> ha, meadows they left <span class="hv">${ha(beaver.stats.meadowCells)}</span> ha`);
+    }
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
@@ -1056,7 +1102,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
-    activity, setPower, setTrees, wakeSim, stepsNow, firstRain, setDrawer, showValueAt,
+    activity, setPower, setTrees, wakeSim, stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

@@ -1175,3 +1175,32 @@ while building inside an approved step and reported afterwards.
 - **Not yet:** the tool, the overlay of pond and meadow ages, lodges drawn, the readout and the guide (part 4).
 - **Who:** Claude (hub) asked (stage 3 part 3; dam records in scene files); Claude (build).
 - **Revisit:** `model/beaver.js` (colonies, saving); `BEAVER_*` part 3 in `model/constants.js`; `beaverAfterWater`, `sceneFiles`, `openScene` in `main.js`; checks 74, 75.
+
+### 92. Beavers part 4: the interface (stage 3)
+- **Date:** 2026-12-01
+- **Decision:** the beavers get their interface, in a "beavers" section of the sidebar. The interface says "family", in plain words; the code and docs say "colony".
+  - **"beavers on" and "beavers off".** Off stops their clock: no yearly rules, no families. Their dams stay, and still leak. The long-term mode stops it as well (decision 87).
+  - **"release beavers"**, a click tool (also in the phone's tool menu). A family settles at the best site within 50 m. Otherwise a one-line notice says why not, from the siting code or the cycle: no stream, too steep, no trees close by, floods too strong, too much water to dam, another family on that stretch, the map full, the beavers off, or the long-term mode.
+  - **"yearly floods" and "storms break dams":** decision 87's opt-in.
+  - **"beaver sites"** moves here from the water overlays. After the part 1 review (Claude (hub)):
+    - On the map, a cell off the streams takes the most telling value within up to 3 cells (a site before a reason, the better site first), so streams draw about 3 px wide whatever the zoom. This is done in the overlay's compute kernel, because the view reads the value as a varying and cannot look at neighbours.
+    - "Could build" is a strong blue and the reasons muted, over the map's own shading.
+    - The map's legend now sizes itself to its longest line (it cut off "floods would wash it away").
+  - **"ponds and meadows"**, a new overlay:
+    - Beaver ponds by the years they have stood (new to 10 years or more), and the meadows they left by the years since they drained (under 10, 10-30, 30-70, over 70).
+    - Each cell's ages are kept on the GPU and moved on once a ground year. A cell is pond while it holds more than 5 cm of water below a standing dam's crest, within 400 m upstream of it (chosen).
+    - Ponds are written negative and meadows positive, so the view's interpolation between cells does not draw a pond's colour round a meadow (the first picture had blue rims).
+  - **Lodges** are drawn as small domes of sticks, 3 m across and 1.5 m high (chosen), at each family's first standing dam.
+  - **The readout** adds "beavers N families, N dams, ponds N ha, meadows they left N ha" while there are any. The counts come from a 16-byte readback once a ground year.
+  - **Two guide steps**, "beavers" and "after the beavers leave". The first names where the numbers come from (not Virginia); the second carries decision 91's alternative stable states, and says that the trees taking a dried floor back is this model's result (decision 91's probe). Passed prose-lint and claude-review with Claude (hub), with four edits.
+- **Result:** check 76, on the gentle test valley:
+  - The controls set the model.
+  - "release beavers" gives each of its five answers in the right place: a ridge, a stream, the same stretch again, beavers off, the long-term mode.
+  - With beavers off no beaver year passes in 60 frames of rain; on, 7 pass in 120 (fastest ground clock).
+  - The ponds overlay equals the ages at every cell (35 pond cells).
+  - The readout's line is checked against the model's counts. The map's legend is drawn.
+  - On a 1024 map at 0.94 px a cell, the streams draw 2.8 times their cells.
+  - Phone checks 51, 52 and 55 pass with the new section.
+- **Finding:** a beaver year needs time for its pond to fill. At the default morphological factor (200) a ground year is about 680 s of water time and ponds fill. At the fastest (2000) it is about 68 s, too short: on Doyles 24 years passed with four families and no cell ever held as pond. The guide and the defaults keep 200.
+- **Who:** Claude (hub) asked (stage 3 part 4, the part 1 review's overlay changes, the prose check); Claude (build).
+- **Revisit:** the beavers section of `index.html`; `releaseAt`, `BEAVER_NOTICES`, `hud` in `main.js`; the "beavers" and "ponds" overlays and lodges in `view/terrainView.js`; `view/mapFurniture.js`; the guide steps; check 76.

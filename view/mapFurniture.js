@@ -31,7 +31,10 @@ export function drawMapFurniture(ctx, w, h, metresPerPixel, scale = 1, legend = 
   // Plant cover legend, bottom right: a swatch per community as drawn on the map.
   const entries = legend?.entries ?? legend;
   if (entries?.length) {
-    const row = 18 * s, pad = 10 * s, sw = 22 * s, bw = 196 * s, bh = pad * 2 + row * (entries.length + 1);
+    // As wide as its longest line (at least the 196 px it always was), so long names are not cut off.
+    const row = 18 * s, pad = 10 * s, sw = 22 * s, bh = pad * 2 + row * (entries.length + 1);
+    const textW = Math.max(ctx.measureText(legend.title ?? 'plant cover').width, ...entries.map((e) => sw + 8 * s + ctx.measureText(e.name).width));
+    const bw = Math.max(196 * s, textW + pad * 2);
     const bx = w - bw - 16 * s, by = h - bh - 16 * s;
     ctx.fillStyle = 'rgba(8,8,16,0.62)';
     ctx.fillRect(bx, by, bw, bh);

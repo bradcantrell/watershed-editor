@@ -60,6 +60,7 @@
       <option value="spring">spring</option>
       <option value="section">section</option>
       <option value="plants">plants</option>
+      <option value="beaver">release beavers</option>
     </select>
     <button id="tb-guide">? guide</button>
   </div>
@@ -126,7 +127,6 @@
       <button data-value="cutfill" title="Pink where the ground was worn away, green where sediment was laid down (1 cm to 10 m)">cut / fill</button>
       <button data-value="soil" title="How much loose soil covers the rock: 0 to 5 m">soil</button>
       <button data-value="under" title="How near the surface the water under the ground stands, dark blue where the ground is full and water seeps up">water below</button>
-      <button data-value="beavers" title="Where beavers could build a dam on the streams, and on the rest of the streams why they could not">beaver sites</button>
     </div>
     <div class="ctrl-toggles">
       <button data-action="contours" title="Contour lines on the map, about 30 across the height range, every fifth darker">contours</button>
@@ -273,6 +273,23 @@
       <button data-value="moisture" title="How much water the soil holds for plants">soil water</button>
       <button data-value="heat" title="How much sun and heat the ground gets: cool north-east slopes against hot south-west ones">sun</button>
       <button data-value="landuse" title="Land kept as pasture or built on, and natural land">land use</button>
+    </div>
+
+    <div class="sect-label">beavers</div>
+    <div class="ctrl-toggles" data-group="beavers">
+      <button data-value="on" class="tg-on" title="Beavers live on the streams, build dams and move on, as the ground clock runs">beavers on</button>
+      <button data-value="off" title="The beavers stop where they are, and their dams stay">beavers off</button>
+    </div>
+    <div class="ctrl-toggles tools" data-group="tool">
+      <button data-value="beaver" title="Click a stream to let a family of beavers settle there">release beavers</button>
+    </div>
+    <div class="ctrl-toggles" data-group="damFloods">
+      <button data-value="yearly" class="tg-on" title="Dams break in the ordinary floods that come every year or two">yearly floods</button>
+      <button data-value="storms" title="A big storm here can also break the dams it pours over">storms break dams</button>
+    </div>
+    <div class="ctrl-toggles" data-group="overlay">
+      <button data-value="beavers" title="Where beavers could build a dam on the streams, and why not elsewhere">beaver sites</button>
+      <button data-value="ponds" title="Beaver ponds by how long they have stood, and the meadows they left by how long ago they drained">ponds and meadows</button>
     </div>
 
     <div class="sect-label">scene</div>

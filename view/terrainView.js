@@ -4,7 +4,7 @@
 
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
-  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, LinearSRGBColorSpace,
+  PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, SphereGeometry, LinearSRGBColorSpace,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -62,15 +62,24 @@ const MOIST_RAMP = [[0.86, 0.76, 0.55], [0.55, 0.72, 0.62], [0.16, 0.36, 0.72]];
 const HEAT_RAMP = [[0.24, 0.42, 0.74], [0.86, 0.84, 0.78], [0.90, 0.48, 0.18]];    // cool, middling, hot
 const UNDER_RAMP = [[0.80, 0.70, 0.52], [0.50, 0.74, 0.72], [0.18, 0.46, 0.78]];   // water deep below, partway up, near the surface
 const UNDER_FULL = [0.08, 0.20, 0.55];                                               // full to the surface: water seeps up
-// Where beavers could build (stage 3 part 1): on stream cells, a site by how well it suits, or the
-// rule that rules it out; elsewhere pale ground.
-const SITE_OFF = [0.88, 0.87, 0.83], SITE_POOR = [0.62, 0.82, 0.80], SITE_GOOD = [0.04, 0.38, 0.45];
-const SITE_STEEP = [0.55, 0.50, 0.47], SITE_NO_FOOD = [0.88, 0.68, 0.30], SITE_FLOODS = [0.80, 0.30, 0.28], SITE_LOW_FLOW = [0.56, 0.36, 0.64];
+// Where beavers could build (stage 3 part 1; stronger after the part 1 review): on stream cells a
+// site, strong blue where it suits well, or the rule that rules it out in muted colours; off the
+// streams the map's own shading, paled.
+const SITE_POOR = [0.50, 0.72, 0.90], SITE_GOOD = [0.02, 0.30, 0.78];
+const SITE_STEEP = [0.52, 0.46, 0.42], SITE_NO_FOOD = [0.86, 0.60, 0.20], SITE_FLOODS = [0.80, 0.18, 0.16], SITE_LOW_FLOW = [0.52, 0.28, 0.62];
+// Beaver ponds and the meadows they leave (stage 3 part 4): ponds by the years they have stood,
+// meadows by the years since they drained.
+const POND_NEW = [0.55, 0.80, 0.95], POND_OLD = [0.05, 0.30, 0.70];
+const MEADOW_AGES = [[0.62, 0.80, 0.30], [0.80, 0.78, 0.30], [0.80, 0.62, 0.30], [0.62, 0.45, 0.28]];   // drained under 10, 10-30, 30-70, over 70 years ago
+const POND_OLD_YR = 10, MEADOW_AGE_YR = [10, 30, 70];   // years; the legend's breaks; chosen
+const LODGE_RADIUS_M = 3, LODGE_HEIGHT_M = 1.5;          // m; a lodge of sticks and mud; chosen
+const SITE_LINE_PX = 3;                                  // px, the width streams draw at in the "beaver sites" overlay on the map (cells take their neighbours' value up to 3 cells out); chosen (Claude (hub))
+
 const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.32], developed: [0.62, 0.60, 0.60] };
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82)
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82)
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
@@ -81,6 +90,8 @@ const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT
 // draws unconverted, decision 56).
 const displayColour = (hex) => new Color().setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255, LinearSRGBColorSpace);
 const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x66e0ff) });
+const LODGE_GEOMETRY = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);   // a dome, scaled to LODGE_RADIUS_M and LODGE_HEIGHT_M
+const LODGE_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x6b4a2b) });
 
 // Five-stop colour ramp (close to viridis), t in 0..1.
 function ramp(t) {
@@ -217,6 +228,7 @@ export class TerrainView {
       this.scene.add(this.grass.mesh);
     }
     this.setSprings([]);
+    this.setLodges([]);
     this._buildCameras(terrain.extent);
     this.setMode(this.mode);
   }
@@ -246,6 +258,16 @@ export class TerrainView {
     this._placeSprings();
     this.scene.add(this.springGroup);
   }
+  // Beaver lodges: [{x, y, z}] in metres (y the pond's level), drawn as low domes of sticks.
+  setLodges(list) {
+    this._lodges = list.map((l) => ({ ...l }));
+    if (this.lodgeGroup) this.scene.remove(this.lodgeGroup);
+    this.lodgeGroup = new Group();
+    for (const l of this._lodges) { const m = new Mesh(LODGE_GEOMETRY, LODGE_MATERIAL); m.userData.lodge = l; m.scale.set(LODGE_RADIUS_M, LODGE_HEIGHT_M, LODGE_RADIUS_M); this.lodgeGroup.add(m); }
+    this._placeLodges();
+    this.scene.add(this.lodgeGroup);
+  }
+  _placeLodges() { const e = this.exaggeration.value; for (const m of this.lodgeGroup?.children ?? []) { const l = m.userData.lodge; m.position.set(l.x, l.y * e, l.z); m.scale.y = LODGE_HEIGHT_M * e; } }
   _placeSprings() {
     const e = this.exaggeration.value;
     for (const m of this.springGroup?.children ?? []) {
@@ -391,10 +413,15 @@ export class TerrainView {
       const hatch = smoothstep(0.35, 0.5, abs(fract(vWorld.x.add(vWorld.z).div(60)).sub(0.5)));   // 60 m diagonal stripes
       const landCol = select(managed, mix(select(developed, v3(LANDUSE_COLOURS.developed), v3(LANDUSE_COLOURS.managed)), v3([0.97, 0.95, 0.90]), hatch.mul(0.35)), v3(LANDUSE_COLOURS.natural));
       const underCol = select(vUnder.greaterThan(1.5), v3(UNDER_FULL), ramp3(UNDER_RAMP, vUnder));
-      const siteCode = floor(ov.z), siteSuit = fract(ov.z).div(0.99);
-      const siteCol = select(siteCode.equal(1), mix(v3(SITE_POOR), v3(SITE_GOOD), siteSuit), select(siteCode.equal(2), v3(SITE_STEEP), select(siteCode.equal(3), v3(SITE_NO_FOOD),
-        select(siteCode.equal(4), v3(SITE_FLOODS), select(siteCode.equal(5), v3(SITE_LOW_FLOW), v3(SITE_OFF))))));
-      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, siteCol)))));
+      const siteCode = floor(ov.z), siteSuit = fract(ov.z).div(0.99), paleGround = mix(onPaper, v3([1, 1, 1]), 0.35);
+      const siteCol = select(siteCode.equal(1), mix(v3(SITE_POOR), v3(SITE_GOOD), smoothstep(0, 0.8, siteSuit)), select(siteCode.equal(2), v3(SITE_STEEP), select(siteCode.equal(3), v3(SITE_NO_FOOD),
+        select(siteCode.equal(4), v3(SITE_FLOODS), select(siteCode.equal(5), v3(SITE_LOW_FLOW), paleGround)))));
+      // Ponds and meadows: -(1 + pond years / 100), 0 neither, 1 + meadow years / 200; split at +/- 0.5.
+      const pondYears = abs(ov.z).sub(1).mul(100), my = ov.z.sub(1).mul(200);
+      const pondCol = mix(v3(POND_NEW), v3(POND_OLD), smoothstep(0, POND_OLD_YR, pondYears));
+      const meadowCol = select(my.lessThan(MEADOW_AGE_YR[0]), v3(MEADOW_AGES[0]), select(my.lessThan(MEADOW_AGE_YR[1]), v3(MEADOW_AGES[1]), select(my.lessThan(MEADOW_AGE_YR[2]), v3(MEADOW_AGES[2]), v3(MEADOW_AGES[3]))));
+      const pondsCol = select(ov.z.lessThan(-0.5), pondCol, select(ov.z.greaterThan(0.5), meadowCol, paleGround));
+      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, select(this.overlay.equal(10), siteCol, pondsCol))))));
       const surface = select(this.overlay.greaterThan(4), plantOverlay, select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper)));
       // Cut/fill keeps its colours clean: a softer light on it.
       const lit = surface.mul(select(this.overlay.equal(3).or(this.overlay.greaterThan(4)), light.mul(0.55).add(0.45), light)).toVar();
@@ -530,7 +557,7 @@ export class TerrainView {
   }
   setExaggeration(x) {
     const before = this._midHeight();
-    this.exaggeration.value = x; this._placeSprings();
+    this.exaggeration.value = x; this._placeSprings(); this._placeLodges();
     // Keep looking at the same part of the landscape when heights are drawn taller or flatter.
     if (this.orbitControls) {
       const dy = this._midHeight() - before;
@@ -572,6 +599,7 @@ export class TerrainView {
     if (k === 7) return { title: 'sun and heat', entries: [{ name: 'cool (north-east)', rgb: HEAT_RAMP[0] }, { name: 'middling', rgb: HEAT_RAMP[1] }, { name: 'hot (south-west)', rgb: HEAT_RAMP[2] }] };
     if (k === 9) return { title: 'water under the ground', entries: [{ name: 'deep below', rgb: UNDER_RAMP[0] }, { name: 'partway up', rgb: UNDER_RAMP[1] }, { name: 'near the surface', rgb: UNDER_RAMP[2] }, { name: 'full and seeping up', rgb: UNDER_FULL }] };
     if (k === 10) return { title: 'where beavers could build', entries: [{ name: 'a good place for a dam', rgb: SITE_GOOD }, { name: 'a poor place', rgb: SITE_POOR }, { name: 'too steep', rgb: SITE_STEEP }, { name: 'no trees close by', rgb: SITE_NO_FOOD }, { name: 'floods would wash it away', rgb: SITE_FLOODS }, { name: 'too much water to dam', rgb: SITE_LOW_FLOW }] };
+    if (k === 11) return { title: 'beaver ponds and meadows', entries: [{ name: 'pond, new', rgb: POND_NEW }, { name: `pond, ${POND_OLD_YR} years or more`, rgb: POND_OLD }, { name: `meadow, drained under ${MEADOW_AGE_YR[0]} years ago`, rgb: MEADOW_AGES[0] }, { name: `meadow, ${MEADOW_AGE_YR[0]} to ${MEADOW_AGE_YR[1]} years`, rgb: MEADOW_AGES[1] }, { name: `meadow, ${MEADOW_AGE_YR[1]} to ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[2] }, { name: `meadow, over ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[3] }] };
     if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
     if (this.plantsOn.value < 0.5 || k > 2) return null;
     return { title: 'plant cover', entries: legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS) };
@@ -590,7 +618,15 @@ export class TerrainView {
       this.hazeDistance.value = Math.min(HAZE_DISTANCE_M, Math.max(HAZE_CLOSE_MIN_M, HAZE_CLOSE_SCALE * d));
     }
     if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
-    if (this.overlay.value === 10 && this.beaver) this.beaver.updateOverlay();
+    if ((this.overlay.value === 10 || this.overlay.value === 11) && this.beaver) {
+      // On the map, streams one cell wide draw about SITE_LINE_PX wide.
+      let dilate = 0;
+      if (this.mode === 'plan' && this.overlay.value === 10) {
+        const w = this.renderer.domElement.getBoundingClientRect().width || 1, pxPerCell = this.terrain.cellSize / this.mapMetresPerPixel(w);
+        dilate = Math.min(3, Math.max(0, Math.round((SITE_LINE_PX / pxPerCell - 1) / 2)));
+      }
+      this.beaver.updateOverlay(this.overlay.value === 11 ? 'ponds' : 'sites', dilate);
+    }
     if (this.plants) {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);

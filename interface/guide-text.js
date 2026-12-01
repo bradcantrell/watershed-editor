@@ -85,6 +85,17 @@ export const GUIDE_STEPS = [
 <p><b>season</b> sets the time of year in the storm view. The long term view always shows midsummer.</p>`,
   },
   {
+    id: 'beavers', target: ['[data-group="beavers"]', '[data-value="beaver"]', '[data-value="beavers"]'], title: 'beavers',
+    text: `<p>Beavers dam streams to make ponds deep enough to keep them safe and to float their food. They choose gentle streams with trees close by, and leave alone steep streams and rivers whose floods would wash a dam away. <b>beaver sites</b> shows where they could build, and why not elsewhere.</p>
+<p><b>release beavers</b> and click a stream. The pond behind the dam drowns the trees it floods and catches the mud the stream carries. The family adds smaller dams below the first, and their young move off to dam other streams. <b>storms break dams</b> lets a big storm here wash dams away too.</p>
+<p>The numbers come from studies of beavers in Utah, Idaho, New York, Colorado and England, because we found no count of beaver dams on these Virginia streams. So the beavers here show how the process works, not where real beavers will build.</p>`,
+  },
+  {
+    id: 'meadows', target: '[data-value="ponds"]', title: 'after the beavers leave',
+    text: `<p>A family of beavers stays a few years, four on average, then leaves. Nobody mends the dams, so they leak and fall apart, and the pond drains to a wet meadow of grasses and sedges on the mud it caught. <b>ponds and meadows</b> shows how long each pond has stood and how long ago each meadow drained.</p>
+<p>These meadows can last for more than seventy years. On wet ground sedges grow as well as trees do, and they come in faster, so the forest cannot get back in. The same valley floor can hold either forest or meadow, and its history decides which. Ecologists call these alternative stable states. In this model, if the floor dries out, the trees take it back within a century.</p>`,
+  },
+  {
     id: 'hollows', target: null, title: 'why the hollows are filled',
     text: `<p>A height map has small hollows that are not really there. Some are errors in the survey, others are bridges that hide the river beneath them. Water would get stuck in them.</p>
 <p>So before you start, each hollow is cut through to lower ground where a short, shallow cut will do, and the rest are filled to their brim, like a lake. Then rain can always reach an edge.</p>`,
