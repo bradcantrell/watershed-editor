@@ -1039,3 +1039,35 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** (1) the simulated storm always breaching dams (the continuous default rain would wash every dam out); (2) Allen's zero at 15 %; (3) passing at 70 years open; (4) the whole cycle on the GPU, with no readback.
 - **Who:** Claude (hub), delegated by Brad (Brad approved beaver meadows as a stage); Claude (build) wrote the plan.
 - **Revisit:** `docs/STAGE-3-PLAN-BEAVER.md`.
+
+### 88. Beavers part 1: where a dam could be built (stage 3)
+- **Date:** 2026-12-01
+- **Decision:** `model/beaver.js` computes, on the GPU, a siting map over the streams as the plan's section 1 and decision 87 set it. Each cell gets a suitability and, where it is ruled out, the rule that does it.
+  - **Reach slope:** the drop of the long-term mode's filled routing surface along the steepest path downstream, over 100 m (`BEAVER_REACH_M`, chosen).
+  - **Drainage area:** the long-term discharge over the runoff. A stream starts at 0.5 km² (`BEAVER_MIN_AREA_M2`, chosen).
+  - **Food:** the woody cover (cove, oak-pine, riparian) in square windows of 30 m and 100 m, weights 1 and 0.5 (BRAT's buffers).
+  - **Floods:** the 2-year flood from the USGS Blue Ridge peak-flow equation (SIR 2011-5144, Table 3).
+  - **Low flow:** the 30-day low flow at annual non-exceedance 0.5 from the Blue Ridge low-flow equations, log10 Q = -1.049 + 1.198 log10 DA (Q in ft³/s, DA in mi²; SIR 2011-5143, Table 10, read from the table's equation images). It stands in for BRAT's lowest-month Qp80.
+  - **Stream power:** ρgQS for both flows, scored with BRAT's statewide classes (Utah report, Appendix A, pp. 106-107). Building and lasting are each 1, 0.5 and 0 at the classes' peaks, and linear between.
+- **Shown:** a "beaver sites" overlay on the map. Stream cells are coloured by how well they suit, or by the reason they can't take a dam: too steep, no trees close by, floods would wash it away, or too much water to dam. Off the streams the ground is pale. It is written into the plant overlay's z by its own kernel while it is shown, so the draw stays within 8 storage buffers.
+- **When it is computed:** with each new landscape's plants, a plant restart, a scene's plants loading, and when the overlay is turned on. 3.8 ms at 1024. No readback outside checks yet.
+- **Result:**
+  - Check 70, on a test valley falling 3, 10, 18 and 25 % in reaches with a 1 km wide catchment:
+    - The reach slope is each reach's gradient exactly, and the drainage area is within 6 % of the catchment.
+    - All 458 stream cells' codes and suitabilities equal the rules recomputed on the CPU.
+    - The 3 % reach takes dams on all 62 of its stream cells.
+    - The 10 % reach floods past about 1.4 km² (3.0 kW at 2 km²), the 18 % reach floods (7.2 kW), and the 25 % reach is too steep.
+    - Clearing the trees 400 m either side of part of the 3 % reach rules out all 36 of its cells (no trees close by), and upstream stays a site.
+  - Real scenes, stream cells (drainage over 0.5 km²):
+
+    | Scene | Stream cells | Could build (over half suitable) | Floods | Too steep | No trees | Median reach slope |
+    |---|---|---|---|---|---|---|
+    | Doyles | 9,895 | 8,925 (7,593) | 554 | 65 | 351 | 2.3 % |
+    | NF Moormans | 9,324 | 7,394 (6,448) | 1,792 | 138 | 0 | 2.7 % |
+    | Grown hills, seed 2 | 10,871 | 7,149 (5,196) | 3,722 | 0 | 0 | 5.9 % |
+
+  - The low-flow stream power never rules a cell out on these maps: the Blue Ridge 30-day low flow is about 0.0008 m³/s from 1 km² and 0.2 m³/s from 100 km², far under BRAT's 175-190 W at these slopes. It would only matter on rivers larger than the scenes.
+  - Floods do the limiting, with the gradient after them. On the grown hills' steeper streams a third of stream cells flood.
+- **Not calibrated:** the thresholds are Utah's (snowmelt streams), and the flows are regional regressions, not the model's own storm (decision 87). This is a teaching map of the rules, not a forecast.
+- **Who:** Claude (hub) asked (stage 3 part 1); Claude (build).
+- **Revisit:** `model/beaver.js`; `BEAVER_*` in `model/constants.js`; the "beaver sites" overlay in `view/terrainView.js`; check 70.

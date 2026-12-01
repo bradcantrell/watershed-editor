@@ -9,6 +9,7 @@ import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
+import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
@@ -124,7 +125,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
-  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -202,6 +203,7 @@ async function start() {
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
       section?.dispose();
+      beaver?.dispose();
       ecology?.dispose();
       subsurface?.dispose();
       longTerm?.dispose();
@@ -217,6 +219,8 @@ async function start() {
       section = new Section(renderer, terrain, water);
       ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);
       section.attachEcology(ecology);
+      beaver = new Beaver(renderer, terrain, water, longTerm, ecology);
+      view.beaver = beaver;
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -289,6 +293,7 @@ async function start() {
     if (!fresh) { ecology.reset(); await ecology.refreshWetness(); }
     if (start === 'nlcd') { await ecology.startFromLandcover(state.landcover); ecology.setLanduseFromLandcover(state.landcover); }
     else ecology.start({ bare: start === 'bare' });
+    beaver.refresh();   // where beavers could build depends on the woody cover
     state.plantStart = start;
     sidebar?.show('plantStart', start);
     wakeSim();
@@ -493,6 +498,7 @@ async function start() {
       sidebar.show('plantStart', state.plantStart);
       if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
     }
+    beaver.refresh();
     state.springMarkers = scene.springs ?? [];
     water.setSpringField(f32('springs.f32', { sum: true }), state.springMarkers);
     view.setSprings(state.springMarkers);
@@ -512,7 +518,7 @@ async function start() {
     onChoose: (group, v) => {
       if (group === 'view') setView(v);
       else if (group === 'tool') setTool(v);
-      else if (group === 'overlay') view.setOverlay(v);
+      else if (group === 'overlay') { if (v === 'beavers') beaver.refresh(); view.setOverlay(v); }
       else if (group === 'rain') setRain(v === 'on');
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
       else if (group === 'waterRun') state.waterRunning = v === 'run';
@@ -1017,6 +1023,7 @@ async function start() {
     get section() { return section; },
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
+    get beaver() { return beaver; },
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,

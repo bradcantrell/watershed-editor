@@ -348,3 +348,22 @@ export const SUB_TD_S_PER_M = 86400 / 0.025;        // s per m of deficit, TOPMO
 export const SUB_TD_MIN_DEFICIT_M = 1e-4;          // m, the deficit below which drainage counts as instant (avoids dividing by 0); chosen
 export const SUB_STEP_S = 60;                      // s of water time between the layer's steps on the page; chosen (it moves metres a day: at the default 4 s of water a frame, one step every 15 frames keeps its cost off most frames)
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)
+
+// Beavers (stage 3, docs/STAGE-3-PLAN-BEAVER.md; decision 87). Part 1: where a dam could be built.
+// Units for the USGS equations: Q in ft^3/s, drainage area DA in mi^2.
+export const BEAVER_MIN_AREA_M2 = 5e5;              // m^2 of drainage area for a stream that can hold a pond; chosen (0.5 km^2)
+export const BEAVER_REACH_M = 100;                  // m of flow path downstream over which the reach slope is taken; chosen (BRAT uses reaches of about 250 m, Macfarlane et al. 2017 p. 82; 100 m is 10 cells here)
+export const BEAVER_GRADIENT_OPTIMAL = 0.06;        // m/m; suitability 1 up to here: Allen 1983, HSI models, beaver, FWS/OBS-82/10.30 (pp. 9 and 12, as in decision 85)
+export const BEAVER_GRADIENT_SPARSE = 0.17;         // m/m; above this BRAT lowers dam capacity a class ("some sparse dams were found between 17% and 23%"; Macfarlane et al. 2017, Geomorphology 277, p. 82)
+export const BEAVER_GRADIENT_MAX = 0.23;            // m/m; "No beaver dams occurred at streams where slope was >23%" (same, p. 82)
+export const BEAVER_SUIT_AT_SPARSE = 0.5;           // suitability at BEAVER_GRADIENT_SPARSE from below, halved across the sparse band; chosen (decision 87)
+export const BEAVER_STREAMSIDE_M = 30;              // m; "most of the woody species utilized by beaver occur within 30 m of the edge of water" (Macfarlane et al. 2017, pp. 76-77)
+export const BEAVER_HARVEST_M = 100;                // m; BRAT's "maximum harvest distance"; "a majority of foraging occurs within 100 m" (same; Allen 1983 considered 200 m)
+export const BEAVER_HARVEST_WEIGHT = 0.5;           // weight of the 100 m woody cover against the 30 m one (1); chosen
+export const BEAVER_FOOD_RANGE = [0.05, 0.4];       // food score (woody cover share) over which suitability rises from 0 to 1; chosen
+export const BEAVER_BASE_POWER_W = [150, 177.5, 190];   // W per m of channel: baseflow stream power where building is sure (1), probable (0.5) and impossible (0). Utah BRAT statewide memberships, "Can Build Dam" [0 0 150 175], "Probably Can Build Dam" [150 175 180 190], "Can Not Build Dam" [180 190 ...] (Macfarlane, Wheaton and Jensen 2014, Appendix A, p. 106)
+export const BEAVER_Q2_POWER_W = [1200, 2000, 2400];    // W per m: 2-year flood stream power up to which a dam lasts (1; "occasional breach" peaks at 1200 and is repaired), where it is halved ("occasional blowout" peaks at 2000) and where it is 0 ("blowout" full from 2400) (same, p. 107)
+export const BEAVER_Q2_EQ = [2.127, 0.709];         // log10 Q2 = a + b log10 DA, Virginia Blue Ridge (Austin, Krstolic and Wiegand 2011, USGS SIR 2011-5144, Table 3; R^2 0.98)
+export const BEAVER_LOWFLOW_EQ = [-1.049, 1.198];   // log10 Q = a + b log10 DA, the 30-day low flow at annual non-exceedance 0.5, Virginia Blue Ridge (Austin, Krstolic and Wiegand 2011, USGS SIR 2011-5143, Table 10); standing in for BRAT's lowest-month Qp80
+export const M2_PER_MI2 = 2.589988e6;               // m^2 per square mile
+export const M3S_PER_CFS = 0.0283168;               // m^3/s per ft^3/s

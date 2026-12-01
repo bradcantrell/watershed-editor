@@ -62,11 +62,15 @@ const MOIST_RAMP = [[0.86, 0.76, 0.55], [0.55, 0.72, 0.62], [0.16, 0.36, 0.72]];
 const HEAT_RAMP = [[0.24, 0.42, 0.74], [0.86, 0.84, 0.78], [0.90, 0.48, 0.18]];    // cool, middling, hot
 const UNDER_RAMP = [[0.80, 0.70, 0.52], [0.50, 0.74, 0.72], [0.18, 0.46, 0.78]];   // water deep below, partway up, near the surface
 const UNDER_FULL = [0.08, 0.20, 0.55];                                               // full to the surface: water seeps up
+// Where beavers could build (stage 3 part 1): on stream cells, a site by how well it suits, or the
+// rule that rules it out; elsewhere pale ground.
+const SITE_OFF = [0.88, 0.87, 0.83], SITE_POOR = [0.62, 0.82, 0.80], SITE_GOOD = [0.04, 0.38, 0.45];
+const SITE_STEEP = [0.55, 0.50, 0.47], SITE_NO_FOOD = [0.88, 0.68, 0.30], SITE_FLOODS = [0.80, 0.30, 0.28], SITE_LOW_FLOW = [0.56, 0.36, 0.64];
 const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.32], developed: [0.62, 0.60, 0.60] };
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82)
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82)
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
@@ -387,7 +391,10 @@ export class TerrainView {
       const hatch = smoothstep(0.35, 0.5, abs(fract(vWorld.x.add(vWorld.z).div(60)).sub(0.5)));   // 60 m diagonal stripes
       const landCol = select(managed, mix(select(developed, v3(LANDUSE_COLOURS.developed), v3(LANDUSE_COLOURS.managed)), v3([0.97, 0.95, 0.90]), hatch.mul(0.35)), v3(LANDUSE_COLOURS.natural));
       const underCol = select(vUnder.greaterThan(1.5), v3(UNDER_FULL), ramp3(UNDER_RAMP, vUnder));
-      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, underCol))));
+      const siteCode = floor(ov.z), siteSuit = fract(ov.z).div(0.99);
+      const siteCol = select(siteCode.equal(1), mix(v3(SITE_POOR), v3(SITE_GOOD), siteSuit), select(siteCode.equal(2), v3(SITE_STEEP), select(siteCode.equal(3), v3(SITE_NO_FOOD),
+        select(siteCode.equal(4), v3(SITE_FLOODS), select(siteCode.equal(5), v3(SITE_LOW_FLOW), v3(SITE_OFF))))));
+      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, siteCol)))));
       const surface = select(this.overlay.greaterThan(4), plantOverlay, select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper)));
       // Cut/fill keeps its colours clean: a softer light on it.
       const lit = surface.mul(select(this.overlay.equal(3).or(this.overlay.greaterThan(4)), light.mul(0.55).add(0.45), light)).toVar();
@@ -564,6 +571,7 @@ export class TerrainView {
     if (k === 6) return { title: 'soil water', entries: [{ name: 'dry', rgb: MOIST_RAMP[0] }, { name: 'damp', rgb: MOIST_RAMP[1] }, { name: 'full', rgb: MOIST_RAMP[2] }] };
     if (k === 7) return { title: 'sun and heat', entries: [{ name: 'cool (north-east)', rgb: HEAT_RAMP[0] }, { name: 'middling', rgb: HEAT_RAMP[1] }, { name: 'hot (south-west)', rgb: HEAT_RAMP[2] }] };
     if (k === 9) return { title: 'water under the ground', entries: [{ name: 'deep below', rgb: UNDER_RAMP[0] }, { name: 'partway up', rgb: UNDER_RAMP[1] }, { name: 'near the surface', rgb: UNDER_RAMP[2] }, { name: 'full and seeping up', rgb: UNDER_FULL }] };
+    if (k === 10) return { title: 'where beavers could build', entries: [{ name: 'a good place for a dam', rgb: SITE_GOOD }, { name: 'a poor place', rgb: SITE_POOR }, { name: 'too steep', rgb: SITE_STEEP }, { name: 'no trees close by', rgb: SITE_NO_FOOD }, { name: 'floods would wash it away', rgb: SITE_FLOODS }, { name: 'too much water to dam', rgb: SITE_LOW_FLOW }] };
     if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
     if (this.plantsOn.value < 0.5 || k > 2) return null;
     return { title: 'plant cover', entries: legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS) };
@@ -582,6 +590,7 @@ export class TerrainView {
       this.hazeDistance.value = Math.min(HAZE_DISTANCE_M, Math.max(HAZE_CLOSE_MIN_M, HAZE_CLOSE_SCALE * d));
     }
     if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
+    if (this.overlay.value === 10 && this.beaver) this.beaver.updateOverlay();
     if (this.plants) {
       const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);
