@@ -21,11 +21,13 @@ const C = await import(pathToFileURL(path.join(root, 'model/constants.js')).href
 
 const DESPIKE_M = 30;          // m above the neighbours' median; ridge crests on the 10 m grid stand under 26 m above all eight neighbours after despiking; chosen
 const SINGLE_SCALE = 0.8;      // vertical scale of the single watersheds (U / K 32 -> 25.6), bringing their relief into 600-1,000 m; chosen
+// Only when run itself: the harness imports the scripts beside its page runs (--dir=dev/analysis).
+const MAIN = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const DESPIKE = process.argv.includes('--despike');
 const seeds = process.argv.slice(2).filter((a) => a !== '--despike').map(Number);
 if (!seeds.length) seeds.push(1, 2, 3, 4);
 
-for (const seed of seeds) {
+for (const seed of MAIN ? seeds : []) {
   const src = path.join(root, 'out/grown', `seed-${seed}`), dst = path.join(root, 'scenes', `grown-${seed}`);
   const meta = JSON.parse(fs.readFileSync(path.join(src, 'scene.json'), 'utf8'));
   const b = fs.readFileSync(path.join(src, 'heights.f32'));

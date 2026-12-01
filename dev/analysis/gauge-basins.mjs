@@ -21,6 +21,9 @@ const GAUGES = [
   { site: '02031500', name: 'North Fork Moormans River near White Hall', e: 697080, n: 4223784, area_km2: 29.0 },
 ];
 
+// Only when run itself: the harness imports the scripts beside its page runs (--dir=dev/analysis).
+const MAIN = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (MAIN) {
 const meta = JSON.parse(fs.readFileSync(path.join(SRC, 'scene.json'), 'utf8'));
 const N = meta.size, dx = meta.cellSize_m, [E0, N0] = meta.northWest_m;
 const hb = fs.readFileSync(path.join(SRC, meta.heights)), h = new Float32Array(hb.buffer, hb.byteOffset, N * N);
@@ -82,4 +85,5 @@ for (const g of GAUGES) {
   };
   fs.writeFileSync(path.join(dir, 'scene.json'), JSON.stringify(scene, null, 2));
   console.log(`${g.site} ${g.name}: basin ${(cells * dx * dx / 1e6).toFixed(2)} km^2 (USGS ${g.area_km2}), gauge cell ${gauge} of a ${M} x ${M} cut, snapped ${scene.gauge.snapped_m} m`);
+}
 }

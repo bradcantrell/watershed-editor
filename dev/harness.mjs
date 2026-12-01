@@ -26,6 +26,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
 
 const args = process.argv.slice(2);
 const dirArg = args.find((a) => a.startsWith('--dir='))?.slice(6);
+const DEFAULT_CHECK_DIR = path.resolve(ROOT, 'dev', 'checks');
 const CHECK_DIR = path.resolve(ROOT, dirArg ?? path.join('dev', 'checks'));
 if (!CHECK_DIR.startsWith(ROOT + path.sep)) { console.error(`--dir must be inside the project: ${CHECK_DIR}`); process.exit(1); }
 const headed = args.includes('--headed');
@@ -57,6 +58,8 @@ async function loadChecks() {
   const checks = [];
   for (const f of files) {
     const m = await import(pathToFileURL(path.join(CHECK_DIR, f)).href);
+    // Outside dev/checks (--dir), plain Node scripts sit beside the page runs: skipped, and said so.
+    if (CHECK_DIR !== DEFAULT_CHECK_DIR && typeof m.run !== 'function') { console.log(`(${f}: not a page run, skipped)`); continue; }
     if (typeof m.run !== 'function' || !m.name) throw new Error(`${f}: a check must export name and run()`);
     checks.push({ file: f, ...m });
   }
