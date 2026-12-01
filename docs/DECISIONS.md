@@ -1028,3 +1028,14 @@ while building inside an approved step and reported afterwards.
   - The hills are new instances, not the old ones cleaned. Every cell differs (mean 18-104 m), because 725,000 years of erosion amplify small differences in floating-point order. The kind of landscape and its scale are the same, but the shape is not: ridges, valleys and the trunk river's course are where this run put them. No tracked picture showed the old seeds.
 - **Who:** Claude (hub) asked (item 6, ship if clearly better); Claude (build).
 - **Revisit:** `dev/analysis/finish-grown.mjs`, `dev/analysis/grow-landscapes.mjs`; `scenes/grown-*`; checks 48, 57.
+
+### 87. Stage 3: beaver meadows, plan approved
+- **Date:** 2026-12-01
+- **Decision:** the stage 3 plan (`docs/STAGE-3-PLAN-BEAVER.md`) is approved: siting from BRAT and Allen 1983, the 2-year flood from the USGS Blue Ridge equation, dams as objects built with the wall tool's mechanism (heights and counts from Hafen et al. 2020), a seeded colony cycle with Wright et al. 2003's mean occupancy of 4 years, and sediment trapped by the existing deposition. Four parts. With these decisions:
+  1. Dams fail in floods by the yearly regional Q2 stream power rule only (BRAT). An opt-in "floods breach dams" toggle applies the same breach and blowout thresholds to the simulated stream power over a dam.
+  2. Gradient: BRAT's field limits (none over 23 %, a sparse band at 17-23 %, from 2,852 dams), with Allen's 6 % optimum shaping suitability below.
+  3. The meadow check asserts internal consistency and reports the comparison with "over 70 years" (Wright et al. 2003) without passing on it.
+  4. A small readback of the free sites a few times a minute is allowed, outside checks and saving, and never while the page rests.
+- **Alternatives:** (1) the simulated storm always breaching dams (the continuous default rain would wash every dam out); (2) Allen's zero at 15 %; (3) passing at 70 years open; (4) the whole cycle on the GPU, with no readback.
+- **Who:** Claude (hub), delegated by Brad (Brad approved beaver meadows as a stage); Claude (build) wrote the plan.
+- **Revisit:** `docs/STAGE-3-PLAN-BEAVER.md`.
