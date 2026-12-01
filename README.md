@@ -57,4 +57,4 @@ To keep the repository small, only some grids are tracked, namely Doyles River's
 - **Scene heights.** `.venv/Scripts/python -I tools/rivanna_scenes.py [name ...]` rebuilds them from each tracked `scene.json` (corner, size, cell size).
 - **Land cover.** `.venv/Scripts/python -I tools/rivanna_nlcd.py [name ...]` rebuilds it (NLCD 2021 from the MRLC web service).
 - **Landlab references.** `tools/compare_drainage.py` and `tools/space_reference.py` rebuild them.
-- **Grown hills.** `GROW_SEEDS=2 node dev/harness.mjs grow --dir=dev/analysis` regrows a seed (about 50 minutes a seed on a 96 GB workstation GPU). It writes `out/grown/seed-<n>/` and then runs the finishing step (`dev/analysis/finish-grown.mjs`, which despikes, scales and conditions) into `scenes/grown-<n>/`.
+- **Grown hills.** `GROW_SEEDS=2 node dev/harness.mjs grow --dir=dev/analysis` regrows a seed (about 50 minutes a seed on a 96 GB workstation GPU). It writes `out/grown/seed-<n>/` and then runs the finishing step (`dev/analysis/finish-grown.mjs`, which checks for spikes, scales and conditions) into `scenes/grown-<n>/`.

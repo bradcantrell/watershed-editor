@@ -12,28 +12,28 @@
   "outlet": "the middle 25 % of the south edge",
   "heights": "heights.f32",
   "heightsFormat": "float32 little-endian, row-major, row 0 north, column 0 west",
+  "heightRange_m": [
+    102.03337860107422,
+    891.9221801757812
+  ],
+  "source": "grown by erosion from seeded noise (dev/analysis/grow-landscapes.mjs): uplift 0.004 m/yr, K 0.000125, surface diffusion 0.5 m^2/yr; a stylised steady-state landscape, not a reconstruction of a real place (decision 60)",
+  "log": [
+    "stage 1 year 360000: mean change 0.109 mm/yr",
+    "stage 1 year 540000: mean change -0.038 mm/yr",
+    "stage 1: 256 x 256 at 40 m, 540,000 yr (steady), relief 798 m, 546 s so far",
+    "stage 2: 512 x 512 at 20 m, 99,999 yr, relief 924 m, 1226 s so far",
+    "stage 3: 1024 x 1024 at 10 m, 25,002 yr, relief 987 m, 3167 s so far",
+    "conditioning changed 4065 cells (0.388 %): 3568 cut (deepest 9.55 m), 497 filled (deepest 13.82 m)",
+    "final relief 987 m",
+    "no spikes: no cell more than 30 m above its neighbours' median (highest 9.4 m); not despiked",
+    "heights scaled by 0.8 about the outlet (U / K 25.6 instead of 32)",
+    "conditioning then changed 508 cells (0.048 %): 1 cut (deepest 0.87 m), 507 filled (deepest 0.00 m)",
+    "shipped relief 790 m"
+  ],
   "soilStart": {
     "rule": "steady-state",
     "thickness_m": 1.02,
     "why": "soil production P0 exp(-h/h*) against Blue Ridge erosion, h = h* ln(P0/E) (Heimsath et al. 1997, Duxbury et al. 2015); none on slopes steeper than soil-mantled slopes stand (Roering et al. 1999); decision 66"
   },
-  "heightRange_m": [
-    102.04576873779297,
-    921.692138671875
-  ],
-  "source": "grown by erosion from seeded noise (dev/analysis/grow-landscapes.mjs): uplift 0.004 m/yr, K 0.000125, surface diffusion 0.5 m^2/yr; a stylised steady-state landscape, not a reconstruction of a real place (decision 60)",
-  "log": [
-    "stage 1 year 360000: mean change 0.117 mm/yr",
-    "stage 1 year 540000: mean change -0.034 mm/yr",
-    "stage 1: 256 x 256 at 40 m, 540,000 yr (steady), relief 833 m, 541 s so far",
-    "stage 2: 512 x 512 at 20 m, 99,999 yr, relief 961 m, 1224 s so far",
-    "stage 3: 1024 x 1024 at 10 m, 25,002 yr, relief 1025 m, 3087 s so far",
-    "conditioning changed 8783 cells (0.838 %): 3165 cut (deepest 9.49 m), 5618 filled (deepest 29.79 m)",
-    "final relief 1025 m",
-    "despiked 131 cells (0.012 %) in 5 passes, largest drop 659 m",
-    "heights scaled by 0.8 about the outlet (U / K 25.6 instead of 32)",
-    "conditioning then changed 4788 cells (0.457 %): 8 cut (deepest 8.91 m), 4780 filled (deepest 8.01 m)",
-    "shipped relief 820 m"
-  ],
-  "finished": "dev/analysis/finish-grown.mjs: despiked, scaled (single watersheds), conditioned"
+  "finished": "dev/analysis/finish-grown.mjs: checked for spikes (none), scaled (single watersheds), conditioned"
 }

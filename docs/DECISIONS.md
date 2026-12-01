@@ -450,6 +450,7 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** for the needles: diagnosing on the GPU (about 50 minutes a seed; the lease was ending), or shipping seed 1 only. For the relief: regrowing at a lower U / K. Earlier: stream power alone on bare rock (a field of grid-scale knife-edge spikes and deep closed basins); stronger diffusion, 2 m^2/yr (dunes); one diffusivity at every grid (smooth valleys 1-2 km apart, no hollows); smooth upsampling without noise (finer stages only steepened the old channels); every edge open for all seeds (an egg crate of small edge basins, not a watershed: seeds 2 to 4 were restarted as single watersheds for this); the whole grid grown at 10 m (hours per seed); a lower m/n (not needed).
 - **Who:** Claude (build), with Claude (hub) on the refinement noise, the single outlet and the shipping.
 - **Revisit:** `dev/analysis/grow-landscapes.mjs`; `GROWN_SEEDS` in `main.js`; check 48.
+- **Amended (decision 86, 2026-12-01):** the four seeds were regrown with decision 68's restart and shipped without the despike. The shipped landscapes changed shape: they are new instances with the same setup (settings, walls, outlet, scaling), not the old hills cleaned, so views or numbers taken on the old seeds no longer match.
 
 ### 61. The app opens on Doyles River
 - **Date:** 2026-11-29
@@ -1007,3 +1008,23 @@ while building inside an approved step and reported afterwards.
     - It needs a dam representation in the water and a stochastic occupancy cycle. It cannot be fitted on today's NLCD, so it would be a teaching and design process.
 - **Who:** Claude (hub) asked for item 17's proposal and agreed it, asking for full transparency; Claude (build).
 - **Revisit:** check 44; open item 17.
+
+### 86. The grown hills regrown without the despike (open item 6, amends decision 60)
+- **Date:** 2026-12-01
+- **Decision:** the four grown seeds are regrown with decision 68's restart and shipped without the despike. `finish-grown.mjs` now only checks for spikes: it fails if any cell is more than 30 m above its neighbours' median, and `--despike` keeps the old step.
+- **Why:** decision 68 fixed the needles' cause. The shipped seeds were grown before that fix, and the despike only removed the worst. Lumps under 30 m were left along the trunk channels (open item 6).
+- **Run:** `GROW_SEEDS=1,2,3,4`, under the GPU lease, 3.1 h in all (seed 1 27 min, seeds 2-4 53 min each). No seed reached the grow script's 100 m guard, and the tripwire did not fire. The settings, walls, outlet and the 0.8 scaling of the single watersheds are as before.
+- **Result:**
+
+  | Seed | Relief (m), shipped then regrown | Highest cell above its neighbours' median (m) | Cells over 10 m above it | Cells over 20 m above it |
+  |---|---|---|---|---|
+  | 1 (open edges) | 800, 789 | 28.8, 5.4 | 59, 0 | 8, 0 |
+  | 2 (one watershed; the app opens on it) | 820, 790 | 23.6, 7.5 | 146, 0 | 27, 0 |
+  | 3 (one watershed) | 902, 943 | 23.3, 6.4 | 109, 0 | 15, 0 |
+  | 4 (one watershed) | 791, 799 | 23.7, 6.1 | 172, 0 | 17, 0 |
+
+  - Final conditioning changed 0-508 cells, filling to depths under 1 m (it changed 4-4,065 before).
+  - Check 48: each seed loads, has its relief and drains. Check 57: soil 1.0 m; bare ground is 0.4 % on seeds 2-4 (was 0.5 %) and 2.4 % on seed 1 (unchanged).
+  - The hills are new instances, not the old ones cleaned. Every cell differs (mean 18-104 m), because 725,000 years of erosion amplify small differences in floating-point order. The kind of landscape and its scale are the same, but the shape is not: ridges, valleys and the trunk river's course are where this run put them. No tracked picture showed the old seeds.
+- **Who:** Claude (hub) asked (item 6, ship if clearly better); Claude (build).
+- **Revisit:** `dev/analysis/finish-grown.mjs`, `dev/analysis/grow-landscapes.mjs`; `scenes/grown-*`; checks 48, 57.
