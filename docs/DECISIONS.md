@@ -1160,6 +1160,18 @@ while building inside an approved step and reported afterwards.
     - It is still open after 101 years. The control (the same cells, no beavers, 15 years) keeps 0.82 trees.
     - The same seed tells the same story, and a scene file brings colonies, dams and dam cells back exactly.
 - **Finding: in this model a beaver meadow does not revert.** Plants grow toward their suitability less the cover already there (stage 2's cover rule; trees feel meadow and wetland fully, decision 77), so once meadow and wetland fill a drained floor, trees cannot come back in. Wright et al. 2003 say meadows "rarely, if ever, revert back to the original, forested riparian zone" (p. 3164), and the model agrees. But the agreement comes from the model's structure (competition, no tree establishment through meadow), not from a fitted rate, so the model cannot say how long a meadow lasts. Reported, not passed on (decision 87).
+  - **Structure and suitability separated** (Claude (hub) asked). A meadow patch (0.6 meadow, 0.4 wetland) on the test valley's floor among cove forest, its plants grown 80 years:
+
+    | Case | Trees after 10 / 40 / 80 years | Meadow and wetland at 80 | Best tree suitability | Wetland suitability |
+    |---|---|---|---|---|
+    | Floor's own wetness | 0.01 / 0.14 / 0.18 | 0.81 | 0.90 | 0.81 |
+    | Floor fully drained (deficit at its maximum, soil water 0) | 0.01 / 0.10 / 0.91 | 0.01 | 1.00 | 0.00 |
+    | Bare patch, the floor's own wetness | 0.11 / 0.20 / 0.18 | 0.81 | 0.90 | 0.81 |
+
+    - **Drained, the meadow reverts in 40-80 years.** Wetland no longer suits, so it dies back, and trees, which shade out meadow, take the patch back. So the wet ground is a real part of the persistence.
+    - **Wet, it does not.** Trees suit the floor (0.90), but wetland does too (0.81). Wetland and meadow colonise much faster than trees (1.0 and 0.5 a year against 0.12), and the model's trees shade out meadow but not wetland. Even a bare patch, with no beaver head start, ends at 0.18 trees.
+    - So, on a floor both suit, which one holds is set by who arrives first and the competition form (trees cannot displace wetland). That is structural. The undisturbed forest holds the same floor (check 75's control, 0.82). The model has two stable states there and history picks between them, which is what beavers do in it.
+    - Probe only (no check). Nothing tuned.
 - **Not yet:** the tool, the overlay of pond and meadow ages, lodges drawn, the readout and the guide (part 4).
 - **Who:** Claude (hub) asked (stage 3 part 3; dam records in scene files); Claude (build).
 - **Revisit:** `model/beaver.js` (colonies, saving); `BEAVER_*` part 3 in `model/constants.js`; `beaverAfterWater`, `sceneFiles`, `openScene` in `main.js`; checks 74, 75.
