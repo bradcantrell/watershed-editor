@@ -904,3 +904,47 @@ while building inside an approved step and reported afterwards.
   - Wetness from 1 - d / mp, which is linear: most hillslopes would read as dry, because the deficit is near mp there.
 - **Who:** Brad (gauge validation, the plants from the new model); Claude (hub) chose the gauges and the holdout, agreed the default form and named the findings; Claude (build).
 - **Revisit:** `SUB_FORM`, `SUB_POWER_*`; `impliedIndex` in `model/subsurface.js`; `k.env`, `k.overlay` in `model/ecology.js`; the overlay in `view/terrainView.js`; `dev/analysis/gauge-basins.mjs`, `subsurface-gauges.mjs`, `nlcd-wetness.mjs`; checks 46, 67, 69.
+
+### 83. Cells in blocks, and the bed's change applied in the slumping kernels (open item 29, in part)
+- **Date:** 2026-11-30
+- **Decision:** the water and erosion kernels take their cells in blocks of 64 × 4, one block to a workgroup of 256 threads, instead of 256 cells along a row (`model/cells.js`). Each cell's arithmetic is unchanged, so the results are the same.
+  - In row order, a stencil kernel's neighbours one row up or down are a whole row (2,048 cells) away in memory. In blocks they mostly fall in the same cache lines.
+  - Erosion's exchange-to-bed step (`apply`) is folded into the two slumping kernels. The slumping reads the ground as H + (Z + dZ) and writes Z + dZ + (in - out), which is the same additions in the same order, so the result is the same bit for bit. That is one kernel fewer each step. Slumping alone, with no water, keeps the kernels without dZ.
+- **Block shape:** measured at 2048 on this GPU, in ms per 16 steps:
+
+  | Order | Flux kernel | Transport |
+  |---|---|---|
+  | Row order (before) | 4.8 | 2.0 |
+  | 16 × 16 | 4.0 | 2.5 |
+  | 32 × 8 | 4.2 | 2.1 |
+  | 64 × 4 (chosen) | 4.1 | 1.95 |
+
+  - Square blocks read the float buffers in 64-byte runs, half a cache line, which slows erosion's kernels.
+- **Result:**
+
+  | At 2048, 16 steps | Before (ms) | After (ms) |
+  |---|---|---|
+  | Water with erosion | 15.6 | 15.0 |
+  | Water alone | 10.4 | 10.0 |
+  | The page's frame (with plants, the water under the ground and the draw) | 18.7 | 18.1 |
+
+  - Per kernel, before and after (ms per 16 steps):
+
+    | Kernel | Before | After |
+    |---|---|---|
+    | Flux | 4.9 | 4.1 |
+    | Depth | 5.9 | 5.8 |
+    | Transport | 2.1 | 1.95 |
+    | Exchange | 1.75 | 1.8 |
+    | Apply | 0.31 | 0 (folded) |
+    | Slump in | 0.6 | 0.4 |
+    | Slump out | 0.6 | 0.6 |
+
+  - Check 59: at 2048 the governor now keeps 13 of 16 steps (was 10 with the water under the ground added) at 15.4 ms of work a frame and 57 frames/s. 1024 keeps all 16 at 3.2 ms. So the governor still trims as intended after decisions 80-82 (Claude (hub) asked).
+- **Not reached:** 16 of 16 steps at 2048. The kernels are now near the GPU's memory bandwidth.
+  - The depth kernel moves about 150 bytes a cell a step and runs at about 1.75 TB/s.
+  - The flux kernel's least traffic is about 90 bytes a cell. It runs at 0.26 ms a step against a floor of about 0.21 ms, so a tiled flux kernel (shared memory) could save at most about 0.7 ms a frame.
+  - The rest has to come from moving fewer bytes, for example erosion's transport folded into the depth kernel with each cell's concentration written by the flux kernel. That would need more than WebGPU's 8 storage buffers in one kernel as the buffers are now. Open item 29 records the options.
+- **Checks:** 64 now also runs the storm with the bed's change applied on its own and in the slumping kernels: 0 cells differ in depth, speed, flows, sediment, bed and soil (29,449 cells of bed changed). The blocked order was checked the same way, as a hash of the storm's six fields under row order and blocks: identical.
+- **Who:** Claude (hub) asked (item 29: the fold, then a tiled flux kernel); Claude (build).
+- **Revisit:** `model/cells.js` (`BLOCK_X`); `makeSlump`, `setFusedApply` in `model/erosion.js`; `perCell` in `model/water.js`, `model/erosion.js`; checks 59, 64.

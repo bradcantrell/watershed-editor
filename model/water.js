@@ -13,6 +13,7 @@ import {
   max, min, select, cbrt, clamp, floor, storage, mix, exp,
 } from 'three/tsl';
 import * as C from './constants.js';
+import { cellOfThread } from './cells.js';
 import { PIPES, pipeInside } from './pipes.js';
 
 const MM_PER_H = 1e-3 / 3600;     // m/s per mm/h
@@ -78,8 +79,8 @@ export class Water {
     const open = this.openU;
 
     const perCell = (body) => Fn(() => {
-      const i = int(instanceIndex);
-      If(i.lessThan(total), () => body(i, i.mod(N), i.div(N)));
+      const { i, x, y } = cellOfThread(N);   // in blocks of cells (model/cells.js)
+      If(i.lessThan(total), () => body(i, x, y));
     })().compute(total, wg);
     const idx = (x, y) => clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1)));
 

@@ -26,6 +26,7 @@
 
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, clamp, sqrt, log, exp } from 'three/tsl';
 import * as C from './constants.js';
+import { cellOfThread } from './cells.js';
 import { PIPES, pipeInside } from './pipes.js';
 
 export class Erosion {
@@ -49,6 +50,7 @@ export class Erosion {
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
     this.years = 0;                                 // ground time since the last reset
     this.enabled = false;
+    this.fusedApply = true;
     this._build();
     this.reset();
   }
@@ -60,8 +62,8 @@ export class Erosion {
     const idx = t._idx, ground = t._ground;
     const wg = [C.WORKGROUP_SIZE];
     const perCell = (body) => Fn(() => {
-      const i = int(instanceIndex);
-      If(i.lessThan(total), () => body(i, i.mod(N), i.div(N)));
+      const { i, x, y } = cellOfThread(N);   // in blocks of cells (model/cells.js)
+      If(i.lessThan(total), () => body(i, x, y));
     })().compute(total, wg);
     const conc = (k) => { const d = D.element(k); return select(d.greaterThan(1e-6), S.element(k).div(d), float(0)); };
 
@@ -136,27 +138,38 @@ export class Erosion {
     // falls lands as loose soil (talus). Bed volume is moved, never made or lost.
     const dropSoil = Math.tan(C.REPOSE_ANGLE_DEG * Math.PI / 180) * dx;
     const dropRock = Math.tan(C.ROCK_FAILURE_ANGLE_DEG * Math.PI / 180) * dx;
-    this.k.slumpOut = perCell((i, x, y) => {
-      const g = ground(i), soil = T.element(i);
-      const over = (nx, ny, inside, drop) => select(inside, max(g.sub(ground(idx(nx, ny))).sub(drop), 0).mul(0.5 * C.SLUMP_RATE), float(0));
-      const sW = over(x.sub(1), y, x.greaterThan(0), dropSoil), sE = over(x.add(1), y, x.lessThan(N - 1), dropSoil);
-      const sN = over(x, y.sub(1), y.greaterThan(0), dropSoil), sS = over(x, y.add(1), y.lessThan(N - 1), dropSoil);
-      const sum = sW.add(sE).add(sN).add(sS);
-      const k = select(sum.greaterThan(soil), soil.div(max(sum, 1e-30)), float(1));   // soil slides only as far as there is soil
-      const rW = over(x.sub(1), y, x.greaterThan(0), dropRock), rE = over(x.add(1), y, x.lessThan(N - 1), dropRock);
-      const rN = over(x, y.sub(1), y.greaterThan(0), dropRock), rS = over(x, y.add(1), y.lessThan(N - 1), dropRock);
-      SL.element(i).assign(max(vec4(sW, sE, sN, sS).mul(k), vec4(rW, rE, rN, rS)));
-    });
-    this.k.slumpIn = perCell((i, x, y) => {
-      const own = SL.element(i);
-      const inW = select(x.greaterThan(0), SL.element(idx(x.sub(1), y)).y, float(0));
-      const inE = select(x.lessThan(N - 1), SL.element(idx(x.add(1), y)).x, float(0));
-      const inN = select(y.greaterThan(0), SL.element(idx(x, y.sub(1))).w, float(0));
-      const inS = select(y.lessThan(N - 1), SL.element(idx(x, y.add(1))).z, float(0));
-      const fin = inW.add(inE).add(inN).add(inS), fout = own.x.add(own.y).add(own.z).add(own.w);
-      Z.element(i).addAssign(fin.sub(fout));
-      T.element(i).assign(max(T.element(i).sub(fout), 0).add(fin));   // what leaves takes soil first; what arrives is loose
-    });
+    // Built two ways (open item 29): 'apply' folds step 3 in, so the bed's change from the exchange
+    // (dZ) is added as the slumping reads and writes the ground, in the same order as before, so
+    // the result is the same bit for bit (check 64) with one kernel fewer each step; without it
+    // (slumping alone, with no water) dZ is not read.
+    const makeSlump = (apply) => {
+      const gr = apply ? (k) => t.height.element(k).add(Z.element(k).add(dZ.element(k))) : ground;
+      const slumpOut = perCell((i, x, y) => {
+        const g = gr(i), soil = T.element(i);
+        const over = (nx, ny, inside, drop) => select(inside, max(g.sub(gr(idx(nx, ny))).sub(drop), 0).mul(0.5 * C.SLUMP_RATE), float(0));
+        const sW = over(x.sub(1), y, x.greaterThan(0), dropSoil), sE = over(x.add(1), y, x.lessThan(N - 1), dropSoil);
+        const sN = over(x, y.sub(1), y.greaterThan(0), dropSoil), sS = over(x, y.add(1), y.lessThan(N - 1), dropSoil);
+        const sum = sW.add(sE).add(sN).add(sS);
+        const k = select(sum.greaterThan(soil), soil.div(max(sum, 1e-30)), float(1));   // soil slides only as far as there is soil
+        const rW = over(x.sub(1), y, x.greaterThan(0), dropRock), rE = over(x.add(1), y, x.lessThan(N - 1), dropRock);
+        const rN = over(x, y.sub(1), y.greaterThan(0), dropRock), rS = over(x, y.add(1), y.lessThan(N - 1), dropRock);
+        SL.element(i).assign(max(vec4(sW, sE, sN, sS).mul(k), vec4(rW, rE, rN, rS)));
+      });
+      const slumpIn = perCell((i, x, y) => {
+        const own = SL.element(i);
+        const inW = select(x.greaterThan(0), SL.element(idx(x.sub(1), y)).y, float(0));
+        const inE = select(x.lessThan(N - 1), SL.element(idx(x.add(1), y)).x, float(0));
+        const inN = select(y.greaterThan(0), SL.element(idx(x, y.sub(1))).w, float(0));
+        const inS = select(y.lessThan(N - 1), SL.element(idx(x, y.add(1))).z, float(0));
+        const fin = inW.add(inE).add(inN).add(inS), fout = own.x.add(own.y).add(own.z).add(own.w);
+        const z = apply ? Z.element(i).add(dZ.element(i)) : Z.element(i);
+        Z.element(i).assign(z.add(fin.sub(fout)));
+        T.element(i).assign(max(T.element(i).sub(fout), 0).add(fin));   // what leaves takes soil first; what arrives is loose
+      });
+      return [slumpOut, slumpIn];
+    };
+    [this.k.slumpOut, this.k.slumpIn] = makeSlump(false);
+    [this.k.slumpOutApply, this.k.slumpInApply] = makeSlump(true);
 
     // 6. Creep. Each cell sends soil to every lower neighbour, D w (z_i - z_j) / dx^2 dt with
     // w = 4/6 (axis) or 1/6 (diagonal), which adds up to D times the 9-point Laplacian; no more
@@ -230,10 +243,14 @@ export class Erosion {
   setEnabled(on) {
     this.enabled = !!on;
     this.water.setCoupled(this.enabled ? {
-      afterFlux: { B: [this.k.transport], A: [this.k.transportA] }, afterDepth: [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
+      afterFlux: { B: [this.k.transport], A: [this.k.transportA] },
+      afterDepth: this.fusedApply ? [this.k.exchange, this.k.slumpOutApply, this.k.slumpInApply] : [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
       afterBatch: (waterSeconds) => this._afterBatch(waterSeconds),
     } : null);
   }
+  // The bed's change applied in the slumping kernels (true, the default) or in a kernel of its own
+  // (as before; check 64 compares the two, bit for bit).
+  setFusedApply(on) { this.fusedApply = !!on; if (this.enabled) this.setEnabled(true); }
   setMorphFactor(m) { this.u.morph.value = Math.min(C.MORPH_FACTOR_MAX, Math.max(1, m)); }
   get morphFactor() { return this.u.morph.value; }
   setAnnualRainfall(mm) { this.annualRainfallMm = Math.min(C.ANNUAL_RAINFALL_MAX_MM, Math.max(C.ANNUAL_RAINFALL_MIN_MM, mm)); }
