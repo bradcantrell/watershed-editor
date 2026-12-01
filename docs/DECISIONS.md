@@ -1102,6 +1102,7 @@ while building inside an approved step and reported afterwards.
     - **Balance:** closes to 7e-7 with the dam standing. After a blowout it closes to 2e-7, with all 863 m³ of the dam washed into the water.
     - **Floods toggle:** a 40 m³/s flood (3,927 W/m over the crest) leaves the dam standing with "floods breach dams" off, and blows it out with it on.
   - Check 73: the odds at each class are as set. Over 200,000 seeded years at 1600 W/m, blowouts come at 0.0674 a year (odds 0.0667) and breaches at 0.1004 (0.1). On real dams, the one at 2400 W/m blows out in year 1, the one at 900 W/m never goes, and the same seed tells the same story. An undo back before a dam leaves the ground and soil exactly as they were.
+- **Finding: beaver ponds fill slowly at the calibrated rates** (open item 33). At 0.26 cm per ground year, check 72's pond fills about 20 times slower than measured ponds (median 5.7 cm/yr). The cause is the supply, not the trap: the default storm's shear on a 1 % channel is at the critical shear, and sped up the dam keeps 46 % of what comes. Reported, not tuned (Claude (hub)).
 - **Not yet:**
   - No colonies: nothing builds, repairs or leaves on its own (part 3). Dams are built through the page's API.
   - Scene files keep a dam's ground but not its record (part 3 saves the colonies and dams).
