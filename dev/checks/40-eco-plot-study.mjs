@@ -5,13 +5,17 @@
 // tuned to pass:
 // - Runoff. Price, Jackson and Parker 2010 (J. Hydrology 383, fig. 6): forest soils' infiltration
 //   capacity exceeds the intensity of all but rare storms, pasture's is exceeded by common ones;
-//   Maetens et al. 2012 (Prog. Phys. Geogr. 36, 1,056 plots): runoff coefficients under
-//   (semi-)natural vegetation below 5 %, bare soil 5-10 % (annual means). Expected: forest under
-//   5 %, and forest < meadow < bare.
+//   Maetens et al. 2012 (Prog. Phys. Geogr. 36, Table 7, all data; annual plots in Europe and the
+//   Mediterranean): runoff coefficient mean / median forest 2.9 / 1.6 %, grassland 4.0 / 0.6 %, bare
+//   5.0 / 2.5 %; Dils 1953 (USDA FS SE Station Paper 24, p. 39), Coweeta watershed 3 in the Blue
+//   Ridge: storm runoff 2.66 % of the rain under forest, 4.50 % after clearing and farming. Annual
+//   figures, not per storm. Expected: forest under 5 %, and forest < meadow < bare.
 // - Soil loss, as the USLE cover factor C, the soil lost under a cover over that from bare
 //   fallow (Wischmeier and Smith 1978, Agriculture Handbook 537): undisturbed forest with full
 //   canopy and litter 0.0001-0.001 (table 11); pasture with 95-100 % grass cover 0.003, 80 %
-//   0.013 (table 10). Expected: forest / bare at most 0.001, meadow / bare 0.003-0.013 (with rain
+//   0.013 (table 10). For scale, Dils 1953 (Table 1, p. 25) measured 0.17 t/ha/yr under forest and
+//   2.17 after clearing and farming at Coweeta, and Maetens et al. 2012 forest 0.7 / 0.1 t/ha/yr
+//   (mean / median) against bare 12.8 / 5.7. Expected: forest / bare at most 0.001, meadow / bare 0.003-0.013 (with rain
 //   splash, decision 70; before it, a meadow whose flows stayed under its critical shear lost nothing).
 // Also: the water and sediment balances close with the plants acting.
 export const name = 'plants: forest, meadow and bare plots against plot studies';
@@ -68,7 +72,7 @@ export async function run(page) {
     if (!(cM >= 0.003 && cM <= 0.013)) fail(`meadow / bare soil loss ${cM.toExponential(2)}; USLE C for pasture with 80-100 % grass cover is 0.003-0.013`);
     const pct = (v) => `${(v * 100).toFixed(1)} %`;
     return {
-      runoffCoefficient: `forest ${pct(F.rc)}, meadow ${pct(Me.rc)}, bare ${pct(B.rc)} (Maetens et al. 2012: natural vegetation < 5 %, bare 5-10 % as annual means; Price et al. 2010: forest infiltration above all but rare storms, pasture's exceeded by common ones)`,
+      runoffCoefficient: `forest ${pct(F.rc)}, meadow ${pct(Me.rc)}, bare ${pct(B.rc)} (annual plot means: Maetens et al. 2012 forest 2.9 %, grassland 4.0 %, bare 5.0 %; Dils 1953, Coweeta: forest 2.66 %, cleared 4.50 % of storm rain; Price et al. 2010: forest infiltration above all but rare storms, pasture's exceeded by common ones)`,
       soilLostM3: `forest ${F.lossM3.toFixed(2)}, meadow ${Me.lossM3.toFixed(2)}, bare ${B.lossM3.toFixed(1)}`,
       coverFactor: `forest / bare ${cF.toExponential(2)} (USLE 0.0001-0.001), meadow / bare ${cM.toExponential(2)} (USLE 0.003-0.013)`,
       balances: `water ${Math.max(...Object.values(res).map((r) => Math.abs(r.waterResidual))).toExponential(1)}, sediment ${Math.max(...Object.values(res).map((r) => Math.abs(r.sedResidual))).toExponential(1)} (largest residuals)`,

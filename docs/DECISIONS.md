@@ -607,7 +607,7 @@ while building inside an approved step and reported afterwards.
 - **Decision:** raindrops detach soil as in the revised Morgan-Morgan-Finney model (Morgan 2001, Catena 44): F = K KE exp(-0.05 h) (1 - GC).
   - The drops' energy per mm of rain is 11.9 + 8.7 log10 I in the open (Wischmeier and Smith 1978, I up to 76 mm/h), and 15.8 sqrt(PH) - 5.87 as drip under a canopy PH metres tall (Brandt 1990). The canopy share CC of the rain arrives as drip.
   - h is the water depth in mm. GC is the ground's cover of litter and stems.
-  - K = 0.7 g/J, a loam within the revised MMF's guide range of about 0.1 (clay) to 1.2 (sand). That range is recalled, not checked against the paper (open item 14).
+  - K = 0.7 g/J, a loam within the revised MMF's guide range, "0.05 for clay to 1.2 for sand" (Sterk 2021, Int. Soil Water Conserv. Res. 9(3), p. 320-321, giving Morgan's values; confirmed 2026-12-01, the recalled 0.1 for clay corrected). The per-texture table is still unread (open item 14), so 0.7 for a loam stays chosen.
   - Loose soil is 1300 kg/m^3 (chosen).
   - Per community (CC, PH, GC), chosen with the USLE's descriptions: cove 0.95, 25 m, 0.98; oak-pine 0.9, 20 m, 0.97; meadow 0.8, 0.5 m, 0.9; riparian 0.9, 15 m, 0.95; wetland 0.8, 1.5 m, 0.9; bare 0, 0, 0.
   - The plants' effects kernel writes each cell's exposure as cover-weighted means. A splash kernel runs once per batch of water steps, puts the soil knocked loose into the water where water stands over the ground, and takes it from the soil and the bed (times the morphology factor). The existing transport and deposition then carry it or drop it.
@@ -875,6 +875,7 @@ while building inside an approved step and reported afterwards.
   1. The recession's scale is 2-3× too short-memoried. The model's m from 1/q is 2.7 and 3.5 mm, against the gauges' 5.9 and 10.4 mm. The gauges differ by 1.8× in m; the model's two basins differ by 1.3×. The model gets the shape (b) but not the scale.
   2. BFI is high for both forms. With alpha = k, the power law is 0.10 over and the exponential 0.05 over. The comparison rests on alpha = k, each record's own recession, so it is consistent between model and gauge; with 0.98 the gap is bigger and the forms swap order. The likely cause is the gentle, regular design storms, so BFI does not discriminate between the forms here.
   3. The wetted network contracts too fast. The model's beta is 0.43-0.57, against 0.04-0.08 published for the Blue Ridge at Coweeta (Jensen 2018, PhD dissertation, Virginia Tech, table 4; the study of Jensen, McGuire and Prince 2017; the range over all their regions is 0.04-0.71). Caveats: those catchments are 12-40 ha against 5-29 km² here, and the model counts depth over 1 cm where they mapped visible surface water.
+     - Godsey and Kirchner 2014 (Hydrological Processes 28(23), abstract): flowing-network exponents "averaging 0.27 ± 0.04 (range: 0.18-0.40)" over four California and Sierra catchments. The paper's figure panels (re-posted on HydroShare, resource ad933d66) give Sagehen 0.31, Providence 0.40, Bull Creek 0.18 and Caspar 0.31. Added 2026-12-01. The model's 0.43-0.57 is above both these and Jensen's.
   - A follow-up to test 1 and 2 properly, driven by the real daily rainfall, is open item 31.
 - **The plants' wetness:**
   - k.env reads the deficit. The wetness index it implies is ln(T(d) / R) = n ln(1 - d / mp) + ln(T0 / R) for the power law, or -d / m + ln(T0 / R) for the exponential (`Subsurface.impliedIndex`). It goes through the same range as before (`ECO_TWI_RANGE`) and the same blend with the bucket.
@@ -1107,3 +1108,23 @@ while building inside an approved step and reported afterwards.
   - An undo after a blowout brings the dam's shape back as plain ground.
 - **Who:** Claude (hub) asked (stage 3 part 2); Claude (build).
 - **Revisit:** `model/beaver.js` (dams); `BEAVER_*` part 2 in `model/constants.js`; `beaverAfterWater` in `main.js`; checks 71-73.
+
+### 90. Recalled values checked against the sources found (open item 14)
+- **Date:** 2026-12-01
+- **Decision:** the values item 14 listed as recalled are replaced or marked confirmed, from open copies that Claude (hub) found and checked (kept on vlmars, outside the repository). Nothing in the model changes value except one comment's range.
+  - **Manning's n, Chow 1959 table 5-6**, as reproduced verbatim in the HEC-RAS 5.0 Hydraulic Reference Manual (Table 3-1, p. 3-14). Normal values, with min and max:
+    - The floodplain rows `ECO_N_DEEP` uses are all confirmed: heavy timber with flow below branches 0.100 (0.080-0.120); high grass 0.035 (0.030-0.050); medium to dense brush in summer 0.100 (0.070-0.160); light brush and trees in summer 0.060 (0.040-0.080).
+    - The channel's 0.035 (`MANNING_N_S_PER_M_1_3`) is the normal value of natural main channels "clean, straight ... but more stones and weeds" (A.1.b). It is inside mountain streams with gravels, cobbles and few boulders (A.3.a: 0.030 / 0.040 / 0.050); with large boulders it is 0.040 / 0.050 / 0.070.
+    - It stays 0.035: the erosion rates were calibrated with it (part 4 B3). 0.040, A.3.a's normal, is recorded as the mountain-stream option.
+  - **Rain splash, the revised MMF:**
+    - The drip energy [(15.80 PH^0.5) - 5.875] and the open-rain energy 11.87 + 8.73 log10 I are confirmed (Sterk 2021, Int. Soil Water Conserv. Res. 9(3), p. 320, eq. 5 and Table 1). The model rounds them to 15.8, 5.87, 11.9 and 8.7.
+    - K's range is corrected to "0.05 for clay to 1.2 for sand" (same, p. 320-321; it was recalled as 0.1 to 1.2).
+    - Morgan's per-texture table was not found. Two theses that cite it disagree (Saavedra 2005, Vigiak 2005), so 0.7 for a loam stays chosen.
+  - **Plot studies, for check 40's commentary.** Its bounds are unchanged: forest under 5 % sits above the all-data forest mean of 2.9 %.
+    - Maetens et al. 2012, Progress in Physical Geography 36(5), Table 7, "all data" (author version), annual plots in Europe and the Mediterranean. Runoff coefficient mean / median %: forest 2.9 / 1.6, shrubland 4.4 / 1.1, grassland 4.0 / 0.6, bare 5.0 / 2.5, cropland 8.0 / 3.2. Soil loss mean / median t/ha/yr: forest 0.7 / 0.1, grassland 0.7 / 0.1, bare 12.8 / 5.7, cropland 6.5 / 1.3.
+    - Dils 1953 (USDA FS Southeastern Forest Experiment Station, Station Paper 24), Coweeta watershed 3, Blue Ridge, before and after clearing and mountain farming: soil loss 153.7 against 1,933 lb/acre/yr (Table 1, p. 25), about 0.17 against 2.17 t/ha/yr; storm runoff 2.66 % against 4.50 % of precipitation (p. 39). An eastern forest-against-cleared reference; it is cleared farmland, not a bare plot.
+    - These are annual plot data, not per-storm targets.
+  - **The wetted network:** Godsey and Kirchner 2014 is added to decision 82's finding 3.
+- **Not found** (open item 14): Hornberger et al. 1985 and Scanlon et al. 2000 (the TOPMODEL parameters, so `SUB_TD_S_PER_M` stays PENDING SOURCE); Morgan's per-texture K table; the full text of Godsey and Kirchner 2014; and the beaver sources, items 8-12.
+- **Who:** Claude (hub) found and checked the sources (open-access search); Claude (build).
+- **Revisit:** `MANNING_N_S_PER_M_1_3`, `ECO_N_DEEP`, `SPLASH_*` in `model/constants.js`; check 40; decisions 70, 82; open item 14.

@@ -55,7 +55,7 @@ export const GRAVITY_M_PER_S2 = 9.81;              // m/s^2; standard gravity
 export const WATER_DT_S = 0.25;                    // s; chosen. Bates et al. 2010 stability, dt < 0.7 dx / sqrt(g h), holds for h up to ~80 m at 10 m cells
 export const WATER_STEPS_PER_FRAME = 16;           // count; chosen default (4 s of water per frame, 240x real time at 60 frames/s)
 export const WATER_MAX_STEPS_PER_FRAME = 64;       // count; chosen
-export const MANNING_N_S_PER_M_1_3 = 0.035;        // s/m^(1/3); natural stream with some stones and weeds (Chow 1959, Open-Channel Hydraulics, table 5-6)
+export const MANNING_N_S_PER_M_1_3 = 0.035;        // s/m^(1/3); Chow 1959, Open-Channel Hydraulics, table 5-6 (as reproduced in the HEC-RAS 5.0 Hydraulic Reference Manual, Table 3-1, p. 3-14): natural main channel "clean, straight, full, no rifts or deep pools ... but more stones and weeds" (A.1.b), normal 0.035; inside the range of mountain streams with "gravels, cobbles, and few boulders" (A.3.a, 0.030 / 0.040 / 0.050). Kept at 0.035 because the erosion rates were calibrated with it (part 4 B3); 0.040, A.3.a's normal, is the mountain-stream option
 export const SURFACE_SHEET_DEPTH_M = 0.03;         // m; below about this depth flow is sheet flow among litter and stems, with the sheet-flow Manning's n (TR-55 limits sheet flow to shallow depths, about 3 cm); deeper, n fades to the deeper-flow value; chosen
 // Weight of a pipe's own old flow against the same pipe in its two neighbours along the flow
 // (de Almeida, Bates, Freer and Souvignet 2012, Water Resources Research 48, W05528; they used
@@ -272,14 +272,16 @@ export const ECO_START_SINCE_YR = 100;           // yr since disturbance on a ne
 // value is the cover-weighted mean (the rest of the cell is bare).
 export const ECO_KSAT_MM_PER_H = [63, 63, 8, 63, 6.8, 6.8];   // mm/h, field-saturated hydraulic conductivity of the top 25 cm: forest 63 and pasture 8 (geometric means, 30 sites each, southern Blue Ridge; Price, Jackson and Parker 2010, J. Hydrology 383, table 5); riparian as forest, chosen; wetland and bare ground the soil matrix's 6.8 (Rawls et al. 1982, as stage 1; Price et al.'s compacted lawns, 7)
 export const ECO_N_SHEET = [0.80, 0.40, 0.24, 0.80, 0.24, 0.05];   // Manning's n for sheet flow (USDA NRCS TR-55, 1986, table 3-1): woods with dense underbrush 0.80 (cove, riparian), light underbrush 0.40 (oak-pine), dense grasses 0.24 (meadow; wetland sedges, chosen), fallow without residue 0.05 (bare)
-export const ECO_N_DEEP = [0.10, 0.10, 0.035, 0.10, 0.06, 0.035];  // Manning's n once flow is deeper than the litter (Chow 1959, Open-Channel Hydraulics, table 5-6, floodplains, normal values): heavy stand of timber 0.100 (forests), high grass 0.035 (meadow), medium to dense brush in summer 0.100 (riparian), light brush and trees in summer 0.060 (wetland, chosen), bare as stage 1's 0.035
+export const ECO_N_DEEP = [0.10, 0.10, 0.035, 0.10, 0.06, 0.035];  // Manning's n once flow is deeper than the litter (Chow 1959, Open-Channel Hydraulics, table 5-6, floodplains, normal values, confirmed against the HEC-RAS 5.0 Hydraulic Reference Manual's reproduction, Table 3-1, p. 3-14): heavy stand of timber, flow below branches, 0.100 (forests; range 0.080-0.120); high grass 0.035 (meadow; 0.030-0.050); medium to dense brush in summer 0.100 (riparian; 0.070-0.160); light brush and trees in summer 0.060 (wetland, the row chosen; 0.040-0.080); bare as stage 1's 0.035
 // Rain splash (decision 70, open item 8), as the revised Morgan-Morgan-Finney model (Morgan 2001,
 // Catena 44, 305-322): detachment F = K x KE x exp(-0.05 h) x (1 - GC), with KE the energy of the rain
 // reaching the ground, h the water depth (mm) and GC the ground's cover (litter, stems, stones).
 // KE per mm of rain: open rain 11.9 + 8.7 log10(I) J/m^2/mm (Wischmeier and Smith 1978, I in mm/h,
-// at most 76 mm/h); drip from leaves 15.8 sqrt(PH) - 5.87 J/m^2/mm for plants PH metres tall (Brandt
-// 1990, as used in the revised MMF). The share CC of the rain under the canopy arrives as drip.
-export const SPLASH_K_G_PER_J = 0.7;                // g of soil per J of rain energy, a loam; the revised MMF's guide values run from about 0.1 (clay) to about 1.2 (sand) (Morgan 2001, as recalled: to verify against the paper, open item 14)
+// at most 76 mm/h; the revised MMF's table gives 11.87 + 8.73 log10 I, confirmed in Sterk 2021, Table 1,
+// eq. 4a); drip from leaves 15.8 sqrt(PH) - 5.87 J/m^2/mm for plants PH metres tall (Brandt 1990, as used in
+// the revised MMF: "KE(LD) = [(15.80 PH^0.5) - 5.875] LD", confirmed in Sterk 2021, Int. Soil Water Conserv.
+// Res. 9(3), p. 320, eq. 5). The share CC of the rain under the canopy arrives as drip.
+export const SPLASH_K_G_PER_J = 0.7;                // g of soil per J of rain energy, a loam, chosen within the range: "K values vary from 0.05 for clay to 1.2 for sand" (Sterk 2021, Int. Soil Water Conserv. Res. 9(3), p. 320-321, giving Morgan's values). The per-texture table is still unread (open item 14): two theses citing it disagree
 export const SPLASH_KE_A = 11.9, SPLASH_KE_B = 8.7; // J/m^2/mm; Wischmeier and Smith 1978, metric form
 export const SPLASH_KE_MAX_I_MM_PER_H = 76;         // mm/h; above this the drops' energy no longer rises (Wischmeier and Smith 1978)
 export const SPLASH_WATER_DECAY_PER_MM = 0.05;      // per mm of water over the ground (Morgan 2001)
