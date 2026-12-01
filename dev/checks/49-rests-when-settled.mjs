@@ -66,7 +66,7 @@ export async function run(page) {
   const bf = await page.evaluate(() => { const w = window.watershed; return { by: w.state.sim.restedBy, seeping: w.state.readout?.seeping, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, time: w.water.time }; });
   await page.evaluate(() => { const w = window.watershed; w.pause(); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
   // (On the generated hills the water from the ground first fills the filled flats and the stream beds, so little may reach the edges before the change slows enough to rest.)
-  if (!(bf.seeping > 0)) throw new Error(`base flow only: nothing seeped up from the ground (${bf.seeping} m3/s) before rest`);
+  if (!(bf.seeping > 0)) throw new Error(`base flow only: nothing seeped up from the ground (${bf.seeping} m3/s) before rest (rested by "${bf.by}" after ${(baseflowMs / 1000).toFixed(1)} s, ${((bf.time - t2) / 3600).toFixed(2)} h of water time)`);
   // Resting by 'receding' (the water on the land changing slowly) or 'still' (the seeped water hardly moving) are both settled; 'dry' would mean nothing came up.
   if (bf.by !== 'receding' && bf.by !== 'still') throw new Error(`base flow only: rested by "${bf.by}", expected "receding" or "still"`);
   const baseflow = `rested after ${(baseflowMs / 1000).toFixed(0)} s (${((bf.time - t2) / 3600).toFixed(1)} h of water time), ${bf.seeping.toFixed(2)} m3/s seeping out, ${bf.out.toFixed(2)} m3/s out at the edges, ${Math.round(bf.stored)} m3 on the land`;

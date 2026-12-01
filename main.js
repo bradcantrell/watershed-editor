@@ -58,9 +58,11 @@ const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
 const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
-const FULL_SLOW_MS = 18;                 // ms between frames (under 55 frames/s: a 60 Hz display's frames being missed) above which full power cuts water steps, so a grid too big for the frame budget holds the display's rate; chosen (decision 69, open item 15)
-const FULL_OK_MS = 17.5;                 // ms between frames under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
+const FULL_WINDOW_MS = 2000;             // ms of frames full power's governor averages over (decision 84); chosen: a stray slow frame, about one a second, adds 0.2 ms to the mean, a grid over budget 1 ms or more
+const FULL_SLOW_MS = 18;                 // ms, the mean interval between frames over FULL_WINDOW_MS above which full power cuts water steps (under 55 frames/s: a grid too big for the frame budget); chosen (decisions 69, 84)
+const FULL_OK_MS = 17.5;                 // ms, the mean interval under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
 const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
+const FULL_CEILING_MS = 30000;           // ms a step count that ran slow just after it was given back is not tried again; chosen (decision 84)
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
 const DRAWER_SLIDE_MS = 300;             // ms; the drawer's 0.25 s slide (style.css) and a little more, before the guide measures it
 const FIRST_RAIN_MS = 10000;             // ms; the first rain on a landscape, in balanced or saver, runs more water steps for this long; chosen (the hub: the first 10 s should look wet)
@@ -77,7 +79,7 @@ async function start() {
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
-    power: 'full', stepsCap: null, fullOk: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
+    power: 'full', stepsCap: null, fullOk: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
   let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
@@ -259,7 +261,7 @@ async function start() {
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
-    state.stepsCap = null;   // and the governor starts again from its full steps
+    state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     wakeSim();
   }
@@ -788,12 +790,12 @@ async function start() {
   }
   // Balanced and saver: cut the water steps per frame while frames take longer than GOVERNOR_FPS
   // allows, and give them back when there is room.
-  // Full power: only when frames are being missed (FULL_SLOW_MS), so only a grid too big for the
+  // Full power: only when frames are being missed (FULL_SLOW_MS over FULL_WINDOW_MS), so only a grid too big for the
   // frame budget (2048 on this workstation) runs fewer steps; a step comes back after a few seconds
   // at the display's rate. (The display's refresh caps the frame interval from below, so it cannot
   // say how much room there is; the GPU's timestamps per frame are not reliable enough to use.)
   function governor() {
-    if (performance.now() < (state.governFrom ?? 0)) return;
+    if (performance.now() < (state.governFrom ?? 0)) { state.window = []; return; }
     const P = POWER_MODES[state.power];
     const want = stepsWanted(), cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
     if (P.governor) {
@@ -802,8 +804,24 @@ async function start() {
       else if (state.frameMs < target * 0.8 && state.stepsCap !== null) state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1;
       return;
     }
-    if (state.frameMs > FULL_SLOW_MS && cur > 1) { state.stepsCap = Math.max(1, Math.floor(cur * 0.75)); state.fullOk = 0; }
-    else if (state.stepsCap !== null && state.frameMs < FULL_OK_MS && ++state.fullOk >= FULL_RESTORE_READOUTS) { state.fullOk = 0; state.stepsCap = state.stepsCap + 1 >= want ? null : state.stepsCap + 1; }
+    // Full power reads the mean interval over the last FULL_WINDOW_MS (decision 84), not a running
+    // mean of about 20 frames: the display paces the frames, so the mean sits just above its
+    // interval, and two stray slow frames close together pushed that over the threshold.
+    const now = performance.now(), win = state.window;
+    while (win.length && win[0][0] < now - FULL_WINDOW_MS) win.shift();
+    if (!win.length || now - win[0][0] < FULL_WINDOW_MS * 0.75) return;   // too little since the last change to judge
+    const mean = win.reduce((a, f) => a + f[1], 0) / win.length;
+    if (mean > FULL_SLOW_MS && cur > 1) {
+      // Missing frames just after a step was given back: back one, and leave that count alone a while.
+      if (state.restoredTo === cur) { state.stepsCap = cur - 1; state.ceiling = cur; state.ceilingUntil = now + FULL_CEILING_MS; }
+      else state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
+      state.fullOk = 0; state.restoredTo = null; state.window = [];   // the next reading at the new step count
+    } else if (state.stepsCap !== null && mean < FULL_OK_MS && ++state.fullOk >= FULL_RESTORE_READOUTS) {
+      state.fullOk = 0;
+      const next = state.stepsCap + 1;
+      if (state.ceiling !== null && now < state.ceilingUntil && next >= state.ceiling) return;
+      state.stepsCap = next >= want ? null : next; state.restoredTo = next; state.window = [];
+    }
   }
   function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
   function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
@@ -837,7 +855,7 @@ async function start() {
     // Drawn trees and grass: off on phones (unless full power) and in saver, unless chosen (decision 72).
     view.plantsDrawn = state.treesChoice ?? (P.trees && !(state.device.compact && state.power !== 'full'));
     document.querySelector('[data-action="trees"]')?.classList.toggle('tg-on', view.plantsDrawn !== false);
-    state.stepsCap = null;   // each mode starts with the steps it asks for; the governor trims from there
+    state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // each mode starts with the steps it asks for; the governor trims from there
     sidebar.show('power', state.power);
     if (state.gridCap < C.DEFAULT_GRID_SIZE && sidebar.param('grid') > state.gridCap) sidebar.setParam('grid', SMALL_GRID, false);   // say what the hills button will make
     activity.wake();
@@ -951,7 +969,7 @@ async function start() {
     let dt = (now - state.last) / 1000;
     state.last = now;
     if (dt > 0.25) dt = 1 / 60;   // after a rest: one frame's step, and the frame time not averaged
-    else state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05;
+    else { state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05; state.window.push([now, dt * 1000]); if (state.window.length > 600) state.window.shift(); }
     if (state.running) {
       const awake = simAwake();
       if (awake || pointer.stroking) frame(dt);   // a stroke uses its tool even with the water paused
@@ -968,9 +986,11 @@ async function start() {
         const startedAt = performance.now();
         Promise.all([water.readout(), subsurface.readout()]).then(([r, u]) => {
           // Water coming out of the ground (return flow and base flow), as a rate between readouts.
-          const p = state.underReadout;
+          // A readout under way when the ground was reset or started again is dropped, so the rate
+          // always spans one run of the ground's clock.
+          const p = state.underReadout?.start === u.start ? state.underReadout : null;
           r.seeping = p && u.time > p.time && u.returned >= p.returned ? (u.returned - p.returned) / (u.time - p.time) : (p ? state.readout?.seeping ?? 0 : 0);
-          state.underReadout = u;
+          if (!u.stale) state.underReadout = u;
           r.startedAt = startedAt; state.readout = r; settleTest(r); governor();
         }).finally(() => { state.readoutBusy = false; });
         // GPU time: the queries hold the total since the last resolve, so divide by the frames since.

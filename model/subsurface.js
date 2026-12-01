@@ -55,6 +55,7 @@ export class Subsurface {
       form: uniform(C.SUB_FORM), m: uniform(C.SUB_M_M), n: uniform(C.SUB_POWER_N), mp: uniform(C.SUB_POWER_MAX_DEFICIT_M),
     };
     this.time = 0;
+    this.starts = 0;   // resets and steady starts so far (readout)
     this._build();
     this.reset();
   }
@@ -238,15 +239,18 @@ export class Subsurface {
     }
     this._steadyR.value = rechargeMPerS;
     this.renderer.compute([this.k.steady, this.k.clearLedger]);
-    this.time = 0; this.waiting = 0; this.phase = 0;
+    this.time = 0; this.waiting = 0; this.phase = 0; this.starts++;
   }
   // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
-  // through the edges and recharged, since the last reset.
+  // through the edges and recharged, since the last reset. `start` counts the resets and steady
+  // starts, and `time` is taken when the readout is asked for, so a readout that was under way
+  // across a reset can be told apart (main.js's seeping rate).
   async readout() {
+    const time = this.time, start = this.starts;
     this.renderer.compute(this.k.sums);
     const a = await this._read(this.sums), A = this.terrain.cellSize ** 2, s = [0, 0, 0, 0];
     for (let k = 0; k < a.length; k += 4) for (let c = 0; c < 4; c++) s[c] += a[k + c];
-    return { time: this.time, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
+    return { time, start, stale: start !== this.starts, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
   }
   async readPending() { return this._read(this.pend); }
   // The transmissivity's form and parameters (part 3): { form: 'exponential' | 'power', m, n, mp }.
@@ -262,7 +266,7 @@ export class Subsurface {
   // Leakage to deeper rock (mm/day).
   setLeak(mmPerDay = C.SUB_LEAK_MM_PER_DAY) { this.u.leak.value = Math.max(0, mmPerDay) * 1e-3 / 86400; }
   // Every cell's deficit set to `deficit` (m), the ledger cleared.
-  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; }
+  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; }
   clearLedger() { this.renderer.compute(this.k.clearLedger); }
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');

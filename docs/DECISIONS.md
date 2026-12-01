@@ -948,3 +948,25 @@ while building inside an approved step and reported afterwards.
 - **Checks:** 64 now also runs the storm with the bed's change applied on its own and in the slumping kernels: 0 cells differ in depth, speed, flows, sediment, bed and soil (29,449 cells of bed changed). The blocked order was checked the same way, as a hash of the storm's six fields under row order and blocks: identical.
 - **Who:** Claude (hub) asked (item 29: the fold, then a tiled flux kernel); Claude (build).
 - **Revisit:** `model/cells.js` (`BLOCK_X`); `makeSlump`, `setFusedApply` in `model/erosion.js`; `perCell` in `model/water.js`, `model/erosion.js`; checks 59, 64.
+
+### 84. Full power's governor reads 2 s of frames (amends decisions 69, 76)
+- **Date:** 2026-11-30
+- **Decision:** full power's step governor now judges the mean interval between frames over the last 2 s (`FULL_WINDOW_MS`), with at least 1.5 s of frames since its last change. It no longer uses the running mean of about 20 frames that the readout shows.
+  - It cuts a quarter of the steps when that mean is over 18 ms (`FULL_SLOW_MS`). It gives a step back after 3 s under 17.5 ms.
+  - A step count that runs slow just after it was given back is stepped down by one and not tried again for 30 s (`FULL_CEILING_MS`), so it does not hunt.
+- **Why:** Claude (hub) asked for a check that the governor still trims as intended after the water under the ground was added.
+  - It did not. Check 59 failed about one run in three: once in the full suite (1024 cut to 12 steps at 2.7 ms of work a frame), and once on its own (2048 cut to 6 steps).
+  - Measured over 8 s of rain:
+    - Headless Chromium paces frames at 17.2 ms (median).
+    - About one frame a second is a stray 21-33 ms, at 1024 as at 2048 on 12 steps.
+    - At 2048 on 16 steps (18 ms of work), 5 % of frames are doubled (35 ms), and the median stays at 17.6 ms.
+  - So the running mean sat 0.4 ms under its threshold, and two stray frames close together tipped it. The mean over 2 s separates the two cases: stray frames add about 0.2 ms, and a grid over budget about 1 ms.
+  - Two signals were tried and dropped:
+    - The median interval stays under the display's interval even when over budget (the GPU queues frames and catches up).
+    - Counting missed frames (over 25 ms) does not fire, because headless frames stretch rather than drop.
+- **Result (check 59, 5 runs on its own):** 1024 keeps 16 of 16 steps every time (3.1-3.3 ms a frame, 57-58 frames/s). 2048 settles at 12 of 16 every time (14.6 ms a frame, 57-58 frames/s). Before, 2048 landed anywhere from 6 to 13.
+- **Also:**
+  - The water-under-the-ground readout tells when it straddled a reset (`start`, `stale`). main.js's seeping rate drops such a readout, so the rate always spans one run of the ground's clock.
+  - Check 49's base-flow failure now says how and when the page rested. It failed once in a full suite with "nothing seeped up" and passed 8 times in 8 on its own.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `governor`, `loop`, `FULL_*` in `main.js`; `readout` in `model/subsurface.js`; checks 49, 59.
