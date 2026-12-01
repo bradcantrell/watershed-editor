@@ -392,6 +392,7 @@ export class Water {
 
   // Small readout for the screen: discharge by edge (m^3/s), stored water and ledger totals (m^3).
   async readout() {
+    const time = this.time;   // the water time of the sums below (steps after this call are not in them)
     this.renderer.compute([this.cur ? this.k.gaugeB : this.k.gaugeA, this.k.sums]);
     const [g, sd, sl] = await Promise.all([this._read(this.gauge), this._read(this.sumDepth), this._read(this.sumLedger)]);
     const P = C.GAUGE_PARTS, area = this.terrain.cellSize ** 2;
@@ -400,7 +401,7 @@ export class Water {
     const led = [0, 0, 0, 0];
     for (let k = 0; k < sl.length; k += 4) for (let c = 0; c < 4; c++) led[c] += sl[k + c];
     return {
-      time: this.time,
+      time,
       discharge: { west: edges[0], east: edges[1], north: edges[2], south: edges[3], total: edges[0] + edges[1] + edges[2] + edges[3] },
       stored: stored * area, rainIn: led[0] * area, infiltrated: led[1] * area, evaporated: led[2] * area, out: led[3] * area,
     };

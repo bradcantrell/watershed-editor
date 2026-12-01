@@ -53,8 +53,10 @@ const SETTLED_DEPTH_M = 0.001;           // m; thinner films are ignored for the
 const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_MS apart) that must pass before the speed test; chosen
 // ... or the water is only receding: after rain, Doyles River still sends out about 1 m^3/s for
 // hours of water time (minutes on screen), so the page also rests once the water on the map changes
-// by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
-const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
+// by less than RECEDING_SHARE_PER_WATER_S each second of water time, for RECEDING_READOUTS. It is
+// measured in water time, not on screen, so it does not depend on the frame rate or the steps a
+// frame (check 49 failed under a busy GPU when it was per second on screen).
+const RECEDING_SHARE_PER_WATER_S = 0.005 / 240;   // share of the stored water per second of water time: the earlier 0.005 a second on screen at the default 4 s of water a frame and 60 frames/s (by half in about 9 hours of water time); chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
 const BEAVER_FLOOD_LOOK_MS = 1000;       // ms between looks at the storm's power over the dams ("floods breach dams" on); chosen
 // What "release beavers" says (stage 3 part 4), by the model's reason.
@@ -834,7 +836,7 @@ async function start() {
   }
   function rest() { state.sim.asleep = true; state.sim.restedAt = performance.now(); hud(); }
   // After each readout: settled when it is quiet (no rain, springs, stroke or recording) and either
-  // the stored water is only receding (RECEDING_SHARE_PER_S), or almost nothing leaves the map and
+  // the stored water is only receding (RECEDING_SHARE_PER_WATER_S, in water time), or almost nothing leaves the map and
   // (one readback) no water deeper than a film moves faster than SETTLED_SPEED. A failed speed test
   // doubles the readouts before the next one.
   function settleTest(r) {
@@ -845,12 +847,14 @@ async function start() {
     // Receding: the stored water changes slowly.
     const prev = s.prev; s.prev = r;
     if (prev && r.stored > 0) {
-      const share = Math.abs(r.stored - prev.stored) / r.stored / Math.max((r.startedAt - prev.startedAt) / 1000, 1e-3);
+      const dt = r.time - prev.time;
+      if (!(dt > 0)) return;   // no water time passed between the readouts: nothing to judge
+      const share = Math.abs(r.stored - prev.stored) / r.stored / dt;
       s.lastShare = share;
-      s.receding = share < RECEDING_SHARE_PER_S ? (s.receding ?? 0) + 1 : 0;
+      s.receding = share < RECEDING_SHARE_PER_WATER_S ? (s.receding ?? 0) + 1 : 0;
       if (s.receding >= RECEDING_READOUTS) { s.restedBy = 'receding'; rest(); return; }
       // Still filling (water seeping up from the ground into dry streams and hollows): not settled.
-      if (r.stored > prev.stored && share >= RECEDING_SHARE_PER_S) { s.passes = 0; return; }
+      if (r.stored > prev.stored && share >= RECEDING_SHARE_PER_WATER_S) { s.passes = 0; return; }
     }
     if (r.discharge.total >= SETTLED_OUTFLOW_M3_PER_S) { s.passes = 0; return; }
     if (++s.passes < s.need) return;

@@ -10,7 +10,8 @@ export const name = 'the page rests when settled and wakes on input';
 
 const QUIET_MS = 2000;   // ms the settled page must stay silent; the hub's limit
 const SETTLE_LIMIT_MS = 6000;   // ms allowed to reach rest; chosen (two readouts and a speed test)
-const BASEFLOW_LIMIT_MS = 180000;   // ms allowed to reach rest on base flow alone; chosen (the streams fill from nothing over hours of water time)
+const BASEFLOW_LIMIT_WATER_S = 16 * 3600;   // s of water time allowed to reach rest on base flow alone; chosen (the streams fill from nothing over hours of water time; it rested after 7.5-9.2 h in runs at 16 and 8 water steps a frame). In water time, so a busy GPU's slower frames do not fail it
+const BASEFLOW_CAP_MS = 600000;   // ms on screen, a backstop so a page that never steps cannot hang the run; chosen
 const STILL_DEFICIT_M = 1;      // m: the ground far below saturation, so nothing seeps out; chosen
 
 export async function run(page) {
@@ -23,12 +24,13 @@ export async function run(page) {
     const r = w.renderer.domElement.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }, { STILL_DEFICIT_M });
-  const waitRest = async (what, limit = SETTLE_LIMIT_MS) => {
-    const t0 = Date.now();
+  const waitRest = async (what, limit = SETTLE_LIMIT_MS, waterLimit = Infinity) => {
+    const t0 = Date.now(), w0 = await page.evaluate(() => window.watershed.water.time);
     while (!(await page.evaluate(() => window.watershed.activity.resting && window.watershed.state.sim.asleep))) {
-      if (Date.now() - t0 > limit) {
-        const s = await page.evaluate(() => { const w = window.watershed; return { resting: w.activity.resting, hidden: w.activity.hidden, offscreen: w.activity.offscreen, background: w.activity.background, ticks: w.activity.ticks, asleep: w.state.sim.asleep, passes: w.state.sim.passes, need: w.state.sim.need, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, speed: w.state.sim.lastSpeed }; });
-        throw new Error(`${what}: not resting after ${limit / 1000} s (${JSON.stringify(s)})`);
+      const wt = await page.evaluate(() => window.watershed.water.time) - w0;
+      if (Date.now() - t0 > limit || wt > waterLimit) {
+        const s = await page.evaluate(() => { const w = window.watershed; return { resting: w.activity.resting, hidden: w.activity.hidden, offscreen: w.activity.offscreen, background: w.activity.background, ticks: w.activity.ticks, asleep: w.state.sim.asleep, passes: w.state.sim.passes, need: w.state.sim.need, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, speed: w.state.sim.lastSpeed, sharePerWaterS: w.state.sim.lastShare, waterTime: w.water.time }; });
+        throw new Error(`${what}: not resting after ${((Date.now() - t0) / 1000).toFixed(0)} s on screen, ${(wt / 3600).toFixed(1)} h of water time (${JSON.stringify(s)})`);
       }
       await page.waitForTimeout(100);
     }
@@ -62,7 +64,7 @@ export async function run(page) {
   const settleDrainedMs = await waitRest('drained');
   // Base flow only: the ground at its steady state, no rain, no water on the land to start.
   const t2 = await page.evaluate(() => { const w = window.watershed; w.subsurface.startSteady(w.ecology.env); w.state.underReadout = null; w.water.reset(); w.wakeSim(); return w.water.time; });
-  const baseflowMs = await waitRest('base flow only', BASEFLOW_LIMIT_MS);
+  const baseflowMs = await waitRest('base flow only', BASEFLOW_CAP_MS, BASEFLOW_LIMIT_WATER_S);
   const bf = await page.evaluate(() => { const w = window.watershed; return { by: w.state.sim.restedBy, seeping: w.state.readout?.seeping, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, time: w.water.time }; });
   await page.evaluate(() => { const w = window.watershed; w.pause(); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
   // (On the generated hills the water from the ground first fills the filled flats and the stream beds, so little may reach the edges before the change slows enough to rest.)

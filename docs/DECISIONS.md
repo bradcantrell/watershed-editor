@@ -808,7 +808,7 @@ while building inside an approved step and reported afterwards.
 - **Evaporation from water on the ground under a canopy:** scaled by the open sky, 1 - canopy cover (SPLASH_CC, Morgan 2001's canopy cover, as for splash), cover-weighted, with bare ground and open water at the full rate. The canopy's ET is already the bucket's. Seepage films under forest were losing 0.21 m³/s on Doyles to open-water evaporation, more than the outflow; now they lose 0.03.
   - **Buffers:** the water's rain map and springs are merged into one vec4 sources buffer (rain map, springs, the evaporation share, spare). This frees a slot in the depth kernel, which is at 8 buffers in 'copy' mode. Scene files are unchanged: springs are still saved as their own grid and loaded into the buffer. Check 32 now also compares the rain map and the evaporation share after a round trip, and check 64 stays bit for bit.
 - **Readout:** "seeping up from the ground N m³/s", the rate of exfiltration between readouts. The guide's 'where the water goes' step gains two sentences (wording by Claude (hub)).
-- **Rest:** with base flow, streams never stop, so the page rests once the water on the land changes only slowly. A new guard stops it resting while that water is still rising faster than RECEDING_SHARE_PER_S, as when seepage fills dry stream beds. Before the guard, a base-flow-only landscape rested by 'still' within 1 s, before any stream had filled.
+- **Rest:** with base flow, streams never stop, so the page rests once the water on the land changes only slowly. A new guard stops it resting while that water is still rising faster than RECEDING_SHARE_PER_S, as when seepage fills dry stream beds. (Since decision 93 the share is per second of water time, `RECEDING_SHARE_PER_WATER_S`.) Before the guard, a base-flow-only landscape rested by 'still' within 1 s, before any stream had filled.
 - **Checks:**
   - 68 (new): the whole water cycle on the hills with plants acting, 20 mm/h for 30 min, then 2 h dry. The rain equals the change on the land, in the buckets and under the ground, plus ET, evaporation and what left over and under the edges, to 6.6e-6 (limit 3e-5: the buckets are float32 and uncompensated). The hand-offs are exact to 1.5e-7.
   - 49: the old steps run with the ground stilled (a 1 m deficit). The new base-flow-only step rested after 145 s (8 h of water time), with 0.9 m³/s seeping up.
@@ -1204,3 +1204,20 @@ while building inside an approved step and reported afterwards.
 - **Finding:** a beaver year needs time for its pond to fill. At the default morphological factor (200) a ground year is about 680 s of water time and ponds fill. At the fastest (2000) it is about 68 s, too short: on Doyles 24 years passed with four families and no cell ever held as pond. The guide and the defaults keep 200.
 - **Who:** Claude (hub) asked (stage 3 part 4, the part 1 review's overlay changes, the prose check); Claude (build).
 - **Revisit:** the beavers section of `index.html`; `releaseAt`, `BEAVER_NOTICES`, `hud` in `main.js`; the "beavers" and "ponds" overlays and lodges in `view/terrainView.js`; `view/mapFurniture.js`; the guide steps; check 76.
+
+### 93. Resting on a receding landscape is judged in water time (amends decisions 63, 81)
+- **Date:** 2026-12-01
+- **Decision:** the page's "receding" test for rest now asks that the water on the land change by less than `RECEDING_SHARE_PER_WATER_S` each second of water time, 0.005 / 240, for 4 readouts. Before, it was 0.005 each second on screen.
+  - The new value is the old one at the default 4 s of water a frame and 60 frames/s.
+  - The readout's water time is now taken when its sums are, not after the readback.
+  - A readout pair with no water time between them is not judged.
+- **Why:** check 49 failed twice in full suites today, with "base flow only: not resting after 180 s", and passed alone each time. Claude (hub) asked for it to be made robust if rest depended on frame pacing under load.
+  - It did, in two ways.
+    1. The share was per second on screen, so it changed with the frame rate and the steps a frame. On base flow the streams keep running (fastest water 6 cm/s, over `SETTLED_SPEED`), so this test is the only way to rest. There the filling share sat near its limit, and whether it rested hung on the pacing of the moment.
+    2. The check's own limit was 180 s on screen, so slower frames from a shared GPU (check 59's case, decided 2026-12-01) could time it out with the water time still short.
+  - Check 49's base-flow wait is now limited in water time (16 h; it rests after 7.5-9.2 h), with a 600 s backstop on screen. Its failure message gives both clocks and the last share.
+- **Result:** check 49 passed four runs in four, resting on base flow after 7.6-7.8 h of water time (113-116 s on screen).
+  - A probe ran the same base-flow start at 16 and at 8 water steps a frame. It rested by "receding" after 9.2 and 7.5 h of water time (138 and 231 s on screen): the same order in water time, at half the speed on screen.
+  - Under the old test, halving the steps would have halved the share measured and let it rest early.
+- **Who:** Claude (hub) asked; Claude (build).
+- **Revisit:** `settleTest`, `RECEDING_SHARE_PER_WATER_S` in `main.js`; `Water.readout`; check 49.
