@@ -1,10 +1,12 @@
 // Finishing step for the hills grown by erosion (decision 60), on the CPU, no GPU:
-//   node dev/analysis/finish-grown.mjs [seeds...]
+//   node dev/analysis/finish-grown.mjs [--despike] [seeds...]
 // Reads out/grown/seed-<n>/ (written by grow-landscapes.mjs) and writes scenes/grown-<n>/.
-//   1. Despike. A few river cells keep their river's sediment while growing and stand as needles,
-//      tens to hundreds of metres tall (about 0.01 % of cells; open item 6 keeps the cause). Any
-//      cell more than DESPIKE_M above the median of its eight neighbours drops to that median,
-//      repeated until none is left.
+//   1. Spikes. Before decision 68 a few river cells kept their river's sediment while growing and
+//      stood as needles, tens to hundreds of metres tall (about 0.01 % of cells), and this step
+//      despiked them. Since decision 68 (open item 6) it is a tripwire: it fails if any cell
+//      stands more than DESPIKE_M above the median of its eight neighbours. --despike keeps the
+//      old step (any such cell drops to that median, repeated until none is left), to make the
+//      seeds shipped before again.
 //   2. Vertical scale, about the lowest point, for the single watersheds. With n = 1 the steady
 //      state's heights scale linearly with U / K (and U / D for the diffusion), so a scale f is the
 //      steady state of U / K = f x 32 with D / f: no regrow needed.
@@ -19,7 +21,8 @@ const C = await import(pathToFileURL(path.join(root, 'model/constants.js')).href
 
 const DESPIKE_M = 30;          // m above the neighbours' median; ridge crests on the 10 m grid stand under 26 m above all eight neighbours after despiking; chosen
 const SINGLE_SCALE = 0.8;      // vertical scale of the single watersheds (U / K 32 -> 25.6), bringing their relief into 600-1,000 m; chosen
-const seeds = process.argv.slice(2).map(Number);
+const DESPIKE = process.argv.includes('--despike');
+const seeds = process.argv.slice(2).filter((a) => a !== '--despike').map(Number);
 if (!seeds.length) seeds.push(1, 2, 3, 4);
 
 for (const seed of seeds) {
@@ -32,7 +35,7 @@ for (const seed of seeds) {
   const open = { north: !walls.north, south: !walls.south, east: !walls.east, west: !walls.west };
   const log = [...(meta.log ?? [])];
 
-  let passes = 0, changed;
+  let passes = 0, changed, highest = 0;
   const nb = new Float32Array(8);
   do {
     changed = 0; passes++;
@@ -40,13 +43,17 @@ for (const seed of seeds) {
       const c = j * n + i; let k = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) nb[k++] = h[c + dy * n + dx];
       nb.sort(); const med = (nb[3] + nb[4]) / 2;
-      if (h[c] - med > DESPIKE_M) { h[c] = med; changed++; }
+      if (passes === 1) highest = Math.max(highest, h[c] - med);
+      if (h[c] - med > DESPIKE_M) { changed++; if (DESPIKE) h[c] = med; }
     }
+    if (changed && !DESPIKE) throw new Error(`seed ${seed}: ${changed} cells stand more than ${DESPIKE_M} m above their neighbours' median (highest ${highest.toFixed(0)} m): needles; not shipped (--despike would flatten them)`);
   } while (changed && passes < 100);
   if (changed) throw new Error(`seed ${seed}: despiking did not settle in ${passes} passes`);
-  let cells = 0, drop = 0;
-  for (let k = 0; k < h.length; k++) if (h[k] !== h0[k]) { cells++; drop = Math.max(drop, h0[k] - h[k]); }
-  log.push(`despiked ${cells} cells (${(cells / h.length * 100).toFixed(3)} %) in ${passes} passes, largest drop ${drop.toFixed(0)} m`);
+  if (DESPIKE) {
+    let cells = 0, drop = 0;
+    for (let k = 0; k < h.length; k++) if (h[k] !== h0[k]) { cells++; drop = Math.max(drop, h0[k] - h[k]); }
+    log.push(`despiked ${cells} cells (${(cells / h.length * 100).toFixed(3)} %) in ${passes} passes, largest drop ${drop.toFixed(0)} m`);
+  } else log.push(`no spikes: no cell more than ${DESPIKE_M} m above its neighbours' median (highest ${highest.toFixed(1)} m); not despiked`);
 
   if (single) {
     let lo = Infinity; for (const x of h) lo = Math.min(lo, x);
@@ -61,6 +68,6 @@ for (const seed of seeds) {
 
   fs.mkdirSync(dst, { recursive: true });
   fs.writeFileSync(path.join(dst, 'heights.f32'), Buffer.from(h.buffer));
-  fs.writeFileSync(path.join(dst, 'scene.json'), JSON.stringify({ ...meta, heightRange_m: [lo, hi], soilStart: { rule: 'steady-state', thickness_m: 1.02, why: 'soil production P0 exp(-h/h*) against Blue Ridge erosion, h = h* ln(P0/E) (Heimsath et al. 1997, Duxbury et al. 2015); none on slopes steeper than soil-mantled slopes stand (Roering et al. 1999); decision 66' }, log, finished: 'dev/analysis/finish-grown.mjs: despiked, scaled (single watersheds), conditioned' }, null, 2) + '\n');
+  fs.writeFileSync(path.join(dst, 'scene.json'), JSON.stringify({ ...meta, heightRange_m: [lo, hi], soilStart: { rule: 'steady-state', thickness_m: 1.02, why: 'soil production P0 exp(-h/h*) against Blue Ridge erosion, h = h* ln(P0/E) (Heimsath et al. 1997, Duxbury et al. 2015); none on slopes steeper than soil-mantled slopes stand (Roering et al. 1999); decision 66' }, log, finished: `dev/analysis/finish-grown.mjs: ${DESPIKE ? 'despiked' : 'checked for spikes (none)'}, scaled (single watersheds), conditioned` }, null, 2) + '\n');
   console.log(`seed ${seed}: ${log.slice(-4).join('; ')}`);
 }
