@@ -59,9 +59,10 @@ export const GUIDE_STEPS = [
 <p>The rates were set to match how fast the Blue Ridge is really wearing down, measured from rare atoms that cosmic rays make in quartz.</p>`,
   },
   {
-    id: 'plants', target: ['[data-value="suits"]', '[data-value="moisture"]', '[data-value="heat"]'], title: 'where plants grow',
+    id: 'plants', target: ['[data-value="suits"]', '[data-value="moisture"]', '[data-value="heat"]', '[data-value="under"]'], title: 'where plants grow',
     text: `<p>Five kinds of plant cover grow here. Cove hardwoods are the tulip poplar, basswood, sugar maple and buckeye of cool, moist hollows. Oak and pine hold the drier, sunnier slopes. Meadow is grasses and wildflowers, streamside woods are sycamore, alder and willow, and wetland is sedges and cattail on soaked ground.</p>
-<p>Each place suits some of them better than others. Water gathers in hollows and on valley floors, and slopes that face south and west get the hot afternoon sun and dry out. <b>suits best</b> shows which kind each place suits, and <b>soil water</b> and <b>sun</b> show why.</p>`,
+<p>Each place suits some of them better than others. Water gathers in hollows and on valley floors, and slopes that face south and west get the hot afternoon sun and dry out. <b>suits best</b> shows which kind each place suits, and <b>soil water</b> and <b>sun</b> show why.</p>
+<p>The <b>water below</b> view shows how near the surface the water under the ground stands. It lies deep under ridges and rises in hollows and along streams. Where it reaches the surface, shown dark blue, the ground is full, so rain can't soak in and water seeps up. Plants feel it too, so wetland and streamside woods grow where it stands high.</p>`,
   },
   {
     id: 'succession', target: '[data-group="plantStart"]', title: 'plants come back',

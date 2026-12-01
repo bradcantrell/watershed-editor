@@ -25,7 +25,7 @@
 // ledger (x recharge, y exfiltration, z leakage, w out through an edge; m of water) is a
 // compensated (Kahan) sum, as the water's (decision 75).
 
-import { Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, exp, storage } from 'three/tsl';
+import { Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, exp, log, pow, storage } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
@@ -50,6 +50,9 @@ export class Subsurface {
       recharge: uniform(0),                                          // m/s everywhere (checks; part 2 adds the bucket's)
       leak: uniform(C.SUB_LEAK_MM_PER_DAY * 1e-3 / 86400),           // m/s
       start: uniform(C.SUB_START_DEFICIT_M),                         // m, the deficit after reset
+      // The transmissivity's form (part 3 tests both): 0 TOPMODEL's exponential, T0 exp(-d / m); 1 the
+      // power law of Ambroise, Beven and Freer 1996, T0 (1 - d / mp)^n (0 beyond mp).
+      form: uniform(C.SUB_FORM), m: uniform(C.SUB_M_M), n: uniform(C.SUB_POWER_N), mp: uniform(C.SUB_POWER_MAX_DEFICIT_M),
     };
     this.time = 0;
     this._build();
@@ -59,7 +62,9 @@ export class Subsurface {
   // The longest stable sub-step (s) on soil-mantled ground: the kinematic wave's speed is at most
   // T0 tan(beta) / m (dQ/d(-d) per unit width).
   get maxStep() {
-    const c = C.SUB_T0_M2_PER_S * C.SUB_MAX_SLOPE / C.SUB_M_M;
+    // dT/d(-d) at saturation, per T0: 1 / m (exponential) or n / mp (power law).
+    const u = this.u, perStore = u.form.value === 1 ? u.n.value / u.mp.value : 1 / u.m.value;
+    const c = C.SUB_T0_M2_PER_S * C.SUB_MAX_SLOPE * perStore;
     return C.SUB_COURANT * this.terrain.cellSize / c;
   }
 
@@ -67,7 +72,7 @@ export class Subsurface {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, A = dx * dx;
     const Dd = this.deficit, TE = this.te, LG = this.ledger, u = this.u;
     const ground = t._ground, idx = t._idx, open = this.water.openU;
-    const T0 = C.SUB_T0_M2_PER_S, m = C.SUB_M_M;
+    const T0 = C.SUB_T0_M2_PER_S;
     const wg = [C.WORKGROUP_SIZE];
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
     const dirs = PIPES.map((p) => ({ ...p, L: (p.diag ? Math.SQRT2 : 1) * dx, b: (p.diag ? B_DIAG : B_AXIS) * dx }));
@@ -98,8 +103,11 @@ export class Subsurface {
     // 1. Transmissivity of each cell, held to the Courant limit on ground steeper than soil-mantled
     //    slopes: its wave speed T sum(b tan beta) / (m dx) times dt over dx at most SUB_COURANT.
     this.k.te = perCell((i, x, y) => {
-      const T = exp(Dd.element(i).x.div(-m)).mul(T0).toVar();
-      const cap = float(C.SUB_COURANT * m * A).div(max(drops(i, x, y).all.mul(u.dt), 1e-30));
+      const d = Dd.element(i).x.toVar(), power = u.form.equal(1);
+      const T = select(power, pow(max(float(1).sub(d.div(u.mp)), 0), u.n), exp(d.div(u.m.negate()))).mul(T0).toVar();
+      // The store per unit change of T over T (the wave's speed is T / that): m, or (mp - d) / n.
+      const store = select(power, max(u.mp.sub(d), 1e-6).div(u.n), u.m);
+      const cap = store.mul(C.SUB_COURANT * A).div(max(drops(i, x, y).all.mul(u.dt), 1e-30));
       TE.element(i).assign(min(T, cap));
     });
 
@@ -213,12 +221,15 @@ export class Subsurface {
   // is below 0 (saturated). A new landscape starts here, so its streams run from the first frame.
   startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400)) {
     if (this._steadyEnv !== env) {
-      const m = C.SUB_M_M, T0 = C.SUB_T0_M2_PER_S, total = this.terrain.cellCount;
+      const T0 = C.SUB_T0_M2_PER_S, total = this.terrain.cellCount, u = this.u;
       this._steadyR = uniform(0);
       this.k.steady = Fn(() => {
         const i = int(instanceIndex);
         If(i.lessThan(total), () => {
-          const d = max(this._steadyR.div(T0).log().add(env.element(i).w).mul(-m), 0);
+          // Exponential: d = -m (ln(R / T0) + ln(a / tan b)); power law: d = mp (1 - (R a / (T0 tan b))^(1 / n)).
+          const lnx = this._steadyR.div(T0).log().add(env.element(i).w);
+          const dExp = lnx.mul(u.m.negate()), dPow = float(1).sub(exp(lnx.div(u.n))).mul(u.mp);
+          const d = max(select(u.form.equal(1), dPow, dExp), 0);
           this.deficit.element(i).assign(vec2(d, 0));
           this.pend.element(i).assign(vec4(0, 0, d, 0));
         });
@@ -238,6 +249,14 @@ export class Subsurface {
     return { time: this.time, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
   }
   async readPending() { return this._read(this.pend); }
+  // The transmissivity's form and parameters (part 3): { form: 'exponential' | 'power', m, n, mp }.
+  setTransmissivity({ form, m, n, mp } = {}) {
+    const u = this.u;
+    if (form !== undefined) { if (form !== 'exponential' && form !== 'power') throw new Error(`Subsurface: unknown form "${form}"`); u.form.value = form === 'power' ? 1 : 0; }
+    if (m !== undefined) u.m.value = m;
+    if (n !== undefined) u.n.value = n;
+    if (mp !== undefined) u.mp.value = mp;
+  }
   // m/s of recharge everywhere (checks).
   setRecharge(mPerS) { this.u.recharge.value = Math.max(0, mPerS); }
   // Leakage to deeper rock (mm/day).
@@ -254,6 +273,14 @@ export class Subsurface {
   // The deficit for other models' kernels (the plants' wetness, part 4) and the view's overlay:
   // a vec2 per cell, m; .x is the deficit (.y its tiny compensation).
   deficitNode() { return this.deficit; }
+  // The wetness index a deficit d implies (decision 82): ln(a / tan b) = ln(T(d) / R) at steady
+  // state, with R the steady start's recharge. At the steady start it is the topographic index,
+  // capped at ln(T0 / R) (10.7) where the ground is saturated. For the plants and the overlay.
+  impliedIndex(d) {
+    const u = this.u, R = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400);
+    const lnT = select(u.form.equal(1), log(max(float(1).sub(d.div(u.mp)), 1e-6)).mul(u.n), d.div(u.m).negate());
+    return lnT.add(Math.log(C.SUB_T0_M2_PER_S / R));
+  }
   deficitReadOnly() { return storage(this.deficit.value, 'vec2', this.terrain.cellCount).toReadOnly(); }
 
   async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }

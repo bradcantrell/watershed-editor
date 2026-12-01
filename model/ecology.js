@@ -9,9 +9,10 @@
 //    emptied by evapotranspiration (a potential rate times a crop coefficient for the cover, FAO-56,
 //    Allen et al. 1998, times the bucket's fullness) and by drainage above field capacity. Runs in
 //    water time, after each batch of water steps. Its own ledger closes the balance (check).
-// 2. Wetness: the topographic wetness index ln(a / tan b) (Beven and Kirkby 1979), a = area
-//    draining per unit contour width, from the long-term mode's flow routing; blended with the
-//    bucket's fullness.
+// 2. Wetness: from the deficit of the water under the ground (model/subsurface.js), as the wetness
+//    index it implies (decision 82); blended with the bucket's fullness. The topographic wetness
+//    index ln(a / tan b) (Beven and Kirkby 1979; a = area draining per unit contour width, from the
+//    long-term mode's flow routing) seeds the layer's steady start.
 // 3. Heat load index (McCune and Keon 2002, J. Veg. Sci. 13, eq. 3) from slope and aspect at
 //    latitude 38 N: cool north-east-facing coves against hot south-west-facing slopes.
 // 4. Suitability of each community, 0 to 1: products of response curves of wetness, heat, soil depth
@@ -42,7 +43,7 @@ export class Ecology {
     // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
     this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
     this.hasUndo = false;
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), td: uniform(C.SUB_TD_S_PER_M), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     // What plants do to the water follows the deficit under the ground: refreshed after each of its
     // steps (every SUB_STEP_S of water) and after growth, not after every batch (it costs 0.28 ms a
@@ -57,6 +58,7 @@ export class Ecology {
     const t = this.terrain, w = this.water, N = t.size, dx = t.cellSize, total = t.cellCount;
     const H = t.height, Z = t.change, T = t.soil, D = w.depth, WL = w.ledger, WH = w.ledgerHi, WO = w.ledgerLo;
     const E = this.env, S = this.suit, B = this.bucket, LG = this.ledger, u = this.u;
+    const DF = this.subsurface.deficitReadOnly();
     const idx = t._idx, ground = t._ground, wg = [C.WORKGROUP_SIZE];
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
     const kc = (ca, cw) => {   // crop coefficient of the cell's cover (bare ground for the rest)
@@ -83,7 +85,7 @@ export class Ecology {
       // at once where the ground is near saturation (hollows, valley floors, where seepage that
       // soaked back in goes straight down again) and slowly over a deep water table (decision 81).
       const si = max(this.subsurface.pend.element(i).z, C.SUB_TD_MIN_DEFICIT_M);
-      const drain = max(w2.sub(fc), 0).mul(float(1).sub(exp(u.seconds.negate().div(si.mul(C.SUB_TD_S_PER_M))))).add(max(w2.sub(cap), 0));
+      const drain = max(w2.sub(fc), 0).mul(float(1).sub(exp(u.seconds.negate().div(si.mul(u.td))))).add(max(w2.sub(cap), 0));
       B.element(i).assign(vec2(w2.sub(drain), inf));
       LG.element(i).addAssign(vec4(inflow, et, drain, 0));
       // What drains below the roots recharges the water under the ground (decision 81).
@@ -119,7 +121,11 @@ export class Ecology {
       const g = ground(i);
       const { slope, heat } = slopeHeat(x, y);
       const e = E.element(i).toVar();
-      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], e.w);
+      // Wetness from the water under the ground (decision 82): the wetness index the cell's deficit
+      // implies, ln(a / tan b) = ln(T(d) / R) with R the steady start's recharge; at the steady start
+      // it is the topographic index (capped where the ground is saturated), and it follows the
+      // deficit as the water runs (seepage, recharge from the buckets, the layer's own routing).
+      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.impliedIndex(DF.element(i).x));
       const wet = clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
       const soil = T.element(i);
       const steep = float(1).sub(smoothstep(C.ECO_STEEP_SLOPE[0], C.ECO_STEEP_SLOPE[1], slope));
@@ -272,14 +278,18 @@ export class Ecology {
       E.element(i).x.assign(select(setLand.and(m.lessThan(2)), float(0), E.element(i).x));
     });
     // 8. For the plant overlays (drawn by the view): x best-suited community + its suitability x 0.99
-    // (index in the whole part; -1 if none suits), y soil-moisture bucket fullness, z heat load 0..1,
-    // w land use (0 natural, 1 + f managed).
+    // (index in the whole part; -1 if none suits), y soil-moisture bucket fullness x 0.999 + 100 x
+    // how near the surface the water under the ground stands (whole hundredths of the plants'
+    // wetness from it, 0..100; 200 where the ground is full; decision 82), z heat load 0..1, w land
+    // use (0 natural, 1 + f managed).
     this.overlayData = instancedArray(total, 'vec4');
     this.k.overlay = perCell((i, x, y) => {
       const st = S.element(i), sw = E.element(i).z;
       const m = max(max(max(st.x, st.y), max(st.z, st.w)), sw);
       const best = select(m.lessThan(0.05), float(-1), select(st.x.equal(m), float(0), select(st.y.equal(m), float(1), select(st.z.equal(m), float(2), select(st.w.equal(m), float(3), float(4))))));
-      this.overlayData.element(i).assign(vec4(best.add(m.mul(0.99)), clamp(B.element(i).x.div(C.ECO_BUCKET_M), 0, 1), slopeHeat(x, y).heat, this.landuse.element(i)));
+      const d = DF.element(i).x;
+      const under = select(d.lessThanEqual(0), float(200), smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.impliedIndex(d)).mul(100).floor());
+      this.overlayData.element(i).assign(vec4(best.add(m.mul(0.99)), under.add(clamp(B.element(i).x.div(C.ECO_BUCKET_M), 0, 1).mul(0.999)), slopeHeat(x, y).heat, this.landuse.element(i)));
     });
     this.k.undoSave = perCell((i) => {
       this.undoCover.element(i).assign(this.cover[0].element(i)); this.undoW.element(i).assign(this.coverW[0].element(i));

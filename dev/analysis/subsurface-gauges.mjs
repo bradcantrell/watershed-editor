@@ -1,0 +1,110 @@
+// The water under the ground against USGS gauges (open item 13, part 3; decisions 80, 81). On a
+// gauge's cut scene (dev/analysis/gauge-basins.mjs), with plants from NLCD acting, from the
+// ground's steady state: a design rain sequence, the annual rainfall in storms of STORM_MM every
+// STORM_EVERY_DAYS days, then a dry spell. The discharge through the gauge's cell is recorded each
+// hour, and the wetted stream network inside the basin every WET_EVERY_H hours. Reports the daily
+// hydrograph, the final recession (daily k, the shape b of -dq/dt ~ q^b, TOPMODEL's m from 1/q
+// against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
+// Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
+// petMmPerDay, spinDays, seqDays, dryDays }, e.g.
+//   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
+// Writes out/gauge-runs/<site>-<label>.json (git-ignored).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const name = 'gauge run';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const STORM_MM = 18;            // mm a storm; chosen: with STORM_EVERY_DAYS, the annual rainfall (ANNUAL_RAINFALL_DEFAULT_MM, 1,100 mm) as 3 mm a day
+const STORM_EVERY_DAYS = 6;     // days between storms; chosen
+const STORM_MM_PER_H = 4.5;     // mm/h, so a storm lasts 4 h; chosen (a soaking dormant-season rain)
+const WET_DEPTH_M = 0.01;       // m of water for a cell to count as wetted stream; chosen
+const WET_EVERY_H = 6;          // hours between counts of the wetted network; chosen
+const BATCH = 400;              // water steps between the bucket's and the layer's updates (100 s), as check 68
+
+export async function run(page) {
+  const plan = { label: 'run', spinDays: 12, seqDays: 24, dryDays: 14, tdScale: 1, ...JSON.parse(process.env.GAUGE_RUN || '{}') };
+  if (!plan.site) throw new Error('GAUGE_RUN needs a site');
+  const r = await page.evaluate(async (P) => {
+    const W = await import('/dev/lib/water-helpers.js');
+    const { Fn, instancedArray, float } = await import('three/tsl');
+    const w = window.watershed, C = w.constants, dev = w.renderer.backend.device;
+    const url = `/out/gauge-scenes/${P.site}/scene.json`;
+    await w.newLandscape({ kind: 'scene', scene: url });
+    const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
+    const mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
+    const g = meta.gauge.cell[1] * N + meta.gauge.cell[0];
+    let basinCells = 0; for (const v of mask) basinCells += v;
+    const areaM2 = basinCells * dx * dx;
+    const water = w.water, eco = w.ecology, sub = w.subsurface;
+    W.quiet(water); eco.setFeedbacks(true);
+    water.setInfiltration(C.INFILTRATION_DEFAULT_MM_PER_H); water.setEvaporation(C.EVAPORATION_DEFAULT_MM_PER_DAY);
+    if (P.petMmPerDay !== undefined) eco.u.pet.value = P.petMmPerDay * 1e-3 / 86400;
+    sub.setTransmissivity({ form: P.form ?? 'exponential', m: P.m, n: P.n, mp: P.mp });
+    eco.u.td.value = C.SUB_TD_S_PER_M * P.tdScale;
+    eco.reset(); await eco.refreshWetness();
+    sub.startSteady(eco.env); water.reset();
+    // The gauge cell's eight outflows, copied each hour by a one-thread kernel (no full readback).
+    const probe = instancedArray(2, 'vec4');
+    const copy = [water.flux, water.flux2].map((F) => Fn(() => { probe.element(0).assign(F.element(g * 2)); probe.element(1).assign(F.element(g * 2 + 1)); })().compute(1));
+    const readQ = async () => {
+      w.renderer.compute(copy[water.cur]);
+      const a = new Float32Array(await w.renderer.getArrayBufferAsync(probe.value));
+      let s = 0; for (const v of a) s += v; return s;   // m^3/s out of the gauge cell (its eight pipes)
+    };
+    const hourly = [], wetted = [];
+    const totalDays = P.spinDays + P.seqDays + P.dryDays, stepsPerHour = Math.round(3600 / water.dt / P.BATCH);
+    const raining = (hour) => { const day = hour / 24; if (day >= P.spinDays + P.seqDays) return false; const inCycle = hour % (P.STORM_EVERY_DAYS * 24); return inCycle < P.STORM_MM / P.STORM_MM_PER_H; };
+    const t0 = performance.now();
+    for (let hour = 0; hour < totalDays * 24; hour++) {
+      water.setRain({ on: raining(hour), mmPerH: P.STORM_MM_PER_H });
+      for (let b = 0; b < stepsPerHour; b++) { water.step(P.BATCH); eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
+      hourly.push(await readQ());
+      if (hour % P.WET_EVERY_H === 0) {
+        const d = await water.readDepth(); let n = 0, n1 = 0;
+        for (let k = 0; k < d.length; k++) if (mask[k]) { if (d[k] > P.WET_DEPTH_M) n++; if (d[k] > 0.001) n1++; }
+        wetted.push({ hour, cells: n, cells1mm: n1 });
+      }
+      if (hour % 24 === 23) await dev.queue.onSubmittedWorkDone();
+    }
+    const u = await sub.readout();
+    W.restore(w);
+    await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
+    return { hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N };
+  }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH });
+
+  // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
+  const days = [];
+  for (let d = 0; d * 24 < r.hourly.length; d++) { const h = r.hourly.slice(d * 24, d * 24 + 24); days.push(h.reduce((a, b) => a + b, 0) / h.length); }
+  const mmDay = (q) => q * 86400 / r.areaM2 * 1000;
+  const an = days.slice(plan.spinDays);                 // the sequence and the dry spell
+  const dry = days.slice(plan.spinDays + plan.seqDays);   // the final recession
+  // Daily k on the final recession, skipping the 2 days after the storm (as the gauges' analysis).
+  const ks = []; for (let i = 2; i < dry.length - 1; i++) if (dry[i + 1] < dry[i] && dry[i + 1] > 0) ks.push(dry[i + 1] / dry[i]);
+  const med = (v) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : NaN; };
+  // b: -dq/dt ~ q^b, and m: 1/q against t, on the same days.
+  const lsq = (x, y) => { const mx = x.reduce((a, b) => a + b, 0) / x.length, my = y.reduce((a, b) => a + b, 0) / y.length; let sxy = 0, sxx = 0; for (let i = 0; i < x.length; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; } return sxy / sxx; };
+  const X = [], Y = [], T = [], IQ = [];
+  for (let i = 2; i < dry.length - 1; i++) if (dry[i + 1] < dry[i] && dry[i + 1] > 0) { const q0 = mmDay(dry[i]) / 1000, q1 = mmDay(dry[i + 1]) / 1000; X.push(Math.log((q0 + q1) / 2)); Y.push(Math.log(q0 - q1)); }
+  for (let i = 2; i < dry.length; i++) if (dry[i] > 0) { T.push(i); IQ.push(1 / (mmDay(dry[i]) / 1000)); }
+  const b = X.length > 2 ? lsq(X, Y) : NaN, mFit = IQ.length > 2 ? 1 / lsq(T, IQ) : NaN;
+  // Eckhardt 2005, BFImax 0.80 (perennial streams, porous aquifers), alpha the model's own k and 0.98.
+  const bfi = (q, a, B = 0.8) => { let bf = q[0] * B, sb = bf, sq = q[0]; for (let t = 1; t < q.length; t++) { bf = Math.min(((1 - B) * a * bf + (1 - a) * B * q[t]) / (1 - a * B), q[t]); sb += bf; sq += q[t]; } return sb / sq; };
+  const kMed = med(ks);
+  // The wetted network against discharge on the dry spell: length ~ Q^beta (Godsey and Kirchner 2014's form).
+  const wd = r.wetted.filter((x) => x.hour >= (plan.spinDays + plan.seqDays + 2) * 24 && x.cells > 0);
+  const wq = wd.map((x) => r.hourly[Math.min(x.hour, r.hourly.length - 1)]);
+  const beta = wd.length > 2 && wq.every((q) => q > 0) ? lsq(wq.map(Math.log), wd.map((x) => Math.log(x.cells))) : NaN;
+  const result = {
+    plan, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
+    dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(3)),
+    meanMmPerDaySequence: +mmDay(an.slice(0, plan.seqDays).reduce((a, c) => a + c, 0) / plan.seqDays).toFixed(3),
+    recession: { kMedian: +kMed.toFixed(3), kDays: ks.length, b: +b.toFixed(2), mFitMm: +(mFit * 1000).toFixed(2) },
+    bfi: { alphaK: +bfi(an, kMed).toFixed(3), alpha098: +bfi(an, 0.98).toFixed(3) },
+    wettedNetwork: { beta: +beta.toFixed(2), cellsAtDryStart: wd[0]?.cells, cellsAtEnd: wd.at(-1)?.cells, basinCells: r.basinCells },
+    under: r.under,
+  };
+  const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly, wetted: r.wetted }, null, 1));
+  return { ...result, dailyMmPerDay: result.dailyMmPerDay.slice(plan.spinDays).join(' ') };
+}

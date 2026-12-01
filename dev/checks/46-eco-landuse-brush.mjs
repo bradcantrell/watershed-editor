@@ -85,7 +85,7 @@ export async function run(page) {
     v.setOverlay('water'); const plain = await v.renderToPixels(320, 180);
     const spread = (px) => { let lo = 255, hi = 0; for (let k = 0; k < px.length; k += 4) { const y = (px[k] + px[k + 1] + px[k + 2]) / 3; lo = Math.min(lo, y); hi = Math.max(hi, y); } return hi - lo; };
     const ov = {};
-    for (const name of ['suits', 'moisture', 'heat', 'landuse']) {
+    for (const name of ['suits', 'moisture', 'heat', 'landuse', 'under']) {
       v.setOverlay(name);
       const px = await v.renderToPixels(320, 180);
       let diff = 0; for (let k = 0; k < px.length; k += 4) if (Math.abs(px[k] - plain[k]) + Math.abs(px[k + 1] - plain[k + 1]) + Math.abs(px[k + 2] - plain[k + 2]) > 30) diff++;

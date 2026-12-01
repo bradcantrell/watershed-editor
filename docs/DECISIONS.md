@@ -822,3 +822,85 @@ while building inside an approved step and reported afterwards.
   - Ship part 2 without the drainage and evaporation changes and note the gap. Part 3's recession test would fail for this reason.
 - **Who:** Brad (scope); Claude (hub) chose the drainage and evaporation fixes; Claude (build).
 - **Revisit:** `afterWater`, `startSteady`, `k.toSurface` in `model/subsurface.js`; `k.bucket`, `k.effects` in `model/ecology.js`; `sources` in `model/water.js`; `settleTest` in `main.js`; checks 32, 41, 49, 68.
+
+### 82. Water under the ground, part 3: against the gauges, the power law, the plants' wetness (open item 13)
+- **Date:** 2026-11-30
+- **Decision:** the transmissivity's default form is the power law, T = T0 (1 - d / mp)^n (Ambroise, Beven and Freer 1996). n = 1.47 comes from White Oak Run's recession shape, and mp = 0.1 m is fitted on that gauge. The exponential stays as an option. The plants' wetness now comes from the deficit: it is the wetness index the deficit implies, ln(T(d) / R) with R the steady start's recharge. A new "water below" overlay shows it.
+- **Method:**
+  - Two USGS gauges inside the Moormans scene are cut out as small scenes with their basins (`dev/analysis/gauge-basins.mjs`: priority flood, D8, the gauge snapped within 100 m):
+    - White Oak Run near Grottoes (01628060): 5.09 km² from the DEM, against 5.05 published.
+    - NF Moormans River near White Hall (02031500, above Sugar Hollow dam, so unregulated): 29.0 km² against 29.0.
+  - Each basin runs with plants from NLCD acting, from the steady start (`dev/analysis/subsurface-gauges.mjs`): 12 days of spin-up, then 24 days of design storms, the annual 1,100 mm as 18 mm every 6 days at 4.5 mm/h (chosen), then 14 dry days.
+  - From the daily mean discharge through the gauge's cell, on the final recession:
+    - the daily k;
+    - Brutsaert and Nieber's b (-dq/dt ~ q^b; the power law gives b = 2 - 1/n, the exponential 2);
+    - TOPMODEL's m from the slope of 1/q against t;
+    - Eckhardt's (2005) BFI, BFImax 0.8, with alpha the record's own k and with 0.98.
+    - The wetted network (cells deeper than 1 cm) against Q, as L ~ Q^beta.
+  - The gauges' targets are dormant-season (Nov-Apr) recessions:
+    - White Oak Run, 1979-96: k 0.853, b 1.32, m 5.9 mm, BFI 0.73 / 0.47.
+    - NF Moormans, 1952-63: k 0.867, b 1.44, m 10.4 mm, BFI 0.74 / 0.55.
+  - Fitted on White Oak Run only. NF Moormans was held out and run once for each form, with nothing refitted. Not tuned to Doyles.
+- **Results, White Oak Run (fit; PET 1 mm/day):**
+
+  | Run | k | b | m (mm) | BFI (α = k / α = 0.98) | β |
+  |---|---|---|---|---|---|
+  | Exponential | 0.93 | 1.99 | 4.5 | 0.79 / 0.73 | 0.43 |
+  | Power, mp 0.05 m | 0.835 | 1.41 | | | 0.59 |
+  | Power, mp 0.075 m | 0.848 | 1.59 | | | 0.48 |
+  | Power, mp 0.1 m | 0.869 | 1.33 | 2.7 | 0.84 / 0.88 | 0.45 |
+  | Power, mp 0.2 m | 0.924 | 0.73 | | | |
+  | Power, mp 0.4 m | the recession breaks (b -7.5) | | | | |
+
+  - t_d × 0.5 gives b 1.46, and t_d × 2 gives b 1.06; t_d stays at ×1 (chosen, decision 81).
+- **Results, NF Moormans (held out):**
+
+  | Form | k | b | m (mm) | BFI (α = k / α = 0.98) | β |
+  |---|---|---|---|---|---|
+  | Power law | 0.896 | 1.44 | 3.5 | 0.85 / 0.88 | 0.57 |
+  | Exponential | 0.932 | 1.96 | 3.7 | 0.79 / 0.73 | 0.48 |
+
+  - The power law reproduces the gauge's recession shape exactly and halves the error in k. The recession is what T(d) governs, so that is the test that decides the form. Claude (hub) agreed.
+- **PET** (dormant-season, chosen at 1 mm/day; on item 14's list), White Oak Run with the power law:
+
+  | PET (mm/day) | k | b | Mean flow (mm/day) |
+  |---|---|---|---|
+  | 1 | 0.869 | 1.33 | 1.65 |
+  | 2 | 0.875 | 1.27 | 1.18 |
+  | 4 | 0.919 | 1.32 | 0.36 |
+
+  - The recession's shape barely moves, but the water yield is very sensitive to PET.
+- **Named findings, not tuned:**
+  1. The recession's scale is 2-3× too short-memoried. The model's m from 1/q is 2.7 and 3.5 mm, against the gauges' 5.9 and 10.4 mm. The gauges differ by 1.8× in m; the model's two basins differ by 1.3×. The model gets the shape (b) but not the scale.
+  2. BFI is high for both forms. With alpha = k, the power law is 0.10 over and the exponential 0.05 over. The comparison rests on alpha = k, each record's own recession, so it is consistent between model and gauge; with 0.98 the gap is bigger and the forms swap order. The likely cause is the gentle, regular design storms, so BFI does not discriminate between the forms here.
+  3. The wetted network contracts too fast. The model's beta is 0.43-0.57, against 0.04-0.08 published for the Blue Ridge at Coweeta (Jensen 2018, PhD dissertation, Virginia Tech, table 4; the study of Jensen, McGuire and Prince 2017; the range over all their regions is 0.04-0.71). Caveats: those catchments are 12-40 ha against 5-29 km² here, and the model counts depth over 1 cm where they mapped visible surface water.
+  - A follow-up to test 1 and 2 properly, driven by the real daily rainfall, is open item 31.
+- **The plants' wetness:**
+  - k.env reads the deficit. The wetness index it implies is ln(T(d) / R) = n ln(1 - d / mp) + ln(T0 / R) for the power law, or -d / m + ln(T0 / R) for the exponential (`Subsurface.impliedIndex`). It goes through the same range as before (`ECO_TWI_RANGE`) and the same blend with the bucket.
+  - At the steady start it is the topographic index that seeded the layer, capped at ln(T0 / R) = 10.7 where the ground is saturated. As the water runs, it follows the deficit.
+  - Decision 59's calibration was redone, fitted on Doyles with Moormans held out, from bare ground after 100 years, on NLCD's natural classes:
+
+    | Scene | Run | Agreement | Woody hit | Cove share | Kappa |
+    |---|---|---|---|---|---|
+    | Doyles (fit) | Before (the topographic index) | 96.0 % | 96.8 % | 18.3 % | 0.003 |
+    | Doyles (fit) | After, steady start | 96.0 % | 96.8 % | 18.3 % | 0.003 |
+    | Doyles (fit) | After, the layer relaxed 2 years to its own steady state | 96.1 % | 96.9 % | 18.9 % | 0.003 |
+    | Moormans (held out) | Before | 94.8 % | 96.0 % | 17.7 % | 0.029 |
+    | Moormans (held out) | After, steady | 94.8 % | 96.0 % | 17.7 % | 0.029 |
+    | Moormans (held out) | After, relaxed | 95.0 % | 96.1 % | 18.2 % | 0.030 |
+
+    - Decision 59's cove soil, redone on the relaxed Doyles: 0.1-0.5 m scores 94.6 %, 95.3 % and 17.3 %, against 96.1 % for the current 0.05-0.3 m. The choice stands, and no constant changed (`dev/analysis/nlcd-wetness.mjs`).
+  - Relaxed to its own routing (eight-way, capped), the layer saturates 1.4 % of Doyles against 4.4 % from the D8 topographic start (Moormans: 2.0 % against 4.5 %). Its mean deficit is 90 mm of the 100 mm mp. The app keeps the steady start of decision 81 for now (open item 32).
+- **Interface:**
+  - The "water below" overlay sits with cut / fill and soil. It shows the plants' wetness from the deficit, in hundredths packed into the plant overlay's y with the bucket's fullness, because the terrain's vertex stage is at WebGPU's 8 storage buffers. It is dark blue where the ground is full.
+  - A guide sentence goes in the plants step, worded by Claude (hub).
+- **Checks:**
+  - 69 (new): at the steady start, the implied index matches the topographic index to 4.5e-5 on 965,041 cells, and is at least 10.68 on 83,535 saturated cells. With full ground, the mean wetland and streamside suitability rise (0.068 to 0.094, and 0.131 to 0.896); with empty ground they fall to 0.
+  - 67: both forms against their analytic answers, to 0.000 % (power law, steady after 360 days).
+  - 46: the new overlay draws and has a legend.
+- **Alternatives considered:**
+  - Keep the exponential, which TOPMODEL uses (b = 2 at both gauges).
+  - Relax the layer at every new landscape, which costs about 2 s on Doyles.
+  - Wetness from 1 - d / mp, which is linear: most hillslopes would read as dry, because the deficit is near mp there.
+- **Who:** Brad (gauge validation, the plants from the new model); Claude (hub) chose the gauges and the holdout, agreed the default form and named the findings; Claude (build).
+- **Revisit:** `SUB_FORM`, `SUB_POWER_*`; `impliedIndex` in `model/subsurface.js`; `k.env`, `k.overlay` in `model/ecology.js`; the overlay in `view/terrainView.js`; `dev/analysis/gauge-basins.mjs`, `subsurface-gauges.mjs`, `nlcd-wetness.mjs`; checks 46, 67, 69.
