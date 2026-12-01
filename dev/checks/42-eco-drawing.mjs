@@ -9,8 +9,10 @@ export const viewport = { width: 1920 + 329, height: 1080 };   // canvas 1920 x 
 const LIMIT_MS = 16;
 const WARMUP = 30, FRAMES = 200;
 
-export async function run(page) {
-  return await page.evaluate(async ({ LIMIT_MS, WARMUP, FRAMES }) => {
+export const timing = 'part';   // its frame-time limit is not judged on a shared GPU (dev/harness.mjs)
+
+export async function run(page, env = {}) {
+  return await page.evaluate(async ({ LIMIT_MS, WARMUP, FRAMES, judgeTime }) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const W = await import('/dev/lib/water-helpers.js');
     const w = window.watershed, v = w.view, C = w.constants, device = w.renderer.backend.device;
@@ -88,7 +90,7 @@ export async function run(page) {
     const drawing2048 = await measure();
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: 1024 });
     w.view.resetView();
-    for (const [k, m] of [['drawing', drawing], ['raining', raining]]) if (!(m.median < LIMIT_MS)) fail(`${k} with trees: median frame ${m.median.toFixed(2)} ms, limit ${LIMIT_MS} ms`);
+    if (judgeTime) for (const [k, m] of [['drawing', drawing], ['raining', raining]]) if (!(m.median < LIMIT_MS)) fail(`${k} with trees: median frame ${m.median.toFixed(2)} ms, limit ${LIMIT_MS} ms`);
     const f = (m) => `median ${m.median.toFixed(2)} ms, p95 ${m.p95.toFixed(2)}`;
     return {
       treesInView: `${(treeShare * 100).toFixed(0)} % of the close view`, candidates: `${v.plants.count.toLocaleString('en')} slots`,
@@ -96,5 +98,5 @@ export async function run(page) {
       seasons: `autumn red-green +${redShift.toFixed(0)} levels, winter green-blue -${greenLoss.toFixed(0)}; long-term at mid-summer (off by ${ltOff.toFixed(1)})`,
       drawing1024: f(drawing), raining1024: f(raining), drawing2048: f(drawing2048),
     };
-  }, { LIMIT_MS, WARMUP, FRAMES });
+  }, { LIMIT_MS, WARMUP, FRAMES, judgeTime: !env.gpuShared });
 }

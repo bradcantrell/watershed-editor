@@ -8,6 +8,8 @@ export const viewport = { width: 1920 + 329, height: 1080 };   // canvas is the 
 const LIMIT_MS = 16;      // from the stage 1 plan
 const WARMUP = 30, FRAMES = 300;
 
+export const timing = 'all';   // frame time only: not judged on a shared GPU (dev/harness.mjs)
+
 export async function run(page) {
   const r = await page.evaluate(async ({ WARMUP, FRAMES }) => {
     const w = window.watershed, t = w.terrain, device = w.renderer.backend.device;

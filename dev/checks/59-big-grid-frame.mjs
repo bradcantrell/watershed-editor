@@ -8,6 +8,8 @@ const MAX_WORK_MS = 16;   // ms a frame at 2048 after the governor, timed in a b
 const MIN_FPS = 55;       // frames/s the page's loop holds at 2048 after the governor; chosen (60 with jitter)
 const RUN_MS = 8000;      // ms of the page's own loop per grid; chosen (the governor acts twice a second)
 
+export const timing = 'all';   // frame time only: not judged on a shared GPU (dev/harness.mjs)
+
 export async function run(page) {
   return await page.evaluate(async ({ MAX_WORK_MS, RUN_MS, MIN_FPS }) => {
     const { fail } = await import('/dev/lib/helpers.js');

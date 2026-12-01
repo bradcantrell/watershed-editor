@@ -5,8 +5,10 @@ export const name = 'grass and reeds near the camera';
 
 const MAX_EXTRA_MS = 1.5;   // ms more a frame to draw a close meadow view with grass than without; chosen
 
-export async function run(page) {
-  return await page.evaluate(async (MAX_EXTRA_MS) => {
+export const timing = 'part';   // its frame-cost limit is not judged on a shared GPU (dev/harness.mjs)
+
+export async function run(page, env = {}) {
+  return await page.evaluate(async ({ MAX_EXTRA_MS, judgeTime }) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const w = window.watershed, v = w.view, q = w.renderer.backend.device.queue;
     await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
@@ -24,12 +26,12 @@ export async function run(page) {
     v.grass.mesh.visible = false; const keep = v.grass.inReach; v.grass.inReach = () => false;
     const without = await time();
     v.grass.inReach = keep;
-    if (withGrass - without > MAX_EXTRA_MS) fail(`grass costs ${(withGrass - without).toFixed(2)} ms a frame (limit ${MAX_EXTRA_MS})`);
+    if (judgeTime && withGrass - without > MAX_EXTRA_MS) fail(`grass costs ${(withGrass - without).toFixed(2)} ms a frame (limit ${MAX_EXTRA_MS})`);
     place(3000, 2500); if (v.grass.mesh.visible) fail('grass is drawn from 3 km away');
     w.setView('plan'); v.render(); if (v.grass.mesh.visible) fail('grass is drawn on the map');
     place(60, 25); v.plantsDrawn = false; v.render(); const hiddenOff = !v.grass.mesh.visible; v.plantsDrawn = true;
     if (!hiddenOff) fail('grass is drawn with drawn plants off (saver, phones)');
     v.resetView();
     return { meadow: `cell (${best % t.size}, ${Math.floor(best / t.size)}), ${(100 * bestM).toFixed(0)} % meadow`, frame: `${withGrass.toFixed(2)} ms with grass, ${without.toFixed(2)} without (60 m from the meadow, 25 m up)`, hidden: 'from 3 km, on the map, with drawn plants off' };
-  }, MAX_EXTRA_MS);
+  }, { MAX_EXTRA_MS, judgeTime: !env.gpuShared });
 }

@@ -8,10 +8,19 @@
 // --dir runs the modules in another folder of the project the same way (dev/pictures: pictures
 // for reports, not checks).
 //
-// Each check module exports { name, viewport?, run(page) }. run() throws to
+// Each check module exports { name, viewport?, timing?, run(page, env) }. run() throws to
 // fail and may return measurements, which are printed and written to
 // out/checks.json. Each check gets a fresh page, so checks cannot leak state
 // into one another; they still put back what they change.
+//
+// Frame timing on a shared GPU: a check that times frames exports timing 'all' (it asserts frame
+// time and nothing else) or 'part' (frame time among other things). Before it, with no page open,
+// the harness asks nvidia-smi how busy the GPU is. Over GPU_SHARED_BUSY_PCT busy on average, or with
+// over GPU_SHARED_MEM_MIB in use, something else is using it (on the workstation, a language model
+// server when no GPU lease is held), so the timing cannot be judged. A 'timing all' check is then not run and reports "inconclusive: GPU shared (N% busy)"; a
+// 'timing part' check runs with env.gpuShared set, leaves out its frame-time assertions, and says
+// so in measured.inconclusive. Inconclusive checks are counted apart in the summary. With the GPU
+// idle (a lease held, or nothing else running) they run as before.
 
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -34,6 +43,25 @@ const filter = args.find((a) => !a.startsWith('--'));
 // --gpu=<text>: fail unless the adapter's description contains this text (e.g. the vendor of the
 // discrete GPU), so timings are never taken on the wrong GPU by accident.
 const requiredGpu = args.find((a) => a.startsWith('--gpu='))?.slice(6);
+const GPU_SHARED_BUSY_PCT = 15;     // % busy on average with no check running, over which frame timing is inconclusive; chosen (idle reads 0-5 %)
+const GPU_SHARED_MEM_MIB = 16384;   // MiB in use with no check running, over which another program holds the GPU (a loaded language model works in bursts the busy readings can miss); chosen
+const GPU_SAMPLES = 10, GPU_SAMPLE_MS = 200;  // nvidia-smi readings over 2 s; their mean is used; chosen
+
+// How busy the GPU is with no page open: the mean of nvidia-smi's utilisation over 2 s (the
+// busiest GPU if there are several), and the most memory in use. null where nvidia-smi is absent
+// (then timing checks run as before).
+async function gpuLoad() {
+  const busy = [];
+  let mem = null;
+  for (let k = 0; k < GPU_SAMPLES; k++) {
+    const r = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,memory.used', '--format=csv,noheader,nounits'], { encoding: 'utf8' });
+    if (r.status !== 0 || !r.stdout) return null;
+    const rows = r.stdout.trim().split(/\r?\n/).map((l) => l.split(',').map((v) => Number(v.trim())));
+    busy.push(Math.max(...rows.map((x) => x[0]))); mem = Math.max(...rows.map((x) => x[1]));
+    if (k < GPU_SAMPLES - 1) await new Promise((res) => setTimeout(res, GPU_SAMPLE_MS));
+  }
+  return { busyPct: Math.round(busy.reduce((a, b) => a + b, 0) / busy.length), memMiB: mem };
+}
 
 function serve() {
   const server = http.createServer(async (req, res) => {
@@ -161,18 +189,31 @@ const browser = await chromium.launchPersistentContext(PROFILE_DIR, {
 for (const p of browser.pages()) await p.close();
 process.env.WATERSHED_REQUIRED_GPU = requiredGpu ?? '';
 const results = [];
-let failed = 0;
+let failed = 0, inconclusive = 0;
 let logonAlarm = 0;
 
 for (const check of checks) {
   logonAlarm = newFailedLogons();
   if (logonAlarm > 0) break;
   const t0 = Date.now();
+  const load = check.timing ? await gpuLoad() : null;
+  const gpuShared = load && (load.busyPct > GPU_SHARED_BUSY_PCT || load.memMiB > GPU_SHARED_MEM_MIB) ? load : null;
+  if (gpuShared && check.timing === 'all') {
+    inconclusive++;
+    const why = `inconclusive: GPU shared (${gpuShared.busyPct}% busy, ${gpuShared.memMiB} MiB in use, with no check running)`;
+    results.push({ check: check.name, file: check.file, pass: null, inconclusive: why });
+    console.log(`SKIP  ${check.name}\n        ${why}`);
+    continue;
+  }
   let ctx;
   try {
     ctx = await openPage(browser, base, check.viewport);
-    const measured = (await check.run(ctx.page)) ?? {};
+    const measured = (await check.run(ctx.page, { gpuShared })) ?? {};
     if (ctx.problems.length) throw new Error(ctx.problems.join('\n'));
+    if (gpuShared && check.timing === 'part') {
+      inconclusive++;
+      measured.inconclusive = `frame time not judged: GPU shared (${gpuShared.busyPct}% busy, ${gpuShared.memMiB} MiB in use, with no check running)`;
+    }
     results.push({ check: check.name, file: check.file, pass: true, ms: Date.now() - t0, measured });
     console.log(`PASS  ${check.name}  (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     for (const [k, v] of Object.entries(measured)) console.log(`        ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
@@ -195,5 +236,6 @@ if (logonAlarm > 0) {
 } else if (logonsBefore !== null) console.log('failed logons (4625): none new during the run');
 await fs.mkdir(path.join(ROOT, 'out'), { recursive: true });
 await fs.writeFile(path.join(ROOT, 'out', 'checks.json'), JSON.stringify({ when: new Date().toISOString(), results }, null, 2));
-console.log(`\n${results.length - failed} passed, ${failed} failed`);
+const skipped = results.filter((r) => r.pass === null).length;
+console.log(`\n${results.length - failed - skipped} passed, ${failed} failed${inconclusive ? `, ${inconclusive} inconclusive (GPU shared: ${skipped} not run, ${inconclusive - skipped} with frame time not judged)` : ''}`);
 process.exit(failed ? 1 : 0);
