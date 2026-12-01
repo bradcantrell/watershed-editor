@@ -1,6 +1,6 @@
 # Stage 3 plan: beaver meadows
 
-Approved 2026-12-01 (Claude (hub), delegated by Brad; Brad approved beaver meadows as a stage), with the decisions at the end (DECISIONS.md 87). Part 1 is done (decision 88): the siting map and the "beaver sites" overlay, check 70. Brad said yes to beaver meadows as a stage (2026-12-01, relayed by Claude (hub)); decision 85 and open item 17 recorded the idea. Every number below is either from a source I read (named, with the page or table) or marked **chosen**. Where a source was found but not read, it says so; those are on open item 14's library list.
+Approved 2026-12-01 (Claude (hub), delegated by Brad; Brad approved beaver meadows as a stage), with the decisions at the end (DECISIONS.md 87). Part 1 is done (decision 88): the siting map and the "beaver sites" overlay, check 70. Part 2 is done (decision 89): dams, leakage, the yearly 2-year-flood rule and the "floods breach dams" option, checks 71-73. Brad said yes to beaver meadows as a stage (2026-12-01, relayed by Claude (hub)); decision 85 and open item 17 recorded the idea. Every number below is either from a source I read (named, with the page or table) or marked **chosen**. Where a source was found but not read, it says so; those are on open item 14's library list.
 
 ## What a student or designer should be able to do
 
@@ -117,3 +117,7 @@ Beaver population size, trapping, predators and disease; canals and lodges as hy
 4. **The free-site readback** a few times a minute is accepted. It stays out of checks and saving, and there is no readback while the page rests.
 
 As proposed (approved with the plan): beavers in the storm mode only, the long-term mode pausing the layer with standing dams kept as ground; a fixed yearly leaving probability (mean 4 years), food depletion feeding back later if wanted; the layer off pauses the cycle and keeps the dams; lodges and dams drawn as simple shapes in the stage 2 style.
+
+## Notes from the part 1 review (2026-12-01, Claude (hub))
+
+For part 4: the "beaver sites" overlay is nearly invisible at full-map zoom (one-cell lines, pale colours on the light map, and no legend in the capture). Draw stream cells about 3 px wide at map zoom (a screen-space dilation in the overlay's shader), use stronger colours for "could build" against the reasons not to, and check that the legend shows in the map view.

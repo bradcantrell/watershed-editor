@@ -1071,3 +1071,39 @@ while building inside an approved step and reported afterwards.
 - **Not calibrated:** the thresholds are Utah's (snowmelt streams), and the flows are regional regressions, not the model's own storm (decision 87). This is a teaching map of the rules, not a forecast.
 - **Who:** Claude (hub) asked (stage 3 part 1); Claude (build).
 - **Revisit:** `model/beaver.js`; `BEAVER_*` in `model/constants.js`; the "beaver sites" overlay in `view/terrainView.js`; check 70.
+
+### 89. Beavers part 2: dams (stage 3)
+- **Date:** 2026-12-01
+- **Decision:** dams are objects in `model/beaver.js`, built on the GPU with the wall tool's idea.
+  - **Shape:** a level crest at the site's ground plus the dam's height, along a line across the flow (the siting walk's first step downstream). It takes the cells within 0.75 cells of the line (no diagonal gaps) and up to 154 m either side (`BEAVER_MAX_LENGTH_M` 308, Hafen et al. 2020's longest), only where the ground is below the crest all the way from the site. So a dam ends at the valley sides and never jumps a ridge.
+  - **Height:** a primary dam is 1.33 m by default, a secondary 0.87 m (Hafen et al. 2020's means; part 3 draws them with their SDs).
+  - **Material:** goes into the ground's height like a brush's. The cell's soil is set aside under it (soil 0 on the dam), so the overflow erodes a dam only at the rock rate, and failure is the rule below. Per cell the model keeps the material, the soil set aside, the owner, the ground before the dam, and the material washed out so far.
+  - **When a dam goes**, its material goes into the water as suspended sediment (or off the map with erosion off), and the soil set aside is the ground's again.
+  - **Leakage:** each batch, water moves from two cells above the site to two below at 0.02 m³/s per m of water-surface drop (`BEAVER_LEAK_M2_PER_S`, chosen, pending Ronnquist and Westbrook 2021). That is never more than a quarter of the drop or the water there in one batch. A dam's leak multiplier is for part 3's abandoned dams. Leakage moves water and neither makes nor loses any.
+  - **Yearly failure (decision 87):** on the ground clock, each standing dam draws once a year from a seeded random stream against its site's 2-year flood stream power.
+    - Breach 0 up to 1000 W/m, 0.1 a year from the occasional-breach peak (1200).
+    - Blowout 0 up to 1400, 0.2 a year at the occasional-blowout peak (2000), every year from 2400.
+    - The classes are BRAT's; the rates are chosen.
+    - A breach cuts a notch 10 m either side of the channel to half the crest height ("only part of the height of the dam is breached", Macfarlane et al. 2017, p. 81). A blowout takes the whole dam.
+  - **"Floods breach dams"** (opt-in, decision 87): with it on, the storm's flow over each crest (depth × speed × crest width over the centre line) gives a stream power ρgQS at the site's reach slope.
+    - Over BRAT's blowout level (2400 W/m) for an hour of water time (`BEAVER_FLOOD_HOLD_S`, chosen), the dam blows out. Over the breach level (1200) that long, it breaches.
+    - The page looks at the dams' timers about once a second of watching, a small readback made only after water has run, so never while the page rests (decision 87).
+  - **Edits:** after an undo or a sculpt or line stroke, each dam cell's material is re-read as the ground above the ground before the dam. So the records follow the ground: an undo back before a dam leaves no trace of it.
+- **Result:**
+  - Check 71, on a gentle test valley (1 % fall, a 100 m floor), a 1.33 m primary dam:
+    - It spans the 11 cells of the floor exactly, every cell at its crest.
+    - With no leakage and 0.5 m³/s from a spring, it ponds to 4 cm over the crest and passes 0.476 m³/s, still settling. The flat pond reaches 11 cells up the valley, against 13.3 for height / slope.
+    - With leakage (× 10, to show within the run) and 0.05 m³/s, the pond falls 0.55 m under the crest. The crest is dry (0.1 mm) and the stream runs on below the dam.
+    - The water balance closes to 6e-8 and 1e-7 of the water put in.
+  - Check 72: sediment.
+    - **Trapping, sped up 1000 times** as check 18: the floor under the pond gains 0.83 cm/yr with the dam against 0.00 without, and the valley keeps 46 % of what left it without the dam (1,923 m³ out against 3,533).
+    - **At the calibrated rates** the pond floor rises 0.26 cm/yr over 9.1 years. Measured ponds are a median 5.7 and mean 11.6 cm/yr (Rees et al. 2024, 45 ponds) and 5.4 ± 3.0 (Puttock et al. 2018). The test channel's shear (49 Pa at 0.5 m deep) sits at its critical 50 Pa, so almost nothing comes down it, and the pond fills only from its bare banks. This is reported, not tuned. It says the default storm moves little sediment on gentle channels, which part 3's meadow check will meet again.
+    - **Balance:** closes to 7e-7 with the dam standing. After a blowout it closes to 2e-7, with all 863 m³ of the dam washed into the water.
+    - **Floods toggle:** a 40 m³/s flood (3,927 W/m over the crest) leaves the dam standing with "floods breach dams" off, and blows it out with it on.
+  - Check 73: the odds at each class are as set. Over 200,000 seeded years at 1600 W/m, blowouts come at 0.0674 a year (odds 0.0667) and breaches at 0.1004 (0.1). On real dams, the one at 2400 W/m blows out in year 1, the one at 900 W/m never goes, and the same seed tells the same story. An undo back before a dam leaves the ground and soil exactly as they were.
+- **Not yet:**
+  - No colonies: nothing builds, repairs or leaves on its own (part 3). Dams are built through the page's API.
+  - Scene files keep a dam's ground but not its record (part 3 saves the colonies and dams).
+  - An undo after a blowout brings the dam's shape back as plain ground.
+- **Who:** Claude (hub) asked (stage 3 part 2); Claude (build).
+- **Revisit:** `model/beaver.js` (dams); `BEAVER_*` part 2 in `model/constants.js`; `beaverAfterWater` in `main.js`; checks 71-73.

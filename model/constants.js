@@ -367,3 +367,15 @@ export const BEAVER_Q2_EQ = [2.127, 0.709];         // log10 Q2 = a + b log10 DA
 export const BEAVER_LOWFLOW_EQ = [-1.049, 1.198];   // log10 Q = a + b log10 DA, the 30-day low flow at annual non-exceedance 0.5, Virginia Blue Ridge (Austin, Krstolic and Wiegand 2011, USGS SIR 2011-5143, Table 10); standing in for BRAT's lowest-month Qp80
 export const M2_PER_MI2 = 2.589988e6;               // m^2 per square mile
 export const M3S_PER_CFS = 0.0283168;               // m^3/s per ft^3/s
+// Part 2: dams (decision 89).
+export const BEAVER_PRIMARY_HEIGHT_M = [1.33, 0.47];     // m, mean and SD of primary dams (the lodge or food cache behind them), 75 of 500 dams in Utah and Idaho (Hafen et al. 2020, Earth Surface Processes and Landforms 45, p. 2669)
+export const BEAVER_SECONDARY_HEIGHT_M = [0.87, 0.31];   // m, mean and SD of secondary dams, 425 of the 500 (same)
+export const BEAVER_MAX_LENGTH_M = 308;                  // m, longest crest in Hafen et al. 2020's review table (Table 1, range 0.5-308 m)
+export const BEAVER_DAM_HALF_THICK_CELLS = 0.75;         // cells; a dam takes the cells whose centre is this close to its line, so it has no diagonal gaps; chosen (real crests are 1-2 m thick, a cell is 10 m)
+export const BEAVER_MAX_DAMS = 128;                      // dams at once on a map; chosen
+export const BEAVER_LEAK_M2_PER_S = 0.02;                // m^3/s through a dam per m of water-surface drop across it; chosen (pending Ronnquist and Westbrook 2021, open item 14): a 1 m drop passes 0.02 m^3/s, the Blue Ridge 30-day low flow from about 18 km^2
+export const BEAVER_BREACH_ODDS = [[1000, 1200, 2000], [0, 0.1, 0.1]];    // per year, against 2-year flood stream power (W/m): BRAT's "occasional breach" class (peaks at 1200 W); the rates chosen
+export const BEAVER_BLOWOUT_ODDS = [[1400, 2000, 2400], [0, 0.2, 1]];     // per year, the same: "occasional blowout" (peaks at 2000 W) to "blowout" (from 2400 W); the rates chosen
+export const BEAVER_BREACH_SHARE = 0.5;                  // share of the crest height a breach cuts out ("only part of the height of the dam is breached", Macfarlane et al. 2017, p. 81); chosen
+export const BEAVER_NOTCH_M = 10;                        // m, half-width of a breach's notch either side of the channel; chosen (about one cell)
+export const BEAVER_FLOOD_HOLD_S = 3600;                 // s of water time a storm's stream power over a dam must stay above BRAT's breach or blowout level to breach or blow it out ("floods breach dams" on); chosen

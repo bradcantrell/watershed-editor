@@ -56,6 +56,7 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 // by less than RECEDING_SHARE_PER_S each second (by half in over two minutes), for RECEDING_READOUTS.
 const RECEDING_SHARE_PER_S = 0.005;      // share of the stored water per second on screen; chosen
 const RECEDING_READOUTS = 4;             // readouts in a row (2 s); chosen
+const BEAVER_FLOOD_LOOK_MS = 1000;       // ms between looks at the storm's power over the dams ("floods breach dams" on); chosen
 const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -219,7 +220,7 @@ async function start() {
       section = new Section(renderer, terrain, water);
       ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);
       section.attachEcology(ecology);
-      beaver = new Beaver(renderer, terrain, water, longTerm, ecology);
+      beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
       view.beaver = beaver;
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
@@ -253,6 +254,7 @@ async function start() {
     view.setSprings([]);
     applyWaterSettings();
     state.sectionData = null;
+    beaver.resetDams();
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
@@ -376,7 +378,7 @@ async function start() {
   function undo() {
     wakeSim();
     if (state.lastEdit === 'plants' && ecology.undoLast()) { state.lastEdit = 'ground'; return; }
-    if (terrain.undoLast()) { state.sectionData = null; state.groundEdited = true; }
+    if (terrain.undoLast()) { state.sectionData = null; state.groundEdited = true; beaver.afterGroundEdit(); }
   }
   function restart() {
     const L = state.landscape;
@@ -649,6 +651,7 @@ async function start() {
       if (SCULPT_TOOLS.has(state.tool)) terrain.beginStroke();
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },
+    onStrokeEnd: () => { if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) beaver.afterGroundEdit(); },   // the dams' records follow the edited ground
     onClick: () => placeSpring(),
     wantsLongPress: () => state.tool === 'look',
     onLongPress: (x, y) => { showValueAt(x, y).catch(() => {}); },
@@ -717,11 +720,26 @@ async function start() {
         const steps = stepsNow();
         water.step(steps);
         const sec = steps * water.dt;
-        ecology.afterWater(sec, erosion.enabled ? erosion.yearsFor(sec) : 0);
+        const years = erosion.enabled ? erosion.yearsFor(sec) : 0;
+        ecology.afterWater(sec, years);
         subsurface.afterWater(sec, { spread: true });
+        beaverAfterWater(sec, years);
       }
     }
     view.render();
+  }
+
+  // Beavers' dams after a batch of water (stage 3): leakage, the yearly 2-year-flood rule on the
+  // ground clock, and with "floods breach dams" a look at the storm's power over the crests about
+  // once a second of watching (a small readback, only while water runs: never while resting).
+  function beaverAfterWater(sec, years) {
+    beaver.afterWater(sec);
+    beaver.advance(years);
+    const now = performance.now();
+    if (beaver.floodsBreach && !state.beaverFloodBusy && now - (state.beaverFloodAt ?? 0) > BEAVER_FLOOD_LOOK_MS) {
+      state.beaverFloodBusy = true; state.beaverFloodAt = now;
+      beaver.floodEvents().finally(() => { state.beaverFloodBusy = false; });
+    }
   }
 
   // The section profile: read back a few times a second while it is being drawn.
