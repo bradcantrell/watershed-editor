@@ -219,7 +219,7 @@ export const ORBIT_SECONDS = 24;                 // s for one turn of the orbit 
 
 // Plants (stage 2 part 1; model/ecology.js). Response curves and rates are chosen unless cited.
 export const ECO_BUCKET_M = 0.2;                 // m of plant-available water in the root zone: about 0.2 m per m for silt loam (Rawls, Brakensiek and Saxton 1982) over 1 m of roots (chosen)
-export const ECO_FIELD_CAPACITY = 0.7;           // fraction of the bucket above which it drains; chosen
+export const ECO_FIELD_CAPACITY = 0.7;           // fraction of the bucket above which it drains; chosen. With ECO_BUCKET_M it holds 140 mm against drainage, TOPMODEL's root-zone maximum, bracketed by two Blue Ridge calibrations: White Oak Run 127-130 mm (Hornberger et al. 1985, Table 6, reduced model, SRMAX) and South Fork Brokenback Run 150 mm (Scanlon et al. 2000, Table 2, Srzmax)
 export const ECO_PET_MM_PER_DAY = 4;             // mm/day; potential evapotranspiration of a Virginia summer (about 4-5 mm/day); chosen
 export const ECO_KC_FOREST = 1.0;                // crop coefficients (FAO-56, Allen et al. 1998: dense forest about 1.0, grass 0.8-1.0, bare soil 0.3-0.5)
 export const ECO_KC_MEADOW = 0.85;
