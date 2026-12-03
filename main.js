@@ -1274,7 +1274,7 @@ async function start() {
     const L = (terrain.extent / 1000).toFixed(0), r = state.readout, lt = state.groundMode === 'longterm';
     const nature = erosion.enabled && erosion.timesNature() > 1.5 ? Math.round(erosion.timesNature()).toLocaleString() : null;
     const lines = [
-      `<span class="hv">${state.landscape.title}</span>: ${terrain.size} x ${terrain.size} cells of ${terrain.cellSize} m, ${L} km across`,
+      `<span class="hv">${state.landscape.title}</span>, ${terrain.size} x ${terrain.size} cells of ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
       `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
       lt
@@ -1287,7 +1287,7 @@ async function start() {
       const st = state.reading.stats;
       lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : READING_WAIT_LINE);
     }
-    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink), <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
+    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill at full colour for <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink) and <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
       const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
       lines.push(`beavers <span class="hv">${beaver.colonies.filter((c) => c.active).length}</span> families, <span class="hv">${beaver.dams.filter((d) => d.standing).length}</span> dams, ponds <span class="hv">${ha(beaver.stats.pondCells)}</span> ha, meadows they left <span class="hv">${ha(beaver.stats.meadowCells)}</span> ha`);

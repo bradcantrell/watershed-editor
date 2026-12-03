@@ -83,12 +83,12 @@
 
     <div class="sect-label">landscape</div>
     <div class="ctrl-toggles" data-group="start">
-      <button data-value="generated" title="Made-up hills. Seeds 1 to 4 were grown by erosion over hundreds of thousands of years (seeds 2 to 4 are one watershed draining out the south edge); other seeds are quick noise hills draining to the edges">hills</button>
+      <button data-value="generated" title="Made-up hills. Seeds 1 to 4 were grown by erosion over hundreds of thousands of years, and seeds 2 to 4 are one watershed draining out the south edge. Other seeds are quick noise hills draining to the edges">hills</button>
       <button data-value="flat" title="A flat slab to sculpt from">flat</button>
-      <button data-value="doyles" title="Doyles River, Albemarle County, Virginia: 10 km square of USGS 10 m elevation">doyles</button>
+      <button data-value="doyles" title="Doyles River, Albemarle County, Virginia. A 10 km square of USGS 10 m elevation">doyles</button>
     </div>
     <div class="ctrl-toggles" data-group="start">
-      <button data-value="moormans" title="The whole Moormans River with Sugar Hollow: 20 km square at 10 m (big graphics card)">moormans</button>
+      <button data-value="moormans" title="The whole Moormans River with Sugar Hollow. A 20 km square at 10 m (big graphics card)">moormans</button>
       <button data-value="overview" title="The whole Rivanna River basin at 38 m cells (big graphics card)">rivanna</button>
     </div>
     <div class="ctrl-row">
@@ -123,12 +123,12 @@
     </div>
     <div class="ctrl-toggles" data-group="overlay">
       <button data-value="water" class="tg-on" title="Water as it looks">water</button>
-      <button data-value="depth" title="Colour the water by how deep it is: 1 mm to 10 m">depth</button>
-      <button data-value="speed" title="Colour the water by how fast it flows: 0 to 3 m/s">speed</button>
+      <button data-value="depth" title="Colour the water by how deep it is, from 1 mm to 10 m">depth</button>
+      <button data-value="speed" title="Colour the water by how fast it flows, from 0 to 3 m/s">speed</button>
     </div>
     <div class="ctrl-toggles" data-group="overlay">
       <button data-value="cutfill" title="Pink where the ground was worn away, green where sediment was laid down (1 cm to 10 m)">cut / fill</button>
-      <button data-value="soil" title="How much loose soil covers the rock: 0 to 5 m">soil</button>
+      <button data-value="soil" title="How much loose soil covers the rock, from 0 to 5 m">soil</button>
       <button data-value="under" title="How near the surface the water under the ground stands, dark blue where the ground is full and water seeps up">water below</button>
     </div>
     <div class="ctrl-toggles" data-group="overlay">
@@ -226,7 +226,7 @@
 
     <div class="sect-label">ground</div>
     <div class="ctrl-toggles" data-group="groundMode">
-      <button data-value="storm" class="tg-on" title="Rain, runoff and floods, minute by minute; the ground changes during storms (L)">storms</button>
+      <button data-value="storm" class="tg-on" title="Rain, runoff and floods, minute by minute. The ground changes during storms (L)">storms</button>
       <button data-value="longterm" title="Thousands of years in a few seconds, average weather, no single storms (L)">long term</button>
     </div>
     <div class="ctrl-toggles" data-group="erosion">
@@ -234,8 +234,8 @@
       <button data-value="off" title="The ground stays as it is">off</button>
     </div>
     <div class="ctrl-toggles" data-group="erosionLaw">
-      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough: in streams, not in the thin film on a forested slope. Matches erosion measured in the Blue Ridge.">measured rates</button>
-      <button data-value="classic" title="The sandbox's first rule: all running water picks up soil. Dramatic, about 3,300 times faster than nature.">classic</button>
+      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough, in streams but not in the thin film on a forested slope. Matches erosion measured in the Blue Ridge.">measured rates</button>
+      <button data-value="classic" title="The sandbox's first rule is that all running water picks up soil. Dramatic, about 3,300 times faster than nature.">classic</button>
     </div>
     <div class="ctrl-row">
       <label for="morph">ground speed <span class="val" id="morph-val"></span></label>
@@ -254,23 +254,23 @@
     <div class="ctrl-row"><label>start the plants from</label></div>
     <div class="ctrl-toggles" data-group="plantStart">
       <button data-value="nlcd" title="Today's land cover (the National Land Cover Database, 2021), with its fields and pasture kept as they are">today</button>
-      <button data-value="suitability" title="What would grow here without people: each place's best-suited community, grown for a century">natural</button>
-      <button data-value="bare" title="Bare ground: watch plants come back, meadow first, then forest">bare ground</button>
+      <button data-value="suitability" title="What would grow here without people, each place's best-suited community grown for a century">natural</button>
+      <button data-value="bare" title="Bare ground. Watch plants come back, meadow first, then forest">bare ground</button>
     </div>
     <div class="ctrl-toggles tools" data-group="tool">
       <button data-value="plants" title="Paint plants with the brush below (P)">plant brush</button>
     </div>
     <div class="ctrl-toggles" data-group="plantBrush">
       <button data-value="plant" class="tg-on" title="Plant the community chosen below">plant</button>
-      <button data-value="clear" title="Clear the ground bare; plants come back on their own">clear</button>
-      <button data-value="pasture" title="Keep as pasture: grazed or mown, it stays meadow and never grows into forest">keep as pasture</button>
-      <button data-value="wild" title="Let it go wild: no more grazing or mowing, so forest can come back">let go wild</button>
+      <button data-value="clear" title="Clear the ground bare, and plants come back on their own">clear</button>
+      <button data-value="pasture" title="Keep as pasture. Grazed or mown, it stays meadow and never grows into forest">keep as pasture</button>
+      <button data-value="wild" title="Let it go wild. With no more grazing or mowing, forest can come back">let go wild</button>
     </div>
     <div class="ctrl-toggles" data-group="plantKind">
-      <button data-value="cove" title="Cove hardwoods: tulip poplar, basswood, sugar maple and buckeye of cool, moist hollows">cove</button>
+      <button data-value="cove" title="Cove hardwoods, the tulip poplar, basswood, sugar maple and buckeye of cool, moist hollows">cove</button>
       <button data-value="oak" class="tg-on" title="Oak and pine of drier, sunnier slopes">oak-pine</button>
       <button data-value="meadow" title="Grasses and wildflowers">meadow</button>
-      <button data-value="riparian" title="Streamside woods: sycamore, alder, willow">streamside</button>
+      <button data-value="riparian" title="Streamside woods of sycamore, alder and willow">streamside</button>
       <button data-value="wetland" title="Sedges, rushes and cattail of soaked ground">wetland</button>
     </div>
     <div class="ctrl-row">
@@ -280,7 +280,7 @@
     <div class="ctrl-toggles" data-group="overlay">
       <button data-value="suits" title="The plant community that suits each place best (paler where it suits less)">suits best</button>
       <button data-value="moisture" title="How much water the soil holds for plants">soil water</button>
-      <button data-value="heat" title="How much sun and heat the ground gets: cool north-east slopes against hot south-west ones">sun</button>
+      <button data-value="heat" title="How much sun and heat the ground gets, from cool north-east slopes to hot south-west ones">sun</button>
       <button data-value="landuse" title="Land kept as pasture or built on, and natural land">land use</button>
     </div>
 
@@ -307,7 +307,7 @@
       <button data-action="save" title="Save this scene as a file (scene.json and its heights, in a .zip)">save</button>
       <button data-action="open" title="Open a saved scene (.zip)">open</button>
       <button data-action="image" title="Save a picture of the view (S)">save image</button>
-      <button data-action="video" title="Record a video of the view; click again to stop">record video</button>
+      <button data-action="video" title="Record a video of the view, and click again to stop">record video</button>
       <button data-action="orbit" title="Record one slow turn round the landscape">orbit video</button>
     </div>
     <input id="open-file" type="file" accept=".zip,application/zip" hidden>
