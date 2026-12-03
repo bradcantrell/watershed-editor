@@ -205,10 +205,12 @@
       <label for="springq">spring <span class="val" id="springQ-val">2.0 m&sup3;/s</span></label>
       <input id="springq" data-param="springQ" data-unit="m&sup3;/s" data-digits="1" type="range" min="0.1" max="50" step="0.1" value="2">
     </div>
+    <details class="more"><summary>more</summary>
     <div class="ctrl-row">
       <label for="speed">speed <span class="val" id="waterSteps-val"></span></label>
       <input id="speed" data-param="waterSteps" type="range" min="1" max="64" step="1" value="16">
     </div>
+    </details>
     <div class="ctrl-row"><label>walls on the map edges</label></div>
     <div class="ctrl-toggles" data-flags="walls">
       <button data-value="north" title="Wall the north (top) edge so water cannot leave there">north</button>
@@ -219,6 +221,15 @@
     <div class="ctrl-toggles" data-group="waterRun">
       <button data-value="run" class="tg-on" title="Let it run (space)">running</button>
       <button data-value="pause" title="Freeze it (space)">paused</button>
+    </div>
+    <div class="ctrl-toggles speeds" data-group="clockSpeed">
+      <button data-value="real" title="Water time runs as fast as real time">real time</button>
+      <button data-value="min" title="Each second on screen runs a minute of water time">1 min/s</button>
+      <button data-value="tenmin" title="Each second on screen runs ten minutes of water time">10 min/s</button>
+      <button data-value="hour" title="Each second on screen runs an hour of water time">1 h/s</button>
+      <button data-value="sixhour" title="Each second on screen runs six hours of water time">6 h/s</button>
+      <button data-value="day" title="Each second on screen runs a day of water time, and the season follows the clock">1 day/s</button>
+      <button data-value="week" title="Each second on screen runs a week of water time, and the season follows the clock">1 week/s</button>
     </div>
     <div class="ctrl-toggles">
       <button data-action="drain" title="Remove all water from the landscape">drain all</button>

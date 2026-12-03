@@ -1478,3 +1478,33 @@ while building inside an approved step and reported afterwards.
   - With the old rule, the hour-long part failed in both runs.
 - **Who:** Claude (hub) (the call, the option); Claude (build).
 - **Revisit:** `settleTest`, `RECEDING_SPAN_WATER_S` in `main.js`; checks 49, 79.
+
+### 104. Stage 4 part 4: the date clock and plain speed steps
+- **Speed steps** (`interface/clock.js`; the "clockSpeed" buttons in the water section): real time, 1 min/s, 10 min/s, 1 h/s, 6 h/s, 1 day/s and 1 week/s, in water seconds per second on screen (Brad, decision 5).
+  - Each frame takes the whole water steps that make up its share, by a `StepClock` that carries the remainder. So real time (a fifteenth of a step a frame at 60 frames/s) and the fast steps keep their pace exactly (check 87: every step to one water step over 10 s, at 60 and 30 frames/s).
+  - The steps a frame asked for come from the speed and the frame time reached, at most 512 (`CLOCK_MAX_STEPS`, chosen). The governor (decisions 63, 95) still cuts them. When capped, the time not run is dropped, not owed, so the clock does not race after a slow spell.
+  - The slider is kept under a "more" fold, as the fine control of steps a frame; moving it unlights the steps (decision 5).
+- **Defaults (Claude (hub)):** 10 min/s at full power, 1 min/s in balanced and saver (`speed` in `POWER_MODES`). So the clock reads the same on every machine, and each mode's GPU can reach its step.
+  - Saver's step cap went from 6 to 8, so its 1 min/s is reached at its 30 frames/s.
+  - Choosing a power mode starts it at its step; a battery change does not.
+  - The first-rain boost (decision 65) multiplies the speed in balanced, so the first storm on a phone still looks wet sooner.
+  - **Alternative not taken:** keep the slider's 16 steps a frame (about 4 min/s at 60 frames/s) as the default with no step lit. It kept the old frame budgets, but hid the clock's meaning until a step was picked.
+- **The readout.** The water clock is a date and an hour: "15 July, 06:00 · 2 h 40 min" (the time since the start), with " (paused)" as before.
+  - The start is the season setting's day at 06:00 (Brad, decision 7). Moving the season slider moves the date to that day, at the same hour.
+  - Saved scenes keep their start (`clocks.startDay`). A year has 365 days, with no leap years.
+  - When what is reached is under 90 % of what was asked (chosen), a line says so: "asked 1 week/s, running 28 min/s". Here, at 1024 at full power, 1 week/s ran 384 steps a frame and reached about 28-36 min/s.
+- **The season follows the clock** at 1 day/s and faster (Brad, decision 6): the season's day, the plants' colours and the season slider's month move with the date. Slower than that, the season stays where it is set.
+  - At 1 day/s this machine reached about 0.55 h of water a second at 1024, so the date passed midnight after 33 s on screen.
+- **The ground clock** (`erosion.yearsFor`) is not changed.
+- **Checks re-budgeted for the new defaults:**
+  - **56, the phone's first rain:** it compared the steps a frame against the slider's 16 at 30 frames/s. It now compares the water clock's first 10 s against the speed step's own 10 s of water (1 min/s, so 10 min). It reached 38 min, 3.8 times, against at least 2 times.
+  - **56's "steps go back" test:** with a speed step, the steps a frame follow the frame time (8 or 9 at 30 frames/s). So "back" is now well under the boosted count, instead of at or under the count before.
+  - Every other check passed unchanged under the new defaults. That includes 49 (base-flow rest in water time), 59 and 63 (frame time, which set their own steps), and 79, whose hour of water now takes 60 s on screen at balanced's 1 min/s, within its 90 s limit.
+- **Checks:** 87 (new):
+  - each step's pace, exact, uncapped and capped;
+  - the date across midnight and the year's end;
+  - full power starting at 10 min/s with a date in the readout;
+  - 1 week/s saying what it reaches, which matches the water clock;
+  - at 1 day/s, the season following the clock past midnight.
+- **Who:** Brad (decisions 5-7); Claude (hub) (the defaults, the strings); Claude (build).
+- **Revisit:** `interface/clock.js`; `setClockSpeed`, `stepsWanted`, `clockAfterFrame`, `CLOCK_*` in `main.js`; `speed` in `POWER_MODES`; checks 56, 87.

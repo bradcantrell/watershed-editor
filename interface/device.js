@@ -24,9 +24,12 @@ export const FALLBACK_GRID = 256;          // cells a side if the first landscap
 export const UNKNOWN_FRAME_MS = 12;        // ms for a 1024 water step plus draw (the default steps) above which an adapter that does not say what it is drops to 512; chosen (Claude (hub))
 
 export const POWER_MODES = {
-  full:     { label: 'full',     fpsCap: 0,  batteryFpsCap: 0,  steps: null, governor: false, trees: true },
-  balanced: { label: 'balanced', fpsCap: 30, batteryFpsCap: 30, steps: null, governor: true,  trees: true },
-  saver:    { label: 'saver',    fpsCap: 30, batteryFpsCap: 30, steps: 6,    governor: true,  trees: false, grid: SMALL_GRID },
+  // speed: the clock's speed step a mode starts at (interface/clock.js; Claude (hub), stage 4 part 4):
+  // 10 minutes of water a second at full power, 1 minute in balanced and saver. Saver's step cap went
+  // from 6 to 8 so its 1 min/s is reached at its 30 frames/s (8 steps of 0.25 s).
+  full:     { label: 'full',     fpsCap: 0,  batteryFpsCap: 0,  steps: null, governor: false, trees: true, speed: 'tenmin' },
+  balanced: { label: 'balanced', fpsCap: 30, batteryFpsCap: 30, steps: null, governor: true,  trees: true, speed: 'min' },
+  saver:    { label: 'saver',    fpsCap: 30, batteryFpsCap: 30, steps: 8,    governor: true,  trees: false, grid: SMALL_GRID, speed: 'min' },
 };
 
 // Largest power-of-two grid the limits allow.

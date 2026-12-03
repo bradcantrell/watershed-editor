@@ -26,6 +26,7 @@ import { Guide } from './interface/guide.js';
 import { GUIDE_STEPS } from './interface/guide-text.js';
 import { makeZip, readZip } from './interface/zip.js';
 import { Activity } from './interface/activity.js';
+import { StepClock, SPEED_S_PER_S, SEASON_FOLLOWS_S_PER_S, SPEED_SHORT_SHARE, clockDate, clockStartFor, speedText } from './interface/clock.js';
 import { classifyDevice, gridCap, POWER_MODES, FALLBACK_GRID, SMALL_GRID, UNKNOWN_FRAME_MS } from './interface/device.js';
 import { downsampleHeights, downsampleClasses, downsampleChannels, downsampleLabels } from './model/resample.js';
 
@@ -121,6 +122,14 @@ const READING_WAIT_LINE = 'working out the time to the edge';
 // SUB_START_RECHARGE_MM_PER_YR, decisions 81-82); a flood is the site's 2-year flood or more, Q2 from
 // its drainage area by the Blue Ridge regression (BEAVER_Q2_EQ: Austin, Krstolic and Wiegand 2011,
 // USGS SIR 2011-5144, Table 3) (Claude (hub)).
+// The clock and its speed steps (stage 4 part 4, interface/clock.js). A speed step asks for water
+// seconds per second on screen; each frame takes the whole steps that make up its share (StepClock),
+// at most CLOCK_MAX_STEPS and what the governor allows. The slider under "more" still sets the steps
+// a frame directly, and then no step is lit.
+const CLOCK_MAX_STEPS = 512;            // water steps a frame at most from a speed step; chosen (1 h/s at 60 frames/s is 240)
+const CLOCK_METER_MS = 1000;            // ms over which the speed reached is measured; chosen
+const CLOCK_LINE = (date, since, paused) => `<span class="hv">${date}</span> &middot; ${since}${paused ? ' (paused)' : ''}`;
+const CLOCK_SHORT_LINE = (asked, running) => `asked <span class="hv">${asked}</span>, running <span class="hv">${running}</span>`;
 const CARD_DRY_M3_PER_S = 0.001;        // m^3/s; less is "dry now"; chosen
 const CARD_NORMAL_BANDS = [0.5, 1.5];   // flow over R a: under the first "less than half of normal", up to the second "about normal"; chosen
 const CARD_NAME = (n) => n;
@@ -162,6 +171,10 @@ async function start() {
     reading: { gen: 0, at: -Infinity, groundAt: -Infinity, edits: -1, open: null, busy: false, force: false, worker: null, next: 0, waiting: new Map(), stats: null, ms: null },   // time to the edge and stream order (stage 4 part 2)
     streams: false,         // streams by their flow on the map
     groundEdits: 0,         // strokes and undos to the ground so far (the stream network is worked out again after one)
+    clockSpeed: null,       // the speed step (a key of SPEED_S_PER_S), or null for the slider's steps a frame
+    clock: null,            // its StepClock
+    clockStart: 0,          // day of the year (fractional) the water clock started at
+    meter: null,            // { wall, water, rate }: the speed reached, water s per s
     names: null,            // the scene's stream names: { grid (u16 a cell, 0 none), table } (stage 4 part 3)
     card: null,             // the stream card shown: its data and lines
     readbackTimeouts: {},   // readbacks given up after READBACK_TIMEOUT_MS, by name (guarded())
@@ -399,6 +412,7 @@ async function start() {
     reading.clear(); state.reading.gen++; state.reading.at = -Infinity; state.reading.stats = null;
     state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
+    state.clockStart = clockStartFor(state.seasonDay); state.clock?.reset(); state.meter = null;   // the clock starts at the season's day, 06:00 (decision 7)
     wakeSim();
   }
 
@@ -696,7 +710,7 @@ async function start() {
       format: SCENE_FORMAT, saved: new Date().toISOString(),
       landscape: { kind: L.kind, seed: L.seed, scene: L.scene, title: L.title, size: terrain.size, cellSize_m: terrain.cellSize, georeference: L.meta ? { crs: L.meta.crs, northWest_m: L.meta.northWest_m, source: L.meta.source } : null },
       controls, chosen: { ...sidebar.chosen }, walls: sidebar.flags('walls'), springs: state.springMarkers,
-      clocks: { waterSeconds: water.time, groundYears: erosion.years, longTermYears: longTerm.years },
+      clocks: { waterSeconds: water.time, groundYears: erosion.years, longTermYears: longTerm.years, startDay: state.clockStart },
       grids: { heights: 'heights.f32', change: 'change.f32', soil: 'soil.f32', water: 'water.f32', springs: 'springs.f32', format: 'float32 little-endian, row-major, row 0 north, column 0 west' },
       // The plants (stage 2): cover of cove, oak-pine, meadow, riparian (4 per cell), wetland, land use
       // (0 natural, 1 + meadow share managed), soil bucket (water m, ledger m), and their record
@@ -767,6 +781,7 @@ async function start() {
     for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart', 'power'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
     water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
+    state.clockStart = scene.clocks?.startDay ?? clockStartFor(state.seasonDay) - water.time / 86400;   // the date it was saved at
     state.landscape.title = scene.landscape.title;
     if (fct > 1) {
       state.landscape.downsampled = { from: saved, factor: fct };
@@ -784,6 +799,7 @@ async function start() {
       else if (group === 'damFloods') { state.damStorms = v === 'storms'; beaver.setFloodsBreach(state.damStorms); }
       else if (group === 'rain') setRain(v === 'on');
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
+      else if (group === 'clockSpeed') setClockSpeed(v);
       else if (group === 'waterRun') { state.waterRunning = v === 'run'; state.keepRunning = v === 'run'; }   // a press of "running" keeps it running (decision 99)
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
@@ -811,10 +827,14 @@ async function start() {
       else if (name === 'infiltration') { waterSettings.infiltration = v; water.setInfiltration(v); }
       else if (name === 'evaporation') { waterSettings.evaporation = v; water.setEvaporation(v); }
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
-      else if (name === 'waterSteps') { state.waterSteps = v; showSpeed(); }
+      else if (name === 'waterSteps') { state.waterSteps = v; setClockSpeed(null); }   // the fine control: steps a frame, no step lit
       else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
       else if (name === 'speedup') { erosionSettings.speedup = v; applyErosionLaw(); showSpeed(); }
-      else if (name === 'season') { setSeasonDay((v - 0.5) * 365 / 12); sidebar.showText('season', MONTHS[Math.round(v) - 1] ?? ''); }
+      else if (name === 'season') {
+        setSeasonDay((v - 0.5) * 365 / 12); sidebar.showText('season', MONTHS[Math.round(v) - 1] ?? '');
+        const now = clockDate(state.clockStart, water.time).dayOfYear;   // the date moves to the day chosen, at the same hour
+        state.clockStart = state.seasonDay + (now - Math.floor(now)) - water.time / 86400;
+      }
       else if (name === 'annualRain') { erosionSettings.annualRainMm = v; erosion.setAnnualRainfall(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
@@ -1043,18 +1063,32 @@ async function start() {
         // Plants over the same years, with the wetness index from this step's routing (summer state).
         renderer.compute(ecology.k.twi); ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR);
       } else {
-        const steps = stepsNow();
-        water.step(steps);
-        const sec = steps * water.dt;
-        const years = erosion.enabled ? erosion.yearsFor(sec) : 0;
-        ecology.afterWater(sec, years);
-        subsurface.afterWater(sec, { spread: true });
-        beaverAfterWater(sec, years);
+        const cap = stepsNow(), steps = state.clockSpeed ? state.clock.take(clockRate(), dt, cap) : cap;
+        if (steps > 0) {
+          water.step(steps);
+          const sec = steps * water.dt;
+          const years = erosion.enabled ? erosion.yearsFor(sec) : 0;
+          ecology.afterWater(sec, years);
+          subsurface.afterWater(sec, { spread: true });
+          beaverAfterWater(sec, years);
+        }
+        clockAfterFrame();
       }
     }
     view.render();
   }
 
+  // After a frame's water: the speed reached (over CLOCK_METER_MS), and at 1 day/s and faster the
+  // season follows the clock (decision 6).
+  function clockAfterFrame() {
+    const now = performance.now(), m = state.meter;
+    if (!m || water.time < m.water || now - m.wall > 3 * CLOCK_METER_MS) state.meter = { wall: now, water: water.time, rate: m && now - m.wall <= 3 * CLOCK_METER_MS ? m.rate : null };   // a new clock, or after a rest: measured afresh
+    else if (now - m.wall >= CLOCK_METER_MS) { m.rate = (water.time - m.water) / ((now - m.wall) / 1000); m.wall = now; m.water = water.time; }
+    if (state.clockSpeed && SPEED_S_PER_S[state.clockSpeed] >= SEASON_FOLLOWS_S_PER_S) {
+      const d = Math.floor(clockDate(state.clockStart, water.time).dayOfYear);
+      if (d !== state.seasonDay) { setSeasonDay(d); sidebar.setParam('season', d * 12 / 365 + 0.5, false); sidebar.showText('season', MONTHS[Math.min(11, Math.floor(d * 12 / 365))]); }
+    }
+  }
   // Beavers' dams after a batch of water (stage 3): leakage, the yearly 2-year-flood rule on the
   // ground clock, and with "floods breach dams" a look at the storm's power over the crests about
   // once a second of watching (a small readback, only while water runs: never while resting).
@@ -1274,7 +1308,23 @@ async function start() {
     if (cur > 1) { state.stepsCap = Math.max(1, Math.floor(cur * budget / ms)); state.slowHold = SLOW_FRAME_HOLD_FRAMES; }
   }
   function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
-  function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
+  function stepsWanted() {
+    const boost = firstRain() ? FIRST_RAIN_BOOST : 1;
+    if (!state.clockSpeed) return state.waterSteps * boost;
+    // A speed step: the steps that make up a frame's share at the frame rate reached.
+    const frameS = Math.min(1 / 20, Math.max(1 / 120, (state.frameMs || 1000 / 60) / 1000));
+    return Math.min(CLOCK_MAX_STEPS, Math.max(1, Math.ceil(SPEED_S_PER_S[state.clockSpeed] * boost * frameS / C.WATER_DT_S)));
+  }
+  function clockRate() { return state.clockSpeed ? SPEED_S_PER_S[state.clockSpeed] * (firstRain() ? FIRST_RAIN_BOOST : 1) : null; }
+  // The speed step: a key of SPEED_S_PER_S, or null (the slider's steps a frame).
+  function setClockSpeed(key) {
+    if (key !== null && !SPEED_S_PER_S[key]) throw new Error(`unknown clock speed "${key}"`);
+    state.clockSpeed = key; state.clock ??= new StepClock(C.WATER_DT_S); state.clock.reset(); state.meter = null;
+    if (key) sidebar.show('clockSpeed', key);
+    else for (const b of document.querySelectorAll('[data-group="clockSpeed"] button')) b.classList.remove('tg-on');
+    state.stepsCap = null;
+    showSpeed();
+  }
   function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(stepsWanted(), state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
   // Trees on or off by choice (remembered); turning them on measures what they cost a frame here,
   // drawn twice in a batch with and without them, and says so under the toggle (phones have no
@@ -1317,6 +1367,7 @@ async function start() {
     state.power = mode;
     try { localStorage.setItem('watershed-power', mode); } catch { /* storage blocked */ }
     applyPower();
+    setClockSpeed(POWER_MODES[mode].speed);   // each mode starts at its speed step
     const cap = gridCap(state.device, mode, state.gridOverride);
     if (cap === state.gridCap) return;
     state.gridCap = cap;
@@ -1361,6 +1412,7 @@ async function start() {
   else if (query.get('start') === 'noise') { await firstLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
   else { await firstLandscape({ kind: 'scene', scene: SCENES.doyles }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
   applyPower();
+  setClockSpeed(POWER_MODES[state.power].speed);   // the mode's speed step (stage 4 part 4)
   resize();
   // An adapter that does not say what it is: time the first frames at 1024 (water step and draw,
   // waited for on the GPU); too slow, and the landscape is made again at 512.
@@ -1383,7 +1435,6 @@ async function start() {
   setTool('look');
   setView('orbit');
 
-  const clock = (s) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = Math.floor(s) % 60; return `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`; };
   function hud() {
     showSpeed();
     const L = (terrain.extent / 1000).toFixed(0), r = state.readout, lt = state.groundMode === 'longterm';
@@ -1391,13 +1442,16 @@ async function start() {
     const lines = [
       `<span class="hv">${state.landscape.title}</span>, ${terrain.size} x ${terrain.size} cells of ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
-      `water time <span class="hv">${clock(water.time)}</span>${state.waterRunning ? '' : ' (paused)'}`,
+      CLOCK_LINE(clockDate(state.clockStart, water.time).text, tripTime(water.time), !state.waterRunning),
       lt
         ? `long term <span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> years of average weather (${erosionSettings.annualRainMm} mm of rain a year), ${C.LT_DT_YEARS} years a step`
         : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
       ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
     const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
+    // A speed step the graphics card cannot keep up with: what is reached.
+    const asked = clockRate(), reached = state.meter?.rate;
+    if (asked && reached !== null && reached !== undefined && state.waterRunning && !state.sim.asleep && state.groundMode !== 'longterm' && reached < SPEED_SHORT_SHARE * asked) lines.push(CLOCK_SHORT_LINE(speedText(asked), speedText(reached)));
     if (view.overlayName === 'edgetime') {
       const st = state.reading.stats;
       lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : READING_WAIT_LINE);
@@ -1421,7 +1475,7 @@ async function start() {
       : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
-      : [`<span class="hv">${clock(water.time)}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
+      : [`<span class="hv">${clockDate(state.clockStart, water.time).text}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
     if (nature) one.push(`${nature}x nature`);
     if (!state.waterRunning) one.push('paused');
     else if (state.sim.asleep) one.push('resting');
