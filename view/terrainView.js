@@ -5,6 +5,7 @@
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
   PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, SphereGeometry, LinearSRGBColorSpace,
+  Line, LineBasicNodeMaterial,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -84,12 +85,18 @@ const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
 const SPEED_RAMP_MAX_M_PER_S = 3;        // m/s; chosen, top of the speed colours
+const LEAF_LIFT_M = 4;                   // m the leaf's path is drawn above the ground or water, so it is not hidden in it; chosen
+const LEAF_MARKER_SHARE = 1 / 250;       // the leaf marker's radius as a share of the map's width; chosen (40 m on a 10 km map)
+const LEAF_MARKER_GEOMETRY = new SphereGeometry(1, 16, 12);
 const SPRING_MARKER_HEIGHT_M = 120;      // m; chosen, so a spring shows from across the valley
 const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT_M, 16);
 // Colours given as hex are display values: set without three.js's sRGB-to-linear step (the canvas
 // draws unconverted, decision 56).
 const displayColour = (hex) => new Color().setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255, LinearSRGBColorSpace);
 const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x66e0ff) });
+const LEAF_MATERIAL = new LineBasicNodeMaterial({ color: displayColour(0xffd166) });
+const LEAF_GHOST_MATERIAL = new LineBasicNodeMaterial({ color: displayColour(0xffd166), transparent: true, opacity: 0.35 });
+const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
 const LODGE_GEOMETRY = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);   // a dome, scaled to LODGE_RADIUS_M and LODGE_HEIGHT_M
 const LODGE_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x6b4a2b) });
 
@@ -266,6 +273,40 @@ export class TerrainView {
     for (const l of this._lodges) { const m = new Mesh(LODGE_GEOMETRY, LODGE_MATERIAL); m.userData.lodge = l; m.scale.set(LODGE_RADIUS_M, LODGE_HEIGHT_M, LODGE_RADIUS_M); this.lodgeGroup.add(m); }
     this._placeLodges();
     this.scene.add(this.lodgeGroup);
+  }
+  // A dropped leaf's path ([{x, y, z}] in metres, y the ground or water surface), drawn as the leaf
+  // follows it (setLeafProgress, 0 to 1 along its length), and the last trip from the same spot as a
+  // faint ghost; null clears.
+  setLeafPaths(path, ghost = null) {
+    for (const o of [this.leafLine, this.leafGhost, this.leafMarker]) if (o) { this.scene.remove(o); o.geometry !== LEAF_MARKER_GEOMETRY && o.geometry?.dispose(); }
+    this.leafLine = this.leafGhost = this.leafMarker = null;
+    this._leaf = path ? { path, ghost } : null;
+    if (!path) return;
+    const line = (pts, mat) => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(3 * pts.length), 3)); const l = new Line(g, mat); l.frustumCulled = false; return l; };
+    this.leafLine = line(path, LEAF_MATERIAL); this.scene.add(this.leafLine);
+    if (ghost) { this.leafGhost = line(ghost, LEAF_GHOST_MATERIAL); this.scene.add(this.leafGhost); }
+    this.leafMarker = new Mesh(LEAF_MARKER_GEOMETRY, LEAF_MARKER_MATERIAL); this.scene.add(this.leafMarker);
+    // Distance along the path, for the progress.
+    const d = [0]; for (let k = 1; k < path.length; k++) d.push(d[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z));
+    this._leaf.along = d;
+    this._placeLeaf();
+    this.setLeafProgress(0);
+  }
+  setLeafProgress(f) {
+    if (!this._leaf) return;
+    const { path, along } = this._leaf, total = along[along.length - 1], want = f * total;
+    let k = 1; while (k < path.length - 1 && along[k] < want) k++;
+    this.leafLine.geometry.setDrawRange(0, f >= 1 ? path.length : k);
+    const a = path[k - 1], b = path[Math.min(k, path.length - 1)], seg = along[Math.min(k, path.length - 1)] - along[k - 1], u = seg > 0 ? Math.min(1, Math.max(0, (want - along[k - 1]) / seg)) : 1;
+    const e = this.exaggeration.value, r = (this._extent ?? 10000) * LEAF_MARKER_SHARE;
+    this.leafMarker.scale.setScalar(r);
+    this.leafMarker.position.set(a.x + (b.x - a.x) * u, ((a.y + (b.y - a.y) * u) + LEAF_LIFT_M) * e + r * 0.5, a.z + (b.z - a.z) * u);
+  }
+  _placeLeaf() {
+    if (!this._leaf) return;
+    const e = this.exaggeration.value;
+    const fill = (l, pts) => { if (!l) return; const a = l.geometry.attributes.position; for (let k = 0; k < pts.length; k++) a.setXYZ(k, pts[k].x, (pts[k].y + LEAF_LIFT_M) * e, pts[k].z); a.needsUpdate = true; };
+    fill(this.leafLine, this._leaf.path); fill(this.leafGhost, this._leaf.ghost);
   }
   _placeLodges() { const e = this.exaggeration.value; for (const m of this.lodgeGroup?.children ?? []) { const l = m.userData.lodge; m.position.set(l.x, l.y * e, l.z); m.scale.y = LODGE_HEIGHT_M * e; } }
   _placeSprings() {
@@ -557,7 +598,7 @@ export class TerrainView {
   }
   setExaggeration(x) {
     const before = this._midHeight();
-    this.exaggeration.value = x; this._placeSprings(); this._placeLodges();
+    this.exaggeration.value = x; this._placeSprings(); this._placeLodges(); this._placeLeaf(); if (this._leaf) this.setLeafProgress(1);
     // Keep looking at the same part of the landscape when heights are drawn taller or flatter.
     if (this.orbitControls) {
       const dy = this._midHeight() - before;

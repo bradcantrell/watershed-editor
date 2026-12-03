@@ -13,6 +13,7 @@ import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
+import { walkLeaf, filledGround, drainageArea, tripTime, TR55_SHEET_N } from './model/leaf.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
@@ -32,7 +33,7 @@ const STROKE_TOOLS = new Set([...SCULPT_TOOLS, ...LINE_TOOLS, 'rain', 'section',
 const CURSOR_TOOLS = new Set([...SCULPT_TOOLS, 'rain', 'spring', 'plants', 'beaver']);
 const PICK_TOOLS = new Set([...CURSOR_TOOLS, ...LINE_TOOLS, 'section']);
 const TOOL_KEYS = ['look', 'raise', 'lower', 'smooth', 'flatten', 'wall', 'channel', 'rain', 'spring'];   // keys 1-9
-const TOOLS = [...TOOL_KEYS, 'section', 'plants', 'beaver'];
+const TOOLS = [...TOOL_KEYS, 'section', 'plants', 'beaver', 'leaf'];
 const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];   // the plant brush's communities, in the model's order
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const GROWN_SEEDS = [1, 2, 3, 4];   // seeds with a landscape grown by erosion in scenes/grown-<seed>/ (decision 60)
@@ -89,6 +90,14 @@ const RUNNING_LABEL = 'running';
 const RESTING_LABEL = 'resting';
 const RESTING_LINE = 'resting, nothing is changing, click or press space to run';
 const RESTING_DRY_LINE = 'resting, the land is dry, turn on rain to see water flow';
+const LEAF_SCREEN_MS = 8000;             // ms a leaf takes to follow its path on screen, whatever the trip's length; chosen
+const LEAF_NOTICE_MS = 12000;            // ms the leaf's trip stays said; chosen
+const LEAF_SAME_SPOT_CELLS = 3;          // cells; a drop this near the last is the same spot, and the last trip is kept to compare; chosen
+const LEAF_EDGE = (t, d) => `the leaf reached the edge of the map after ${t}, ${d} downstream`;
+const LEAF_POND = (t, d) => `the leaf came to rest in a pond with no way out after ${t}, ${d} downstream`;
+const LEAF_HOLLOW = (t, d) => `the leaf came to rest in a dry hollow after ${t}, ${d} downstream. Water stays here until the hollow fills`;
+const LEAF_CAP = (d) => `the leaf was still going after ${d}`;
+const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -329,6 +338,7 @@ async function start() {
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
     state.keepRunning = false;   // a new landscape may rest again once settled
+    state.leaf = null; state.leafAnim = null; view.setLeafPaths(null);
     state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     wakeSim();
@@ -658,6 +668,7 @@ async function start() {
     keys: {
       ...Object.fromEntries(TOOL_KEYS.map((t, k) => [String(k + 1), () => setTool(t)])),
       x: () => setTool('section'),
+      d: () => setTool('leaf'),
       p: () => setTool('plants'),
       v: () => setView(view.mode === 'plan' ? 'orbit' : 'plan'),
       t: () => setRain(!waterSettings.rainOn),
@@ -729,7 +740,7 @@ async function start() {
 
   const pointer = new Pointer(canvas, {
     wantsStroke: () => STROKE_TOOLS.has(state.tool),
-    wantsClick: () => state.tool === 'spring' || state.tool === 'beaver',
+    wantsClick: () => state.tool === 'spring' || state.tool === 'beaver' || state.tool === 'leaf',
     onStrokeStart: () => {
       pick();
       if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) { terrain.saveUndo(); state.lastEdit = 'ground'; }
@@ -739,7 +750,7 @@ async function start() {
       if (LINE_TOOLS.has(state.tool) || state.tool === 'section') terrain.lineBegin();
     },
     onStrokeEnd: () => { if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) beaver.afterGroundEdit(); },   // the dams' records follow the edited ground
-    onClick: () => (state.tool === 'beaver' ? releaseBeavers() : placeSpring()),
+    onClick: () => (state.tool === 'beaver' ? releaseBeavers() : state.tool === 'leaf' ? dropLeaf().catch((e) => { if (!e?.readbackTimeout) console.error(e); }) : placeSpring()),
     wantsLongPress: () => state.tool === 'look',
     onLongPress: (x, y) => { showValueAt(x, y).catch(() => {}); },
   });
@@ -792,6 +803,54 @@ async function start() {
     const p = await terrain.readPick();
     if (!p.hit) return null;
     return releaseAt(p.x, p.z);
+  }
+  // Drop a leaf (stage 4 part 1, model/leaf.js): where the water from the picked spot goes and how
+  // long it takes to leave the map, walked on the CPU over one readback; drawn as a path the leaf
+  // follows in LEAF_SCREEN_MS, with the last trip from the same spot kept faint beside it.
+  async function dropLeaf() {
+    if (!pick()) return null;
+    const p = await terrain.readPick();
+    if (!p.hit) return null;
+    return dropLeafAt(p.x, p.z);
+  }
+  async function dropLeafAt(x, z) {
+    const N = terrain.size, dx = terrain.cellSize;
+    const [ground, depth, vel, cov, use] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const open = terrain.openEdges;
+    const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
+    const sheetN = (k) => leafSheetN(cov, use, lc, k);
+    const paved = (k) => !!lc && (lc[k] === 23 || lc[k] === 24);   // NLCD developed, medium and high intensity
+    const filled = filledGround(ground, N, open), { area } = drainageArea(filled, N, dx);
+    const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved }, [x, z]);
+    const at = (px, pz) => { const i = Math.min(N - 1, Math.max(0, Math.floor(px / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(pz / dx))), k = j * N + i; return ground[k] + Math.max(0, depth[k]); };
+    const path = trip.points.map(([px, pz, t]) => ({ x: px, y: at(px, pz), z: pz, t }));
+    // The last trip from (about) the same spot: kept as a ghost to compare.
+    const same = state.leaf && Math.hypot(state.leaf.from[0] - x, state.leaf.from[1] - z) < LEAF_SAME_SPOT_CELLS * dx ? state.leaf : null;
+    state.leaf = { from: [x, z], trip, path, before: same ? same.trip : null };
+    view.setLeafPaths(path, same ? same.path : null);
+    state.leafAnim = { t0: performance.now() };
+    activity.wake();
+    return trip;
+  }
+  // Manning's n for sheet flow at cell k (TR-55 Table 3-1) from what grows there.
+  function leafSheetN(cov, use, lc, k) {
+    const n = TR55_SHEET_N;
+    if (lc && (lc[k] === 22 || lc[k] === 23 || lc[k] === 24)) return n.smooth;   // NLCD developed: paved and built ground
+    if (lc && lc[k] === 82) return n.cultivatedLow;                               // NLCD cultivated crops
+    const a = cov.a, q = [a[4 * k], a[4 * k + 1], a[4 * k + 2], a[4 * k + 3], cov.w[k]], tot = q.reduce((u, v) => u + v, 0);
+    if (tot < 0.05) return n.fallow;                                              // bare ground
+    if (use[k] >= 1) return n.shortGrass;                                         // kept as pasture: grazed, short
+    const m = q.indexOf(Math.max(...q));
+    return m === 0 || m === 3 ? n.woodsDense : m === 1 ? n.woodsLight : n.denseGrass;   // cove and streamside: dense underbrush; oak-pine: light; meadow and wetland: dense grasses (chosen)
+  }
+  function leafNotice() {
+    const L = state.leaf, tr = L.trip, km = tr.metres >= 1000 ? `${(tr.metres / 1000).toFixed(1)} km` : `${Math.round(tr.metres)} m`;
+    const text = tr.end === 'edge' ? LEAF_EDGE(tripTime(tr.seconds), km)
+      : tr.end === 'pond' ? LEAF_POND(tripTime(tr.seconds), km)
+      : tr.end === 'hollow' ? LEAF_HOLLOW(tripTime(tr.seconds), km) : LEAF_CAP(km);
+    const b = L.before, before = b && b.end === 'edge' && tr.end === 'edge' && Math.abs(b.seconds - tr.seconds) > 0.02 * tr.seconds ? LEAF_BEFORE(tripTime(b.seconds)) : '';
+    showNotice(text + before, LEAF_NOTICE_MS);
+    state.leafText = text + before;
   }
   async function releaseAt(x, z) {
     let why;
@@ -1104,7 +1163,7 @@ async function start() {
     const L = state.landscape, full = L?.meta?.downsampled?.from ?? L?.askedSize ?? L?.size;
     if (L && L.kind !== 'heights' && (L.size > cap || (L.size < full && L.size < cap))) await restart();
   }
-  activity = new Activity({ canvas, frame: loop, busy: () => !state.filling && state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting) });
+  activity = new Activity({ canvas, frame: loop, busy: () => !state.filling && state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting || !!state.leafAnim) });
   // Anything done outside the canvas (sidebar, keys) may change the simulation; on the canvas, a
   // camera drag or a hover only needs drawing (a tool stroke wakes the simulation itself).
   for (const type of ['pointerdown', 'keydown', 'input', 'change', 'click']) {
@@ -1254,6 +1313,11 @@ async function start() {
             .catch(() => {}).finally(() => { state.gpuBusy = false; });
         }
       }
+      if (state.leafAnim) {
+        const f = Math.min(1, (now - state.leafAnim.t0) / LEAF_SCREEN_MS);
+        view.setLeafProgress(f);
+        if (f >= 1) { state.leafAnim = null; leafNotice(); }
+      }
       hud();
     }
   }
@@ -1276,6 +1340,7 @@ async function start() {
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
     get readbackTimeouts() { return state.readbackTimeouts; },
+    dropLeafAt, get leaf() { return state.leaf; },
     activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },

@@ -1337,3 +1337,37 @@ while building inside an approved step and reported afterwards.
   - 49 and 81 now turn resting on, since full no longer rests by default.
 - **Who:** Brad reported it; Claude (hub) designed the fix and the strings' wording; Claude (build).
 - **Revisit:** `showRunState`, `restWhenSettled`, `setRestWhenSettled`, `state.keepRunning`, the space key in `main.js`; check 83.
+
+### 100. Stage 4, reading the watershed: the plan approved, and part 1, drop a leaf
+- **Approved:** Brad (2026-12-03, relayed by Claude (hub)) approved `docs/STAGE-4-PLAN-READING.md` with its seven decisions as recommended:
+  1. a CPU walk on one readback, not a GPU tracer;
+  2. TR-55's dry-ground speeds;
+  3. a 0.1 km² stream threshold to start, tuned to NHD's density after part 2's comparison;
+  4. names from NHDPlus HR;
+  5. speed steps replace the speed slider, which is kept under "more", with an "asked X, running Y" readout;
+  6. the season follows the clock at 1 day/s and faster;
+  7. the calendar starts at the season's day, 06:00.
+- **Part 1, the leaf (`model/leaf.js`, the "leaf" tool, key D):** a click drops a leaf. One readback of the ground, depth, velocity, cover and land use, all through `guarded()`. The walk then runs on the CPU, the leaf follows its path on screen in 8 s, and a notice gives the time and distance to the edge. A drop near the last one keeps the last trip as a faint ghost and says "against X last time from here".
+  - **TR-55 read** (USDA SCS 1986, Technical Release 55, 2nd ed., chapter 3, pp. 3-1 to 3-4, and Appendix F):
+    - travel time is length over velocity (eq. 3-1);
+    - sheet flow uses Manning's kinematic solution, Tt = 0.007 (nL)^0.8 / (P2^0.5 s^0.4) in hours (eq. 3-3), "for sheet flow of less than 300 feet". The plan said 100 ft; TR-55 says 300, and the walk uses 300;
+    - Manning's n for sheet flow comes from Table 3-1. The model's plants map onto it: cove and streamside forest 0.80 (dense underbrush), oak-pine 0.40 (light underbrush), meadow and wetland 0.24 (dense grasses), pasture 0.15 (short grass), bare ground 0.05 (fallow), NLCD developed 0.011 (smooth), cultivated 0.06. The mapping is chosen;
+    - shallow concentrated flow is V = 16.1345 s^0.5 ft/s unpaved and 20.3282 s^0.5 paved (Appendix F). NLCD developed, medium and high, counts as paved;
+    - lakes: TR-55 takes their travel time as zero (p. 3-4), because its time is the flood wave's. A leaf rides the water itself, so a pond adds its mean residence time, V / Q.
+  - **P2**, the 2-year 24-hour rain: 3.61 in, from NOAA Atlas 14 volume 2, version 3, annual maximum series, at Doyles River (38.17 N 78.68 W; the precipitation frequency data server, read 2026-12-03). TR-55's own example uses 3.6 in. It is used for every landscape (chosen).
+  - **TR-55's segments, told apart by drainage area** (D8 on the filled ground, one pass in topological order):
+    - **Hillsides** (under 0.1 km²) use sheet flow for the first 300 ft, then shallow concentrated flow, wet or not. The plan had the live velocity wherever there is water. But the model's water on hillsides is a sheet across whole 10 m cells, moving 0.1 to 5 cm/s, where real hillsides gather it into rills below the grid. With it, trips took 3 to 6 times longer than TR-55's.
+    - **Channels** use the live velocity where the water moves (deeper than 1 mm, faster than 2 cm/s). A channel with still or no water uses shallow concentrated flow's speed, chosen: TR-55 gives Manning for channels, but the model has no channel cross section below its cells.
+    - **Ponds** (still water over 0.1 m) add V / Q, then the walk jumps to the outlet.
+    - **Dry hollows**, filled more than 1 cm, end the trip there ("water stays here until the hollow fills"). The noise hills keep real hollows up to 1.3 m, but the shipped scenes have none.
+  - **Found, for the hub and Brad:** the model's channels are slow. In a 30 mm/h storm on Doyles River at 1024, after 1.5 h, the fastest water moves 1.6 m/s. A leaf's channel stretch then averages about 0.15 m/s, so trips take 12 to 22 h against 5 to 7 h on TR-55's speeds alone. The channels are spread across 10 m cells, wider and shallower than the real ones. This is reported, not tuned. Claude (hub) kept the rule as it is, with the live water in channels: the leaf rides the model's own water, so dams, ponds and storms change its trip. It is open item 34 (a channel width below the grid, or a Manning channel section, could fix it later).
+  - **Cost:** a drop takes 0.25 s at 1024 and 1.4 s at 2048 here (fill, area and walk; the readback is 150 MB at 2048).
+- **Checks:** 84 (new):
+  - a dry plane against TR-55 by hand (exact);
+  - moving water, time = length / speed (exact);
+  - a pond adds V / Q (exact);
+  - a dry hollow ends the trip;
+  - a wall across a leaf's way on Doyles River ends it in the hollow behind the wall, and undo gives the old trip back exactly;
+  - 25 seeded leaves on each shipped scene and grown seed all reach an edge.
+- **Who:** Brad (the plan and its decisions); Claude (hub); Claude (build).
+- **Revisit:** `model/leaf.js`; `dropLeafAt`, `leafSheetN`, `LEAF_*` in `main.js`; `setLeafPaths` in `view/terrainView.js`; check 84.
