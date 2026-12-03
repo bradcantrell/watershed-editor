@@ -83,6 +83,7 @@ const FILL_MS_GOVERNED = 1500;           // ms of wall time at most for the spin
 const FILL_MS_FULL = 1000;               // ms at full power; chosen (the hub, 2026-12-02)
 const FILL_CHUNK_MS = 150;               // ms of GPU work a chunk of the spin-up aims at, so its cap is kept; chosen
 const FILL_FIRST_STEPS = 64;             // water steps in the first chunk, to time them; chosen
+const READBACK_TIMEOUT_MS = 8000;       // ms a readback from the GPU may take before it is given up; chosen (a 2048 speed test takes about 0.1 s here; one hung in a full run of the checks with the GPU shared)
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -108,6 +109,7 @@ async function start() {
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
+    readbackTimeouts: {},   // readbacks given up after READBACK_TIMEOUT_MS, by name (guarded())
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
@@ -822,12 +824,12 @@ async function start() {
     state.beaverYears = (state.beaverYears ?? 0) + years;
     if (!state.beaverBusy && beaver.yearAcc + state.beaverYears >= 1) {
       const y = state.beaverYears; state.beaverYears = 0; state.beaverBusy = true;
-      beaver.advance(y).then(() => view.setLodges(beaver.lodges())).catch((e) => console.error(e)).finally(() => { state.beaverBusy = false; });
+      guarded('beavers', beaver.advance(y)).then(() => view.setLodges(beaver.lodges())).catch((e) => { if (!e?.readbackTimeout) console.error(e); }).finally(() => { state.beaverBusy = false; });
     }
     const now = performance.now();
     if (beaver.floodsBreach && !state.beaverFloodBusy && now - (state.beaverFloodAt ?? 0) > BEAVER_FLOOD_LOOK_MS) {
       state.beaverFloodBusy = true; state.beaverFloodAt = now;
-      beaver.floodEvents().finally(() => { state.beaverFloodBusy = false; });
+      guarded('floods', beaver.floodEvents()).catch(skipTimeout).finally(() => { state.beaverFloodBusy = false; });
     }
   }
 
@@ -837,7 +839,7 @@ async function start() {
     if (!pointer.stroking && state.sectionData) return;
     if (now - state.sectionAt < SECTION_READ_MS) return;
     state.sectionAt = now; state.sectionBusy = true;
-    section.read().then((d) => { if (d.ok) state.sectionData = d; sectionView.draw(state.sectionData, view.exaggeration.value); }).finally(() => { state.sectionBusy = false; });
+    guarded('section', section.read()).then((d) => { if (d.ok) state.sectionData = d; sectionView.draw(state.sectionData, view.exaggeration.value); }).catch(skipTimeout).finally(() => { state.sectionBusy = false; });
   }
 
   // Scale bar and north arrow over the map view.
@@ -868,6 +870,20 @@ async function start() {
     s.asleep = false; s.passes = 0; s.receding = 0; s.prev = null; s.need = SETTLED_READOUTS; s.wokeAt = performance.now();
     activity?.wake();
   }
+  // A readback from the GPU that may never come back (2026-12-03: one hung in a full run of the
+  // checks, and the page then never rested and its numbers stood still): given up after
+  // READBACK_TIMEOUT_MS, counted by name in state.readbackTimeouts, so the caller skips that
+  // readout and its busy flag clears. A late answer is dropped (the race has settled).
+  function guarded(name, promise) {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => {
+      state.readbackTimeouts[name] = (state.readbackTimeouts[name] ?? 0) + 1;
+      console.warn(`watershed: the ${name} readback took over ${READBACK_TIMEOUT_MS / 1000} s and was skipped (${state.readbackTimeouts[name]} so far)`);
+      reject(Object.assign(new Error(`${name} readback timed out`), { readbackTimeout: true }));
+    }, READBACK_TIMEOUT_MS); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  }
+  const skipTimeout = (e) => { if (!e?.readbackTimeout) throw e; };   // a timed-out readback is skipped; any other error still surfaces
   function rest() { state.sim.asleep = true; state.sim.restedAt = performance.now(); hud(); }
   // The spin-up of a new landscape (2026-12-02): its surface starts empty, so before the first
   // frame the water runs on the ground's seepage alone, undrawn, in batches timed on the GPU,
@@ -950,7 +966,7 @@ async function start() {
     if (!(r.stored > 0)) { if (!r.seepingKnown || r.seeping > 0) { s.passes = 0; return; } s.restedBy = 'dry'; rest(); return; }
     s.testing = true;
     const woke = s.wokeAt;
-    Promise.all([water.readDepth(), water.readVelocity()]).then(([d, v]) => {
+    guarded('speed', Promise.all([water.readDepth(), water.readVelocity()])).then(([d, v]) => {
       if (s.wokeAt !== woke) return;
       let fastest = 0;
       for (let k = 0; k < d.length; k++) if (d[k] > SETTLED_DEPTH_M) { const sp = Math.hypot(v[2 * k], v[2 * k + 1]); if (sp > fastest) fastest = sp; }
@@ -1173,14 +1189,14 @@ async function start() {
       updateSection(now);
       if (view.overlayName === 'cutfill' && !state.cutFillBusy && now - state.cutFillAt > CUTFILL_SCALE_MS) {
         state.cutFillAt = now; state.cutFillBusy = true;
-        updateCutFillScale().finally(() => { state.cutFillBusy = false; });
+        guarded('cutfill', updateCutFillScale()).catch(skipTimeout).finally(() => { state.cutFillBusy = false; });
       }
       drawFurniture();
       state.gpuFrames++;
       if (awake && now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
         state.readoutAt = now; state.readoutBusy = true;
         const startedAt = performance.now();
-        Promise.all([water.readout(), subsurface.readout()]).then(([r, u]) => {
+        guarded('readout', Promise.all([water.readout(), subsurface.readout()])).then(([r, u]) => {
           // Water coming out of the ground (return flow and base flow), as a rate between readouts.
           // A readout under way when the ground was reset or started again is dropped, so the rate
           // always spans one run of the ground's clock.
@@ -1189,11 +1205,11 @@ async function start() {
           r.seepingKnown = !!p && u.time > p.time && u.handed > p.handed;   // measured across at least one of the ground's hand-offs to the surface
           if (!u.stale) state.underReadout = u;
           r.startedAt = startedAt; state.readout = r; settleTest(r); governor();
-        }).finally(() => { state.readoutBusy = false; });
+        }).catch(skipTimeout).finally(() => { state.readoutBusy = false; });
         // GPU time: the queries hold the total since the last resolve, so divide by the frames since.
         if (!state.gpuBusy) {
           const frames = state.gpuFrames; state.gpuFrames = 0; state.gpuBusy = true;
-          Promise.all([renderer.resolveTimestampsAsync('render'), renderer.resolveTimestampsAsync('compute')])
+          guarded('timestamps', Promise.all([renderer.resolveTimestampsAsync('render'), renderer.resolveTimestampsAsync('compute')]))
             .then(([r, c]) => { if (frames > 0 && Number.isFinite(r + c)) state.gpuMs = (r + c) / frames; })
             .catch(() => {}).finally(() => { state.gpuBusy = false; });
         }
@@ -1219,6 +1235,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
+    get readbackTimeouts() { return state.readbackTimeouts; },
     activity, setPower, setTrees, wakeSim, fillStreams, stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },

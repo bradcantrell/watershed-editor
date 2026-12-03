@@ -1274,3 +1274,14 @@ while building inside an approved step and reported afterwards.
 - **Checks:** 80 (new): the opening at balanced 512 has at least 5,000 m³ and 500 cells over 5 mm at ready, the clock under 120 s, no ground years, and the spin-up within 2.5 s. 79 still holds.
 - **Who:** Claude (hub) asked for it and set the caps; Claude (build).
 - **Revisit:** `fillStreams`, `FILL_*` in `main.js`; checks 79, 80.
+
+### 97. A readback that never comes back is given up (amends decision 63)
+- **Asked:** in one full run of the checks, with the GPU shared by another program (69 % busy), two checks failed in a way that fits a GPU readback that never resolved. In check 49 the speed test stayed under way, so the page never rested. In check 79 the readout stayed busy, so the numbers stood still. Neither failure came back in five more runs. On a user's machine it would leave the page never resting and its numbers frozen.
+- **Decided:** every page-side readback goes through `guarded(name, promise)` in `main.js`: the readout, the speed test, the beavers' year and flood look, the section probe, the cut/fill scale, and the GPU timestamps.
+  - After READBACK_TIMEOUT_MS (8 s; chosen, against about 0.1 s for a 2048 speed test here) it is given up, and its busy flag clears.
+  - It is counted by name in `watershed.readbackTimeouts`, with a console warning, and a late answer is dropped.
+  - Any other error still surfaces.
+- **Open:** why the readback hung is not known. The GPU was shared at the time, and it did not happen again.
+- **Checks:** 81 (new): the readout and the speed test's depth read each hang once, as promises that never resolve. Both are counted, and the page rests.
+- **Who:** Claude (hub) asked for it; Claude (build).
+- **Revisit:** `guarded`, `READBACK_TIMEOUT_MS` in `main.js`; check 81.
