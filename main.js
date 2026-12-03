@@ -85,6 +85,10 @@ const FILL_MS_FULL = 1000;               // ms at full power; chosen (the hub, 2
 const FILL_CHUNK_MS = 150;               // ms of GPU work a chunk of the spin-up aims at, so its cap is kept; chosen
 const FILL_FIRST_STEPS = 64;             // water steps in the first chunk, to time them; chosen
 const READBACK_TIMEOUT_MS = 8000;       // ms a readback from the GPU may take before it is given up; chosen (a 2048 speed test takes about 0.1 s here; one hung in a full run of the checks with the GPU shared)
+const RUNNING_LABEL = 'running';
+const RESTING_LABEL = 'resting';
+const RESTING_LINE = 'resting, nothing is changing, click or press space to run';
+const RESTING_DRY_LINE = 'resting, the land is dry, turn on rain to see water flow';
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -114,6 +118,8 @@ async function start() {
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
+    keepRunning: false,     // "running" pressed (or space): no rest until a pause, a new landscape or a hidden tab (decision 99)
+    restSetting: null,      // "rest when settled": true, false, or null for the power mode's default (on for balanced and saver)
     power: 'full', stepsCap: null, fullOk: 0, slowFrames: 0, slowHold: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
@@ -322,6 +328,7 @@ async function start() {
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
+    state.keepRunning = false;   // a new landscape may rest again once settled
     state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     wakeSim();
@@ -401,7 +408,22 @@ async function start() {
   }
   // The season the plants are drawn in (storm mode), as a day of the year.
   function setSeasonDay(d) { state.seasonDay = ((Math.round(d) % 365) + 365) % 365; if (state.groundMode !== 'longterm') view.setDayOfYear(state.seasonDay); }
-  function setWaterRunning(on) { state.waterRunning = on; sidebar.show('waterRun', on ? 'run' : 'pause'); wakeSim(); }
+  function setWaterRunning(on) { state.waterRunning = on; if (!on) state.keepRunning = false; sidebar.show('waterRun', on ? 'run' : 'pause'); wakeSim(); }
+  // Resting when settled (decision 63): on by default for balanced and saver, off for full (decision 99).
+  function restWhenSettled() { return state.restSetting ?? state.power !== 'full'; }
+  function setRestWhenSettled(on) {
+    state.restSetting = on === null ? null : !!on;
+    document.querySelector('[data-action="restSettled"]')?.classList.toggle('tg-on', restWhenSettled());
+    wakeSim();
+  }
+  // The "running" button reads "resting" while the page rests, so a lit "running" with a stopped
+  // clock says why (decision 99).
+  function showRunState() {
+    const b = document.querySelector('[data-group="waterRun"] [data-value="run"]');
+    if (!b) return;
+    const resting = state.waterRunning && state.sim.asleep;
+    if (b.classList.contains('resting') !== resting) { b.classList.toggle('resting', resting); b.textContent = resting ? RESTING_LABEL : RUNNING_LABEL; }
+  }
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
     sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
@@ -586,7 +608,7 @@ async function start() {
       else if (group === 'damFloods') { state.damStorms = v === 'storms'; beaver.setFloodsBreach(state.damStorms); }
       else if (group === 'rain') setRain(v === 'on');
       else if (group === 'rainWhere') { waterSettings.rainWhere = v; water.setRainWhere(v); view.setRainMapVisible(v === 'painted'); }
-      else if (group === 'waterRun') state.waterRunning = v === 'run';
+      else if (group === 'waterRun') { state.waterRunning = v === 'run'; state.keepRunning = v === 'run'; }   // a press of "running" keeps it running (decision 99)
       else if (group === 'erosion') { erosionSettings.on = v === 'on'; erosion.setEnabled(erosionSettings.on); }
       else if (group === 'erosionLaw') { erosionSettings.law = v; applyErosionLaw(); }
       else if (group === 'groundMode') setGroundMode(v);
@@ -630,6 +652,7 @@ async function start() {
       else if (a === 'video') toggleVideo();
       else if (a === 'orbit') orbitVideo();
       else if (a === 'trees') setTrees(view.plantsDrawn === false);
+      else if (a === 'restSettled') setRestWhenSettled(!restWhenSettled());
       else if (a === 'contours') { state.contours = state.contours ? 0 : contourInterval(); view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
     },
     keys: {
@@ -645,7 +668,8 @@ async function start() {
       h: () => { state.helpHidden = !state.helpHidden; },
       '?': () => guide.toggle(),
       'ctrl+z': () => undo(),
-      ' ': () => setWaterRunning(!state.waterRunning),
+      // Space pauses running water; while paused or resting it runs, and keeps running (decision 99).
+      ' ': () => { if (state.waterRunning && !state.restingAtKey) setWaterRunning(false); else { state.keepRunning = true; setWaterRunning(true); } },
       '[': () => setBrush({ radius: terrain.brush.radius * 0.8 }),
       ']': () => setBrush({ radius: terrain.brush.radius * 1.25 }),
       ',': () => setBrush({ strength: terrain.brush.strength - 0.1 }),
@@ -876,6 +900,7 @@ async function start() {
     const s = state.sim;
     s.asleep = false; s.passes = 0; s.receding = 0; s.prev = null; s.need = SETTLED_READOUTS; s.wokeAt = performance.now();
     activity?.wake();
+    showRunState();
   }
   // A readback from the GPU that may never come back (2026-12-03: one hung in a full run of the
   // checks, and the page then never rested and its numbers stood still): given up after
@@ -951,6 +976,7 @@ async function start() {
   function settleTest(r) {
     const s = state.sim;
     if (s.asleep || s.testing || state.groundMode === 'longterm' || !state.waterRunning) return;
+    if (state.keepRunning || !restWhenSettled()) { s.passes = 0; s.receding = 0; s.prev = null; return; }   // decision 99
     const quiet = !waterSettings.rainOn && !state.springMarkers.length && !pointer.stroking && !state.recorder && !state.orbiting;
     if (!quiet || r.startedAt <= s.wokeAt) { s.passes = 0; s.receding = 0; s.prev = null; return; }
     // Receding: the stored water changes slowly.
@@ -1056,6 +1082,7 @@ async function start() {
   }
   function applyPower() {
     const P = POWER_MODES[state.power];
+    document.querySelector('[data-action="restSettled"]')?.classList.toggle('tg-on', restWhenSettled());
     activity.fpsCap = state.onBattery ? (P.batteryFpsCap || P.fpsCap) : P.fpsCap;
     // Drawn trees and grass: off on phones (unless full power) and in saver, unless chosen (decision 72).
     view.plantsDrawn = state.treesChoice ?? (P.trees && !(state.device.compact && state.power !== 'full'));
@@ -1081,9 +1108,14 @@ async function start() {
   // Anything done outside the canvas (sidebar, keys) may change the simulation; on the canvas, a
   // camera drag or a hover only needs drawing (a tool stroke wakes the simulation itself).
   for (const type of ['pointerdown', 'keydown', 'input', 'change', 'click']) {
-    document.addEventListener(type, (e) => { if (e.target === canvas) activity.wake(); else wakeSim(); }, { capture: true, passive: true });
+    document.addEventListener(type, (e) => {
+      if (type === 'keydown') state.restingAtKey = state.waterRunning && state.sim.asleep;   // before this wakes it: space then runs, not pauses (decision 99)
+      if (e.target === canvas) activity.wake(); else wakeSim();
+    }, { capture: true, passive: true });
   }
   for (const type of ['pointermove', 'wheel']) canvas.addEventListener(type, () => activity.wake(), { passive: true });
+  // A hidden tab lets the page rest again once it settles (decision 99); hidden, it draws nothing anyway.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') state.keepRunning = false; });
   navigator.getBattery?.().then((b) => { const upd = () => { state.onBattery = !b.charging; applyPower(); }; upd(); b.addEventListener('chargingchange', upd); }).catch(() => {});
   // The first landscape: if it does not fit in the graphics memory, try FALLBACK_GRID cells.
   async function firstLandscape(opts) {
@@ -1162,7 +1194,7 @@ async function start() {
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
     const power = `power <span class="hv">${state.power}</span>${terrain.size < (state.landscape.downsampled?.from ?? state.landscape.askedSize ?? terrain.size) ? ' (coarser cells)' : ''}${state.stepsCap !== null && stepsNow() < stepsWanted() ? `, water slowed to ${stepsNow()} steps a frame` : ''}`;
     lines.push(state.sim.asleep && state.waterRunning
-      ? `resting, the water has settled so nothing is drawn and the water clock waits until something changes &middot; ${power}`
+      ? `${state.sim.restedBy === 'dry' ? RESTING_DRY_LINE : RESTING_LINE} &middot; ${power}`
       : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
@@ -1171,6 +1203,7 @@ async function start() {
     if (!state.waterRunning) one.push('paused');
     else if (state.sim.asleep) one.push('resting');
     sidebar.setHud(lines, one.filter(Boolean).join(' &middot; '));
+    showRunState();
     sidebar.setHelpVisible(!state.waterRunning && !state.helpHidden);
   }
 
@@ -1243,7 +1276,7 @@ async function start() {
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
     get readbackTimeouts() { return state.readbackTimeouts; },
-    activity, setPower, setTrees, wakeSim, fillStreams, stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

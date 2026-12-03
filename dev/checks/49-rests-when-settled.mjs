@@ -19,6 +19,7 @@ export async function run(page) {
     const w = window.watershed, q = w.renderer.backend.device.queue;
     if (!q.__counted) { const submit = q.submit.bind(q); q.__submits = 0; q.submit = (b) => { q.__submits++; return submit(b); }; q.__counted = true; }
     w.resume();   // the harness pauses the page (checks drive frames); this check needs the page's own loop
+    w.setRestWhenSettled(true);   // resting is off by default at full power (decision 99)
     w.subsurface.reset(P.STILL_DEFICIT_M);
     w.setRain(false); w.water.reset(); w.wakeSim();
     const r = w.renderer.domElement.getBoundingClientRect();
@@ -66,7 +67,7 @@ export async function run(page) {
   const t2 = await page.evaluate(() => { const w = window.watershed; w.subsurface.startSteady(w.ecology.env); w.state.underReadout = null; w.water.reset(); w.wakeSim(); return w.water.time; });
   const baseflowMs = await waitRest('base flow only', BASEFLOW_CAP_MS, BASEFLOW_LIMIT_WATER_S);
   const bf = await page.evaluate(() => { const w = window.watershed; return { by: w.state.sim.restedBy, seeping: w.state.readout?.seeping, out: w.state.readout?.discharge.total, stored: w.state.readout?.stored, time: w.water.time }; });
-  await page.evaluate(() => { const w = window.watershed; w.pause(); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
+  await page.evaluate(() => { const w = window.watershed; w.pause(); w.setRestWhenSettled(null); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
   // (On the generated hills the water from the ground first fills the filled flats and the stream beds, so little may reach the edges before the change slows enough to rest.)
   if (!(bf.seeping > 0)) throw new Error(`base flow only: nothing seeped up from the ground (${bf.seeping} m3/s) before rest (rested by "${bf.by}" after ${(baseflowMs / 1000).toFixed(1)} s, ${((bf.time - t2) / 3600).toFixed(2)} h of water time)`);
   // Resting by 'receding' (the water on the land changing slowly) or 'still' (the seeped water hardly moving) are both settled; 'dry' would mean nothing came up.

@@ -71,6 +71,8 @@ html, body {
 }
 #sidebar .ctrl-toggles button:hover, #sidebar .btns button:hover { border-color: rgba(255,255,255,0.25); color: rgba(255,255,255,0.6); }
 #sidebar .btns button.recording { color: rgba(255,120,80,0.9); border-color: rgba(255,120,80,0.6); }
+/* "running" while the page rests (decision 99): dimmer, dashed, so a lit button with a stopped clock reads as resting. */
+#sidebar .ctrl-toggles button.tg-on.resting { color: rgba(140,200,255,0.75); border-color: rgba(140,200,255,0.4); border-style: dashed; background: rgba(140,200,255,0.06); }
 
 /* Numbers at the top right; click the head to roll them up to one line or out again. */
 #stats-box {

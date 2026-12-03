@@ -14,6 +14,7 @@ export async function run(page) {
   await page.evaluate(() => {
     const w = window.watershed;
     w.subsurface.reset(1);   // stilled: nothing seeps up
+    w.setRestWhenSettled(true);   // resting is off by default at full power (decision 99)
     w.setRain(true);         // some water to settle
     const water = w.water, readout = water.readout.bind(water), readDepth = water.readDepth.bind(water);
     let hungReadout = false, hungDepth = false;
@@ -39,6 +40,6 @@ export async function run(page) {
     if (s.testing) throw new Error('the speed test is still marked under way');
     return { timeouts: s.to, rested: `by '${s.by}' ${((Date.now() - t0) / 1000).toFixed(1)} s after the rain stopped`, speedTestHung: s.to.speed >= 1 ? 'yes, and recovered' : 'not reached (rested without a speed test)' };
   } finally {
-    await page.evaluate(() => { window.__restoreReads?.(); const w = window.watershed; w.pause(); w.setRain(false); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
+    await page.evaluate(() => { window.__restoreReads?.(); const w = window.watershed; w.pause(); w.setRestWhenSettled(null); w.setRain(false); w.water.reset(); w.subsurface.startSteady(w.ecology.env); });
   }
 }

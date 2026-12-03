@@ -20,7 +20,13 @@ export async function run(page) {
       const at = document.elementFromPoint(cx, cy);
       if (!at || !(at === el || el.contains(at) || (at.tagName === 'LABEL' && at.htmlFor === el.id))) continue;   // covered or clipped (its centre shows something else)
       seen.push(el.id || el.dataset.value || el.dataset.action || el.tagName);
-      if (r.top < s.top || r.bottom > innerHeight - s.bottom || r.left < s.left || r.right > innerWidth - s.right) bad.push(`${el.id || el.dataset.value || el.dataset.action || el.tagName} at ${Math.round(r.top)}-${Math.round(r.bottom)}`);
+      // In the drawer, only the part inside its scroll area shows: its bottom border is the home
+      // bar's inset and hides what is scrolled under it (style.css), so a control half scrolled out
+      // of view is clipped there, not drawn under the home bar.
+      const side = el.closest('#sidebar');
+      let bottom = r.bottom;
+      if (side) { const sr = side.getBoundingClientRect(); bottom = Math.min(bottom, sr.bottom - parseFloat(getComputedStyle(side).borderBottomWidth)); }
+      if (r.top < s.top || bottom > innerHeight - s.bottom || r.left < s.left || r.right > innerWidth - s.right) bad.push(`${el.id || el.dataset.value || el.dataset.action || el.tagName} at ${Math.round(r.top)}-${Math.round(r.bottom)}`);
     }
     return { bad, seen: seen.length };
   }, s);

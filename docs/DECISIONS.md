@@ -1315,3 +1315,25 @@ while building inside an approved step and reported afterwards.
   - the overview loads within 60 s over 10 Mbit/s.
 - **Who:** Brad (the buttons on the site; Pages); Claude (hub) suggested the quantised form and agreed the lossless one; Claude (build).
 - **Revisit:** `interface/compact.js`, `tools/compact_scene.mjs`, `loadScene` in `main.js`; check 82.
+
+### 99. Resting is shown, and pressing running keeps it running (amends decision 63)
+- **Asked:** Brad (2026-12-02): "when i do a hard refresh it runs to 1:04 and then stops, the running button is on and when i press it, it will run for a few seconds and stop". The rain was off. The page was resting as designed (decision 63, the 'dry' rest amended under decision 81), but nothing on screen said so: "running" stayed lit while the clock stood still.
+- **Decided:**
+  - **Shown.**
+    - While the page rests, the "running" button reads "resting", dimmer and dashed.
+    - The numbers say "resting, nothing is changing, click or press space to run", or on dry land "resting, the land is dry, turn on rain to see water flow".
+  - **Held.**
+    - A press of "running", or space while paused or resting, keeps the page running: no rest at all until the user pauses, a new landscape is made, or the tab is hidden.
+    - A hidden or off-screen page still draws nothing, for power.
+    - Space while running pauses, as before. It reads the resting state from before the key woke the page, so a resting page runs rather than pausing.
+  - **"Rest when settled"**, a toggle under power: on by default for balanced and saver, off for full, so a desktop with a graphics card keeps running unless chosen.
+- **Checks:**
+  - 83 (new):
+    - the defaults;
+    - the label and the dry line;
+    - 60 s with no rest after space;
+    - the release by a pause, a hidden tab and a new landscape;
+    - no rest with the toggle off.
+  - 49 and 81 now turn resting on, since full no longer rests by default.
+- **Who:** Brad reported it; Claude (hub) designed the fix and the strings' wording; Claude (build).
+- **Revisit:** `showRunState`, `restWhenSettled`, `setRestWhenSettled`, `state.keepRunning`, the space key in `main.js`; check 83.
