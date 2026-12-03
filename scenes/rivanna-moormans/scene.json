@@ -13,7 +13,9 @@
     704360.482175177,
     4226396.448940936
   ],
-  "heights": "heights.f32",
+  "heights": "heights.f32.z",
+  "heightsEncoding": "float32 bits, row delta (west; north for the first column), 4 byte planes, deflate-raw",
+  "heightsSha256": "784c5d3c35079312093ac8d2d38c1bd613d14258cfa7aabea56c12a8d40f3732",
   "heightsFormat": "float32 little-endian, row-major, row 0 north, column 0 west",
   "heightRange_m": [
     121.87779235839844,
@@ -4788,7 +4790,8 @@
     ]
   ],
   "landcover": {
-    "file": "landcover.u8",
+    "file": "landcover.u8.z",
+    "encoding": "deflate-raw",
     "format": "uint8, NLCD class codes, row-major, row 0 north, column 0 west",
     "source": "National Land Cover Database 2021 (USGS / MRLC), 30 m, CONUS Albers; MRLC web coverage service, coverage mrlc_download__NLCD_2021_Land_Cover_L48",
     "toGrid": "reprojected to the scene grid by nearest class (no blending)",

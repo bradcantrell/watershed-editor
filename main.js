@@ -13,6 +13,7 @@ import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
+import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
 import { SectionView } from './view/sectionView.js';
@@ -205,7 +206,11 @@ async function start() {
     if (meta.format !== 'watershed-scene/1') throw new Error(`scene ${url}: unknown format "${meta.format}"`);
     const hr = await fetch(new URL(meta.heights, base));
     if (!hr.ok) throw new Error(`scene ${url}: heights ${hr.status}${hr.status === 404 ? ' (not in the repository; build it with tools/rivanna_scenes.py or tools/rivanna_overview.py)' : ''}`);
-    const heights = new Float32Array(await hr.arrayBuffer());
+    // The compact form (interface/compact.js): lossless, deflated; else plain float32.
+    const heights = meta.heightsEncoding
+      ? (meta.heightsEncoding === HEIGHTS_ENCODING ? planesToHeights(await inflateRaw(new Uint8Array(await hr.arrayBuffer())), meta.size) : null)
+      : new Float32Array(await hr.arrayBuffer());
+    if (!heights) throw new Error(`scene ${url}: unknown heights encoding "${meta.heightsEncoding}"`);
     if (heights.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${heights.length} heights for a ${meta.size} grid`);
     // Land cover (NLCD), if the scene has it (stage 2 part 4).
     let landcover = null;
@@ -213,6 +218,8 @@ async function start() {
       const lr = await fetch(new URL(meta.landcover.file, base));
       if (!lr.ok) throw new Error(`scene ${url}: land cover ${lr.status}${lr.status === 404 ? ' (not in the repository; build it with tools/rivanna_nlcd.py)' : ''}`);
       landcover = new Uint8Array(await lr.arrayBuffer());
+      if (meta.landcover.encoding === BYTES_ENCODING) landcover = await inflateRaw(landcover);
+      else if (meta.landcover.encoding) throw new Error(`scene ${url}: unknown land cover encoding "${meta.landcover.encoding}"`);
       if (landcover.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${landcover.length} land cover cells for a ${meta.size} grid`);
     }
     return { meta, heights, landcover };

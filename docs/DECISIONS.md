@@ -1285,3 +1285,33 @@ while building inside an approved step and reported afterwards.
 - **Checks:** 81 (new): the readout and the speed test's depth read each hang once, as promises that never resolve. Both are counted, and the page rests.
 - **Who:** Claude (hub) asked for it; Claude (build).
 - **Revisit:** `guarded`, `READBACK_TIMEOUT_MS` in `main.js`; check 81.
+
+### 98. Moormans River and the Rivanna overview ship in a compact, lossless form
+- **Asked:** Brad wants the moormans and rivanna buttons to work on the public site. Their 2048 heights and land cover were untracked (16.8 + 4.2 MB each), so on Pages they showed the "build it with the script" message.
+- **Decided:**
+  - **Heights:** `heights.f32.z`, lossless. Each cell's float32 bit pattern minus its west neighbour's (the first column: minus the cell to the north), split into four byte planes and deflated (raw). Neighbouring heights share their high bytes, so the planes deflate well.
+  - **Land cover:** `landcover.u8.z`, deflated.
+  - **Tools:** `tools/compact_scene.mjs` writes both, checks the decoding bit for bit, and points `scene.json` at them (`heightsEncoding`, `heightsSha256`, `landcover.encoding`). The page decodes them with the browser's DecompressionStream (`interface/compact.js`).
+  - **Unchanged:** Doyles River and the grown seeds stay plain float32. Their results do not change.
+- **Sizes:**
+
+  | | heights | land cover |
+  |---|---|---|
+  | Moormans | 16.8 MB to 9.29 MB | 4.2 MB to 0.27 MB |
+  | Rivanna overview | 16.8 MB to 10.92 MB | 4.2 MB to 0.90 MB |
+
+  Every file is well under GitHub's 50 MB warning. The overview at balanced 512 loads in 13.4 s over 10 Mbit/s (12.1 MB fetched, then averaged, conditioned and filled).
+- **Rejected: heights quantised to uint16 at 2 cm** (with row deltas and byte planes: 4.47 MB and 5.14 MB). The stored heights carry their conditioning, which is breaches and fills down to 1 mm (decisions 2, 12). Quantising undoes it, so the scene must be conditioned again on load, and then it does not drain as built. On Doyles River:
+  - 0.6 % of cells change their D8 direction;
+  - 134 of 5,457 channel cells (over 1 km²) change their drainage area by more than 5 %;
+  - one breach cuts 1.19 m.
+  Bit-exact drainage is worth the extra 4 to 6 MB.
+- **Host:** GitHub Pages, with the files in the repository (Brad, 2026-12-03). If the data grows, Cloudflare R2 is the later option: `scene.json` names each file, so it can give a URL instead.
+- **Checks:** 82 (new):
+  - every file a shipped scene names is tracked;
+  - every landscape button loads with no error shown;
+  - the compact heights decode in the page to their SHA-256;
+  - Moormans at balanced 512 is averaged from 2048 and drains as loaded;
+  - the overview loads within 60 s over 10 Mbit/s.
+- **Who:** Brad (the buttons on the site; Pages); Claude (hub) suggested the quantised form and agreed the lossless one; Claude (build).
+- **Revisit:** `interface/compact.js`, `tools/compact_scene.mjs`, `loadScene` in `main.js`; check 82.

@@ -50,11 +50,14 @@ Longer studies and pictures run through the same harness from `dev/analysis/` (f
 
 The tool commands below are written for Windows. On macOS or Linux use `python3.12` and `.venv/bin/python`, and set environment variables the POSIX way (`GROW_SEEDS=2 node ...`). In PowerShell use `$env:GROW_SEEDS=2; node ...`.
 
-To keep the repository small, only some grids are tracked, namely Doyles River's heights and land cover, and the four grown seeds. The rest are rebuilt.
+To keep the repository small, only the grids behind the sidebar's landscape buttons are tracked: Doyles River's heights and land cover, the four grown seeds, and Moormans River and the Rivanna overview in a compact form. The rest are rebuilt.
+
+The compact form (`heights.f32.z`, `landcover.u8.z`) is lossless, so a scene drains exactly as built. The heights are stored as each cell's float32 bit pattern minus its west neighbour's, split into byte planes and deflated, and the land cover is deflated. Moormans' heights go from 16.8 MB to 9.3, and the overview's to 10.9. The page decodes them as it loads (`interface/compact.js`). `scene.json` names each file, so a file can also live on another host by giving its URL there.
 
 - **Python tools** (`tools/`, Python 3.12). Run `py -3.12 -m venv .venv`, then `.venv/Scripts/python -m pip install -r tools/requirements.txt`.
 - **Source data.** `.venv/Scripts/python -I tools/rivanna_fetch.py` downloads the DEM and basin data into `data/raw/` (git-ignored).
 - **Scene heights.** `.venv/Scripts/python -I tools/rivanna_scenes.py [name ...]` rebuilds them from each tracked `scene.json` (corner, size, cell size).
 - **Land cover.** `.venv/Scripts/python -I tools/rivanna_nlcd.py [name ...]` rebuilds it (NLCD 2021 from the MRLC web service).
+- **Compact form.** After rebuilding Moormans or the overview, `node tools/compact_scene.mjs rivanna-moormans rivanna-overview` writes the compact files again, checks that they decode bit for bit, and points `scene.json` at them. It also records the heights' SHA-256, which check 82 compares with the page's decoding.
 - **Landlab references.** `tools/compare_drainage.py` and `tools/space_reference.py` rebuild them.
 - **Grown hills.** `GROW_SEEDS=2 node dev/harness.mjs grow --dir=dev/analysis` regrows a seed (about 50 minutes a seed on a 96 GB workstation GPU). It writes `out/grown/seed-<n>/` and then runs the finishing step (`dev/analysis/finish-grown.mjs`, which checks for spikes, scales and conditions) into `scenes/grown-<n>/`.
