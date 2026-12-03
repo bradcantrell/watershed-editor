@@ -11,6 +11,8 @@
 // adapter and the timings. The browser is Playwright's Chromium with WebGPU on the real GPU, on its
 // own persistent profile, out/chromium-profile-render (pre-filled as the checks' profile is, see
 // dev/harness.mjs; never a fresh or temporary one), so a render and the checks never share a lock.
+// Run it in an interactive desktop session. On Windows an ssh login lands in session 0, which has
+// no GPU adapter for Chromium, and the page stops with "no WebGPU: adapter".
 //
 // The shot spec (JSON). Positions are fractions of the grid: [x east, y south], 0 to 1.
 // {

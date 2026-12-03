@@ -46,6 +46,8 @@ The checks open the page with `?start=noise`, so they start on the noise generat
 
 Longer studies and pictures run through the same harness from `dev/analysis/` (for example `node dev/harness.mjs grow --dir=dev/analysis`).
 
+`node dev/render_movie.mjs <shot.json> --logon-guard=external` renders a shot to PNG frames in `out/frames/<name>/`, deterministically (the shot format is in the script's header). Renders and checks must run in an interactive desktop session. On Windows, an ssh login lands in session 0, where Chromium finds no GPU adapter and the page stops with "no WebGPU: adapter". Start them from a console on the machine's desktop instead.
+
 ## Rebuilding the untracked data
 
 The tool commands below are written for Windows. On macOS or Linux use `python3.12` and `.venv/bin/python`, and set environment variables the POSIX way (`GROW_SEEDS=2 node ...`). In PowerShell use `$env:GROW_SEEDS=2; node ...`.
