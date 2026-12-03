@@ -219,6 +219,7 @@ html.compact #notice { top: calc(var(--sat) + var(--bar) + 52px); }
   padding: 8px 10px; font: 13px/1.55 'Courier New', monospace; color: rgba(255,255,255,0.86);
 }
 #stream-card .card-name { color: rgb(150,205,255); font-weight: bold; margin-bottom: 2px; padding-right: 48px; }
+#stream-card-follow { margin-top: 6px; font: 11px 'Courier New', monospace; padding: 2px 8px; min-height: 0; }
 #stream-card-close { position: absolute; top: 6px; right: 6px; font: 11px 'Courier New', monospace; padding: 2px 6px; min-height: 0; }
 #touch-value {
   position: fixed; z-index: 160; pointer-events: none; transform: translate(-50%, calc(-100% - 28px));

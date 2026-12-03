@@ -401,16 +401,24 @@ export function streamCard(g, k0, names = null) {
   // The name, or the first one downstream.
   let nameId = names ? names[k] : 0, tributary = false;
   if (names && !nameId) { for (let m = g.rec[k], s = 0; m >= 0 && s < N * N; m = g.rec[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
-  // The flow across the channel, through its deepest moving water within CARD_SNAP_CELLS of the
-  // channel cell (the D8 line and the model's water need not be in the same cell).
+  const { discharge, speed } = flowAcross(g, k, CARD_SNAP_CELLS);
+  const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
+  return { cell: k, area: g.area[k], order: g.order ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+}
+
+// The flow across the stream at cell k: along the line across the flow through the deepest moving
+// water within `snap` cells of k, out to CARD_ACROSS_CELLS each side while wet, the sum of depth x
+// the speed along the flow x the cell width (m^3/s), and the speed of its deepest cell (m/s). Zero
+// where no water moves within `snap` cells.
+export function flowAcross(g, k, snap = CARD_SNAP_CELLS) {
+  const { N, dx } = g, ki = k % N, kj = Math.floor(k / N);
   let w = -1;
-  { const ki = k % N, kj = Math.floor(k / N);
-    for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
-      const i = ki + di, j = kj + dj;
-      if (i < 0 || j < 0 || i >= N || j >= N) continue;
-      const m = j * N + i;
-      if (g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6 && (w < 0 || g.depth[m] > g.depth[w])) w = m;
-    } }
+  for (let dj = -snap; dj <= snap; dj++) for (let di = -snap; di <= snap; di++) {
+    const i = ki + di, j = kj + dj;
+    if (i < 0 || j < 0 || i >= N || j >= N) continue;
+    const m = j * N + i;
+    if (g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6 && (w < 0 || g.depth[m] > g.depth[w])) w = m;
+  }
   let discharge = 0, speed = 0, deepest = 0;
   if (w >= 0) {
     const vx = g.vel[2 * w], vz = g.vel[2 * w + 1], v = Math.hypot(vx, vz);
@@ -424,8 +432,37 @@ export function streamCard(g, k0, names = null) {
       if (d > deepest) { deepest = d; speed = Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]); }
     }
   }
-  const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
-  return { cell: k, area: g.area[k], order: g.order ? g.order[k] : 0, nameId, tributary, discharge: Math.max(0, discharge), speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+  return { discharge: Math.max(0, discharge), speed };
+}
+
+// The long profile (stage 4 part 5): the leaf's walk from `start` ([x, z] m) down to where it ends,
+// sampled every cell width along its path. Each sample: the distance along the path (m), where it is
+// (x, z m), the time from the start (s, the walk's, linear between its points, so a pond's V / Q is
+// spread across the pond and a hollow's wait is a jump in place), the ground (m), the water's depth
+// (m), the ground's change since the landscape was made (m; `change`, or 0), and the flow across
+// the stream there (flowAcross: on a channel through its deepest water within CARD_SNAP_CELLS, off
+// the channels its own cell's alone). Returns { n, along, x, z, t, ground, depth, change, flow,
+// seconds, metres, end }; seconds and end are the walk's.
+export function longProfile(g, start, change = null) {
+  const { N, dx } = g, w = walkLeaf(g, start), P = w.points;
+  const cum = new Float64Array(P.length);
+  for (let q = 1; q < P.length; q++) cum[q] = cum[q - 1] + Math.hypot(P[q][0] - P[q - 1][0], P[q][1] - P[q - 1][1]);
+  const total = cum[P.length - 1], n = Math.floor(total / dx) + 2;
+  const out = { n, along: new Float32Array(n), x: new Float32Array(n), z: new Float32Array(n), t: new Float32Array(n), ground: new Float32Array(n), depth: new Float32Array(n), change: new Float32Array(n), flow: new Float32Array(n), seconds: w.seconds, metres: total, end: w.end };
+  let q = 0;
+  for (let s = 0; s < n; s++) {
+    const d = s === n - 1 ? total : Math.min(s * dx, total);
+    // The last point at this distance (so the sample after a wait in place has the wait in it).
+    while (q < P.length - 2 && cum[q + 1] <= d) q++;
+    const a = P[q], b = P[Math.min(q + 1, P.length - 1)], L = cum[Math.min(q + 1, P.length - 1)] - cum[q], f = L > 0 ? Math.min(1, Math.max(0, (d - cum[q]) / L)) : 1;
+    const x = a[0] + (b[0] - a[0]) * f, z = a[1] + (b[1] - a[1]) * f;
+    const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx))), k = j * N + i;
+    out.along[s] = d; out.x[s] = x; out.z[s] = z; out.t[s] = a[2] + (b[2] - a[2]) * f;
+    out.ground[s] = g.ground[k]; out.depth[s] = g.depth[k]; out.change[s] = change ? change[k] : 0;
+    out.flow[s] = flowAcross(g, k, g.area[k] >= LEAF_CHANNEL_M2 ? CARD_SNAP_CELLS : 0).discharge;
+  }
+  out.t[n - 1] = w.seconds;
+  return out;
 }
 
 // "5 h 40 min", "35 min", "2 days 3 h", "40 s".

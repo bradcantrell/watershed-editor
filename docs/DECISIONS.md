@@ -1508,3 +1508,21 @@ while building inside an approved step and reported afterwards.
   - at 1 day/s, the season following the clock past midnight.
 - **Who:** Brad (decisions 5-7); Claude (hub) (the defaults, the strings); Claude (build).
 - **Revisit:** `interface/clock.js`; `setClockSpeed`, `stepsWanted`, `clockAfterFrame`, `CLOCK_*` in `main.js`; `speed` in `POWER_MODES`; checks 56, 87.
+
+### 105. Stage 4 part 5: the long profile
+- **What it is** (`longProfile` in `model/leaf.js`, in the reading worker; `drawProfile` in `view/sectionView.js`). The leaf's walk from the card's stream cell down to where it ends, sampled every cell width along its path.
+  - Each sample gives the distance along the path, the ground, the water's depth, the ground's change since the landscape was made, the flow across the stream, and the time from the start.
+  - The time is the walk's, linear between its points. A pond's V / Q is spread across the pond; a hollow's wait is a jump in place. The last sample is the walk's whole trip.
+  - The flow is the card's flux across the stream (`flowAcross`, factored out of `streamCard`): on a channel through its deepest moving water within 3 cells, off the channels its own cell's alone.
+- **How it is shown.** The card's "follow downstream" button. It is one readback (the ground, its change, the water, the plants), then the worker; 103 ms from the click on Doyles River at 1024.
+  - Drawn in the section panel's style and place: distance on x, heights at the left, the flow on a second axis at the right, time marks along the top (round times, at most 6, chosen), and the length with how the trip ends at the bottom right.
+  - It replaces the straight section while shown. Closing the card, or a new card, hides it. The section tool shows the straight section again.
+  - The water is drawn at true scale, as in the section, so on a valley of 80 m relief a stream's few decimetres are a hairline.
+- **Checks:** 88 (new):
+  - on a made-up valley with a wet channel, the samples lie on the walk's path a cell apart, their ground is the cell's, their time at each walk point is the walk's, and the flow on the channel is the flux by hand (75 m^3/s);
+  - on Doyles River, the profile's ground equals the page's at every sample, and its travel time equals the leaf's from the same cell exactly;
+  - closing the card hides it, and the section tool shows the straight section.
+  - At the steady start Doyles River's profile carries under 0.001 m^3/s along its length, the base-flow deficit of open item 13.
+- **Check 87 re-measured** (found in this part's full suite, 88 of 89). At 1 week/s it set the meter's last second against the water clock's mean over the 4 s from the switch, while the governor was still settling the steps: 1022 against 1565 s/s with the GPU shared. It now waits 2 s, then sets the meter's readings over 4 s against the water clock over the same 4 s (both chosen). Alone it had passed every time.
+- **Who:** Claude (hub) (the strings); Claude (build).
+- **Revisit:** `longProfile`, `flowAcross` in `model/leaf.js`; `drawProfile`, `PROFILE_TEXT`, `TIME_MARKS_S` in `view/sectionView.js`; `profileAt`, `followDownstream`, `hideProfile` in `main.js`; check 88.

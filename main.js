@@ -175,6 +175,7 @@ async function start() {
     clock: null,            // its StepClock
     clockStart: 0,          // day of the year (fractional) the water clock started at
     meter: null,            // { wall, water, rate }: the speed reached, water s per s
+    profile: null,          // the long profile shown (longProfile in model/leaf.js), or null
     names: null,            // the scene's stream names: { grid (u16 a cell, 0 none), table } (stage 4 part 3)
     card: null,             // the stream card shown: its data and lines
     readbackTimeouts: {},   // readbacks given up after READBACK_TIMEOUT_MS, by name (guarded())
@@ -450,7 +451,8 @@ async function start() {
     state.tool = t;
     view.setBrushTool(STROKE_TOOLS.has(t) || t === 'spring' || t === 'beaver');
     view.setCursorVisible(CURSOR_TOOLS.has(t));
-    sectionView.show(t === 'section');
+    if (t === 'section') state.profile = null;   // the section tool draws a straight one
+    sectionView.show(t === 'section' || !!state.profile);
     if (t === 'section') sectionView.draw(state.sectionData, view.exaggeration.value);
     sidebar.show('tool', t);
     document.getElementById('tb-tool').value = t;
@@ -588,6 +590,7 @@ async function start() {
   const cardEl = document.getElementById('stream-card'), cardLinesEl = document.getElementById('stream-card-lines');
   document.getElementById('stream-card-close').addEventListener('click', () => hideCard());
   function showCard(c, px, py) {
+    if (state.card !== c) hideProfile();   // a profile belongs to the card it was followed from
     state.card = c;
     cardLinesEl.innerHTML = c.lines.map((l, q) => `<div${q === 0 ? ' class="card-name"' : ''}>${l}</div>`).join('');
     cardEl.hidden = false;
@@ -596,7 +599,35 @@ async function start() {
     Object.assign(cardEl.style, { left: `${left}px`, top: `${top}px` });
     activity.wake();
   }
-  function hideCard() { if (cardEl) cardEl.hidden = true; state.card = null; }
+  function hideCard() { if (cardEl) cardEl.hidden = true; state.card = null; hideProfile(); }
+  // The long profile (stage 4 part 5): the leaf's path from (x, z) m down to where it ends, sampled
+  // every cell. One readback, then the worker; drawn in the section panel while its card is open.
+  async function profileAt(x, z) {
+    const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
+    const [ground, change, depth, vel, cov, use] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc }, [ground, change, depth, vel, cov.a, cov.w, use]);
+    if (gen !== state.reading.gen) return null;
+    return out.profile;
+  }
+  // From the card's stream cell: the profile replaces the straight section while it is shown.
+  async function followDownstream() {
+    const c = state.card;
+    if (!c) return null;
+    const N = terrain.size, dx = terrain.cellSize;
+    const p = await profileAt((c.cell % N + 0.5) * dx, (Math.floor(c.cell / N) + 0.5) * dx);
+    if (!p || state.card !== c) return null;
+    state.profile = p;
+    sectionView.show(true); sectionView.drawProfile(p);
+    return p;
+  }
+  function hideProfile() {
+    if (!state.profile) return;
+    state.profile = null;
+    sectionView.show(state.tool === 'section');
+    if (state.tool === 'section') sectionView.draw(state.sectionData, view.exaggeration.value);
+  }
+  document.getElementById('stream-card-follow').addEventListener('click', () => { followDownstream().catch(skipTimeout); });
   // A click with the look tool, or a long press: the card if there is a stream there (a long press
   // off the streams shows the value under the finger, as before).
   async function cardAtScreen(px, py, { orValue = false } = {}) {
@@ -1562,6 +1593,7 @@ async function start() {
     get erosion() { return erosion; },
     get longTerm() { return longTerm; },
     get section() { return section; },
+    profileAt, followDownstream, hideProfile, get profile() { return state.profile; },
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
     get beaver() { return beaver; },
