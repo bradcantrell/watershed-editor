@@ -1370,4 +1370,54 @@ while building inside an approved step and reported afterwards.
   - a wall across a leaf's way on Doyles River ends it in the hollow behind the wall, and undo gives the old trip back exactly;
   - 25 seeded leaves on each shipped scene and grown seed all reach an edge.
 - **Who:** Brad (the plan and its decisions); Claude (hub); Claude (build).
-- **Revisit:** `model/leaf.js`; `dropLeafAt`, `leafSheetN`, `LEAF_*` in `main.js`; `setLeafPaths` in `view/terrainView.js`; check 84.
+- **Revisit:** `model/leaf.js` (`sheetNAt`, moved there from `main.js` in part 2); `dropLeafAt`, `LEAF_*` in `main.js`; `setLeafPaths` in `view/terrainView.js`; check 84.
+
+### 101. Stage 4 part 2: the time to the edge, stream order, and streams on the map
+- **Time to the edge (`edgetime` overlay; `edgeTimes` in `model/leaf.js`).** Every cell's time to the map's edge, by the leaf's rules along the D8 receivers:
+  - the stretch after the sheet flow is summed downstream once for all cells, each cell's step plus its receiver's time;
+  - each cell then adds its own sheet flow over its first 300 ft, walked as the leaf does.
+  - On dry ground it is the leaf's time exactly (check 85: 7e-6 % on made-up ground, 5e-6 % on Doyles River). Where water moves in a channel the step is the D8 step at the live speed; the leaf follows the velocity itself. On Doyles River the two agreed to 1 % at 10 seeded cells.
+  - Ponds take V / Q to their outlet, as for the leaf. A dry hollow, a pond with no outflow, or a loop gives "no way out", drawn grey.
+  - Drawn on a log scale from 10 minutes to a week, with thin lines at 1 hour, 6 hours and 1 day (chosen). The readout gives the time within which half the map drains, the farthest cell's time, and the share with no way out.
+- **Stream order (`order` overlay; `strahler`).** Strahler's order (Strahler 1957) on the D8 network above 0.1 km², in one pass in topological order. On the map, one-cell streams take the highest order within a few cells, so they draw about 3 px wide, as the beaver sites do (decision 92).
+- **Streams on the map (the "streams" button; `model/reading.js`).** The network above 0.1 km² carries whatever flows in it now (depth × speed × cell width), at least 1e-4 m³/s. Off the network, any cell carrying more than 0.05 m³/s is drawn too, as runoff gathers in a storm (both chosen).
+  - The colour darkens on a log scale from 1e-4 to 20 m³/s, and the width grows from 1.5 to 8 px with the flow. Each frame, a kernel widens the streams over the map within 4 cells: each cell takes the largest flow whose width reaches it.
+  - The water look's water is hidden on the map while the streams are on, so the network reads as a printed map, with contours if wanted. The streams also show over cut / fill and soil.
+  - A flow alone was tried first: at base flow the model's channel cells carry a median of about 1e-4 m³/s, and the main stems no more, so a threshold on flow showed nothing until a storm (2026-12-03).
+- **How it runs.**
+  - The time and the order are worked out in a worker (`model/readingWorker.js`) over one readback (ground, depth, velocity, cover and land use), and uploaded once.
+  - The worker keeps the filled ground and its routing while the ground is unchanged.
+  - The time to the edge is refreshed when its overlay is chosen, then every 5 s while the water runs (`READING_REFRESH_MS`). The network (for the order and the streams) is refreshed when chosen and after the ground changes: a stroke or undo, a wall, or every 30 s while erosion runs (`READING_GROUND_REFRESH_MS`).
+  - The streams' widening runs on the GPU each frame they are drawn, with no readback.
+  - The plant overlay's buffer carries the result to the ground's shader, as the beaver overlays do. The ground's vertex stage is at WebGPU's default 8 storage buffers, so this adds none.
+- **Cost (check 85, this machine).**
+  - At 1024 the worker takes 0.55 s: fill 0.12, routing 0.14, order 0.01, time 0.29. With the readback it is 0.7 s.
+  - At 2048 (Moormans River) it takes 2.2 s: fill 0.58, routing 0.51, order 0.04, time 1.10. With the readback it is 4.5 s.
+  - The plan's estimate was 0.3-0.6 s at 2048, and its target 1 s for the pass. The pass misses that target, but it runs off the page's thread: the longest frame meanwhile was 217 ms, during the readback's copy. Claude (hub) accepted it for that reason (2026-12-03).
+  - The time's sheet flow is most of it: about 8 steps a cell, each with a power. A table for L^1.2 cut it from 1.5 s to 1.1 s.
+- **NHDPlus HR (`tools/nhd_flowlines.py`; `scenes/rivanna-doyles/nhd-flowlines.json`, `scenes/rivanna-moormans/nhd-flowlines.json`).** NHDPlus HR's network flowlines were fetched for each scene's square from USGS's NHDPlus_HR map service, layer 3. Each keeps its ID, GNIS name, Strahler order, total drainage area and feature type, and its grid cells. Part 3 takes the names from these files. Compared, each NHD cell is snapped within 3 cells to the drainage area nearest NHD's (reported, not tested):
+  - **Density.** The 0.1 km² threshold gives 20,624 channel cells on Doyles against NHD's 21,515 line cells; NHD's density is matched at 0.09 km². On Moormans it is 79,347 against 83,701, matched at 0.089 km². So 0.1 km² already matches NHD's density to about 10 %, and is kept (decision 3).
+  - **Orders.** NHD's orders 1-3 get the same median order in the model. The large rivers come out one higher: Doyles River 5 against NHD's 4, Moormans River 6 against 5. The model's D8 network at 10 m has more first-order side branches meeting in pairs. Half the NHD cells (0.52 on Doyles, 0.50 on Moormans) get exactly NHD's order.
+- **Dry hollows on channels fill and spill (amends decision 100; Claude (hub), option b).** On Moormans River at 2048, a few seconds of running at the default ground speed (684 s of water after the spin-up) left 9.6 % of the map with "no way out", in the time to the edge and for a leaf alike.
+  - The ground had not changed at those cells. They are dry channels of 9-11 km² that the short spin-up had not yet filled.
+  - Erosion's cell-scale lumps downstream (0.5 m laid down beside 0.5 m cut away) make the fill raise them 2 cm or more. The leaf's rule (decision 100) then ends the trip there: a dry hollow filled more than 1 cm holds the water.
+  - On ground as loaded there are none (0 cells), and Doyles at 1024 has none.
+  - The rule now (`dryHollows` in `model/leaf.js`, the leaf and the field alike):
+    - A dry hollow is the cells the fill raises more than 1 cm, joined by any of their 8 neighbours.
+    - On a channel (its largest drainage area over 0.1 km²) it fills from the base flow coming in, R a, with R the steady recharge, 180 mm/yr (`SUB_START_RECHARGE_MM_PER_YR`, decisions 81, 82). The leaf waits its volume over R a, once, and goes on from where it spills; sheet flow ends there.
+    - Off the channels it still holds the water ("no way out").
+    - The walk's sheet flow now keeps its own running time, so a wait does not eat into it.
+  - After the change, on Moormans: no way out 0.00 % (was 9.6 %), half the map within 13.9 h (was 11.7). The farthest place takes 577 h, because large channel hollows fill slowly at base flow.
+  - Check 84's wall: the leaf now waits behind the wall and reaches the edge 10.5 km on, its trip changed; undo gives the old 8.30 h back.
+  - The root cause, erosion's cell-scale lumps in channels still dry at the start, is open item 35.
+- **Checks:** 85 (new):
+  - the field against the walk, dry, on made-up ground and on Doyles River (with the hollow rule in both);
+  - moving water;
+  - Strahler on a binary tree;
+  - the worker's cost, and the frames meanwhile, at 1024 and 2048;
+  - no whole-grid readback with the streams on;
+  - the time to the edge refreshing every 5 s;
+  - the streams widened;
+  - NHD's orders and density (reported).
+- **Who:** Claude (hub) (the hollow rule, the strings); Claude (build).
+- **Revisit:** `edgeTimes`, `strahler`, `dryHollows` in `model/leaf.js`; `model/reading.js`; `model/readingWorker.js`; `updateReading`, `READING_*` in `main.js`; the reading colours in `view/terrainView.js`; `tools/nhd_flowlines.py`; check 85.

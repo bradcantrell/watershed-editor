@@ -12,6 +12,7 @@ import {
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { READING_NO_WAY_OUT, STREAM_FLOW_MIN_M3_PER_S, STREAM_FLOW_MAX_M3_PER_S, STREAM_MAX_CELLS } from '../model/reading.js';
 import { Grass } from './grass.js';
 import { Plants, coverColour, mottle, legendEntries, BARE_EARTH, ROCK as ROCK_COLOUR, LITTER, NEAR_M as TREE_NEAR_M, CANOPY_SHADE, MIDSUMMER_DAY, SUMMER, COMMUNITY_NAMES } from './plants.js';
 
@@ -80,7 +81,16 @@ const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.3
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82)
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds', 'edgetime', 'order'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82); 12-13: reading the watershed (stage 4 part 2)
+// Reading the watershed (stage 4 part 2; model/reading.js). The time to the edge on a log scale from
+// TIME_RAMP_S[0] to [1], with thin lines at TIME_MARKS_S; streams by Strahler order; and on the map,
+// streams by their flow, STREAM_PX[0] to [1] px wide. All chosen.
+const TIME_RAMP_S = [600, 604800];                       // s: 10 minutes to a week
+const TIME_MARKS_S = [3600, 6 * 3600, 86400];            // s: 1 hour, 6 hours, 1 day
+const NO_WAY_OUT = [0.62, 0.60, 0.58];                   // where the water never reaches the edge
+const ORDER_COLOURS = [[0.62, 0.80, 0.92], [0.40, 0.66, 0.88], [0.20, 0.50, 0.80], [0.10, 0.36, 0.70], [0.06, 0.24, 0.56], [0.04, 0.14, 0.42], [0.02, 0.06, 0.28]];   // order 1 to 7 and over
+const STREAM_LOW = [0.36, 0.62, 0.86], STREAM_HIGH = [0.04, 0.20, 0.52];   // a small stream, the largest flow
+const STREAM_PX = [1.5, 8];                              // px wide on the map: the smallest stream drawn, the largest flow
 const SOIL_RAMP_MAX_M = 5;               // m; chosen, top of the soil-thickness colours
 const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not drawn
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
@@ -100,9 +110,17 @@ const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x
 const LODGE_GEOMETRY = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);   // a dome, scaled to LODGE_RADIUS_M and LODGE_HEIGHT_M
 const LODGE_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x6b4a2b) });
 
-// Five-stop colour ramp (close to viridis), t in 0..1.
+// Five-stop colour ramp (close to viridis), t in 0..1; rampRgb is the same on the CPU, for legends.
+const RAMP_STOPS = [[0.27, 0.00, 0.33], [0.23, 0.32, 0.55], [0.13, 0.57, 0.55], [0.37, 0.79, 0.38], [0.99, 0.91, 0.14]];
+function rampRgb(t) {
+  const s = Math.min(1, Math.max(0, t)) * 4, k = Math.min(3, Math.floor(s)), f = s - k;
+  return RAMP_STOPS[k].map((v, c) => v + (RAMP_STOPS[k + 1][c] - v) * f);
+}
+// The legends' words.
+const TIME_LEGEND = [['10 minutes or less', 600], ['1 hour', 3600], ['6 hours', 6 * 3600], ['1 day', 86400], ['a week or more', 604800]];
+const ORDER_NAMES = ['1, where a stream starts', '2', '3', '4', '5', '6', '7 or more'];
 function ramp(t) {
-  const c = [vec3(0.27, 0.00, 0.33), vec3(0.23, 0.32, 0.55), vec3(0.13, 0.57, 0.55), vec3(0.37, 0.79, 0.38), vec3(0.99, 0.91, 0.14)];
+  const c = RAMP_STOPS.map((a) => vec3(a[0], a[1], a[2]));
   const s = clamp(t, 0, 1).mul(4);
   let col = c[0];
   for (let k = 1; k < 5; k++) col = mix(col, c[k], clamp(s.sub(k - 1), 0, 1));
@@ -205,6 +223,9 @@ export class TerrainView {
     this.treesShown = uniform(0);   // 1 while the trees are drawn (the forest floor then shows under them)
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
+    this.streamsShown = uniform(0); // 1 on the map with streams on: streams drawn by their flow (stage 4 part 2)
+    this.streamsOn = false;
+    this.reading = null;
     this.mode = 'orbit';
     this.raycaster = new Raycaster();
     this.mesh = null;
@@ -221,8 +242,8 @@ export class TerrainView {
     this.scene.add(this.mesh);
     if (water) {
       this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay, this.time);
-      this.waterMesh.visible = this.overlay.value <= 2;
       this.scene.add(this.waterMesh);
+      this._showWater();
     }
     if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
     if (this.grass) { this.scene.remove(this.grass.mesh); this.grass.dispose(); this.grass = null; }
@@ -247,7 +268,14 @@ export class TerrainView {
     if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
     this.overlay.value = k;
     this.overlayName = name;
-    if (this.waterMesh) this.waterMesh.visible = k <= 2;
+    this._showWater();
+  }
+  // Streams by their flow on the map (stage 4 part 2): they stand in for the water look's water there.
+  setStreams(on) { this.streamsOn = !!on; this._showWater(); }
+  _showWater() {
+    const k = this.overlay.value, streams = this.streamsOn && this.mode === 'plan';
+    this.streamsShown.value = streams ? 1 : 0;
+    if (this.waterMesh) this.waterMesh.visible = k <= 2 && !(streams && k === 0);
   }
   // Show where painted rain falls (a blue tint on the ground).
   setRainMapVisible(on) { this.rainMapVisible.value = on ? 1 : 0; }
@@ -462,10 +490,28 @@ export class TerrainView {
       const pondCol = mix(v3(POND_NEW), v3(POND_OLD), smoothstep(0, POND_OLD_YR, pondYears));
       const meadowCol = select(my.lessThan(MEADOW_AGE_YR[0]), v3(MEADOW_AGES[0]), select(my.lessThan(MEADOW_AGE_YR[1]), v3(MEADOW_AGES[1]), select(my.lessThan(MEADOW_AGE_YR[2]), v3(MEADOW_AGES[2]), v3(MEADOW_AGES[3]))));
       const pondsCol = select(ov.z.lessThan(-0.5), pondCol, select(ov.z.greaterThan(0.5), meadowCol, paleGround));
-      const plantOverlay = select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, select(this.overlay.equal(10), siteCol, pondsCol))))));
+      // Time to the edge (x, s) on a log scale, with thin lines at the marks; grey where there is no
+      // way out; the ground, paled, until it has been worked out. Stream order (y) in blues.
+      const tEdge = ov.x, lt = log2(max(tEdge, 1)).mul(Math.log10(2));   // log10 s
+      const tRamp = lt.sub(Math.log10(TIME_RAMP_S[0])).div(Math.log10(TIME_RAMP_S[1] / TIME_RAMP_S[0]));
+      const fwT = max(fwidth(lt), 1e-6);
+      let marks = float(0);
+      for (const m of TIME_MARKS_S) marks = max(marks, float(1).sub(smoothstep(0.5, 1.1, abs(lt.sub(Math.log10(m))).div(fwT))));
+      const timeCol = select(tEdge.lessThan(0), paleGround, select(tEdge.greaterThan(READING_NO_WAY_OUT * 0.5), v3(NO_WAY_OUT), mix(ramp(tRamp), vec3(0.15, 0.10, 0.08), marks.mul(0.6))));
+      const ord = floor(ov.y.add(0.5));
+      let orderCol = v3(ORDER_COLOURS[ORDER_COLOURS.length - 1]);
+      for (let q = ORDER_COLOURS.length - 1; q >= 1; q--) orderCol = select(ord.equal(q), v3(ORDER_COLOURS[q - 1]), orderCol);
+      orderCol = select(ord.lessThan(0.5), paleGround, orderCol);
+      const plantOverlay = select(this.overlay.equal(12), timeCol, select(this.overlay.equal(13), orderCol,
+        select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, select(this.overlay.equal(10), siteCol, pondsCol))))))));
       const surface = select(this.overlay.greaterThan(4), plantOverlay, select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper)));
       // Cut/fill keeps its colours clean: a softer light on it.
       const lit = surface.mul(select(this.overlay.equal(3).or(this.overlay.greaterThan(4)), light.mul(0.55).add(0.45), light)).toVar();
+      // Streams by their flow on the map (z, m^3/s, already widened by flow; model/reading.js), over
+      // the water look, cut / fill and soil: darker as the flow grows, on a log scale.
+      const qS = ov.z, streamOn = this.streamsShown.mul(select(this.overlay.equal(0).or(this.overlay.equal(3)).or(this.overlay.equal(4)), float(1), float(0)));
+      const qT = clamp(log2(max(qS, 1e-12)).sub(Math.log2(STREAM_FLOW_MIN_M3_PER_S)).div(Math.log2(STREAM_FLOW_MAX_M3_PER_S / STREAM_FLOW_MIN_M3_PER_S)), 0, 1);
+      lit.assign(mix(lit, mix(v3(STREAM_LOW), v3(STREAM_HIGH), qT), smoothstep(STREAM_FLOW_MIN_M3_PER_S * 0.6, STREAM_FLOW_MIN_M3_PER_S, qS).mul(streamOn)));
       // Contours on the map (every this.contours m; 0 = off): thin lines, darker every fifth.
       const ci = max(this.contours, 1e-3), hc = vWorld.y.div(ci);
       // Distance to the nearest contour in screen pixels: |fract - 0.5| in contour units over fwidth.
@@ -541,6 +587,7 @@ export class TerrainView {
     if (mode !== 'orbit' && mode !== 'plan') throw new Error(`TerrainView: unknown view "${mode}"`);
     this.mode = mode;
     this.hazeOn.value = mode === 'orbit' ? 1 : 0;   // a map has no haze
+    this._showWater();
     if (this.orbitControls) {
       this.orbitControls.enabled = mode === 'orbit';
       this.planControls.enabled = mode === 'plan';
@@ -641,6 +688,8 @@ export class TerrainView {
     if (k === 9) return { title: 'water under the ground', entries: [{ name: 'deep below', rgb: UNDER_RAMP[0] }, { name: 'partway up', rgb: UNDER_RAMP[1] }, { name: 'near the surface', rgb: UNDER_RAMP[2] }, { name: 'full and seeping up', rgb: UNDER_FULL }] };
     if (k === 10) return { title: 'where beavers could build', entries: [{ name: 'a good place for a dam', rgb: SITE_GOOD }, { name: 'a poor place', rgb: SITE_POOR }, { name: 'too steep', rgb: SITE_STEEP }, { name: 'no trees close by', rgb: SITE_NO_FOOD }, { name: 'floods would wash it away', rgb: SITE_FLOODS }, { name: 'too much water to dam', rgb: SITE_LOW_FLOW }] };
     if (k === 11) return { title: 'beaver ponds and meadows', entries: [{ name: 'pond, new', rgb: POND_NEW }, { name: `pond, ${POND_OLD_YR} years or more`, rgb: POND_OLD }, { name: `meadow, drained under ${MEADOW_AGE_YR[0]} years ago`, rgb: MEADOW_AGES[0] }, { name: `meadow, ${MEADOW_AGE_YR[0]} to ${MEADOW_AGE_YR[1]} years`, rgb: MEADOW_AGES[1] }, { name: `meadow, ${MEADOW_AGE_YR[1]} to ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[2] }, { name: `meadow, over ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[3] }] };
+    if (k === 12) return { title: 'time to the edge', entries: [...TIME_LEGEND.map(([name, s]) => ({ name, rgb: rampRgb(Math.log10(s / TIME_RAMP_S[0]) / Math.log10(TIME_RAMP_S[1] / TIME_RAMP_S[0])) })), { name: 'no way out', rgb: NO_WAY_OUT }] };
+    if (k === 13) return { title: 'stream order', entries: ORDER_COLOURS.map((rgb, q) => ({ name: ORDER_NAMES[q], rgb })) };
     if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
     if (this.plantsOn.value < 0.5 || k > 2) return null;
     return { title: 'plant cover', entries: legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS) };
@@ -658,7 +707,16 @@ export class TerrainView {
       this.hazeStart.value = d + Math.min(HAZE_BEYOND_TARGET_M, HAZE_BEYOND_SHARE * d);
       this.hazeDistance.value = Math.min(HAZE_DISTANCE_M, Math.max(HAZE_CLOSE_MIN_M, HAZE_CLOSE_SCALE * d));
     }
-    if (this.overlay.value > 4 && this.ecology) this.ecology.updateOverlay();
+    const ov = this.overlay.value;
+    if (ov > 4 && ov < 12 && this.ecology) this.ecology.updateOverlay();
+    // Reading the watershed: on the map, one-cell streams draw a few pixels wide (as the beaver sites).
+    if (this.reading && (ov >= 12 || (this.streamsShown.value > 0.5 && (ov === 0 || ov === 3 || ov === 4)))) {
+      const w = this.renderer.domElement.getBoundingClientRect().width || 1, pxPerCell = this.terrain.cellSize / this.mapMetresPerPixel(w), plan = this.mode === 'plan';
+      const cells = (px) => Math.min(STREAM_MAX_CELLS, Math.max(0, (px / pxPerCell - 1) / 2));
+      if (ov === 12) this.reading.update('edgetime');
+      else if (ov === 13) this.reading.update('order', { dilate: plan ? Math.round(cells(SITE_LINE_PX)) : 0 });
+      else this.reading.update('streams', { widenMin: cells(STREAM_PX[0]), widenMax: cells(STREAM_PX[1]) });
+    }
     if ((this.overlay.value === 10 || this.overlay.value === 11) && this.beaver) {
       // On the map, streams one cell wide draw about SITE_LINE_PX wide.
       let dilate = 0;

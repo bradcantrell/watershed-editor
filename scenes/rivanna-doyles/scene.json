@@ -2493,5 +2493,10 @@
       "82 cultivated crops": 0.0005,
       "95 emergent herbaceous wetlands": 0.0
     }
+  },
+  "nhdFlowlines": {
+    "file": "nhd-flowlines.json",
+    "source": "NHDPlus High Resolution (USGS, The National Map), NHDPlus_HR map service, layer 3 NetworkNHDFlowline: nhdplusid, gnis_name, streamorde (Strahler), totdasqkm, ftype; fetched for the scene's square 2026-12-03",
+    "toGrid": "each line's cells sampled every fifth of a cell along it"
   }
 }

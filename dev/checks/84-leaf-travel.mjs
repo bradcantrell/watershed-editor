@@ -4,10 +4,10 @@
 //    then shallow concentrated flow (Appendix F), to 1 %.
 // 2. A channel of moving water: time = length / speed, to 1 %.
 // 3. A pond of known volume and outflow on the way adds V / Q, to 5 %.
-// 4. A dry hollow in the way ends the trip there ('hollow').
+// 4. A dry hollow in the way, off the channels, ends the trip there ('hollow').
 // In the page:
-// 5. A wall across the leaf's way on Doyles River changes its trip (it ends in the hollow behind the
-//    wall), and undoing the wall gives the old trip back.
+// 5. A wall across the leaf's way on Doyles River changes its trip (the leaf waits while the hollow
+//    behind the wall fills from the base flow, decision 101), and undoing the wall gives the old trip back.
 // 6. On every shipped real scene and grown seed, leaves from LEAF_STARTS seeded spots all reach an
 //    edge or a pond (never the step cap, never a dry hollow on ground as shipped).
 import { walkLeaf, filledGround, drainageArea, sheetSeconds, shallowSpeed, TR55_SHEET_MAX_FT, FT, LEAF_CHANNEL_M2 } from '../../model/leaf.js';

@@ -18,11 +18,18 @@
 // - Otherwise: down the steepest of the 8 neighbours on the ground with its pits filled
 //   (model/fill.js, so every cell has a lower neighbour and the walk reaches an open edge), at TR-55's
 //   speeds: sheet flow for the first TR55_SHEET_MAX_FT (eq. 3-3), then shallow concentrated flow
-//   (Appendix F, the equations of Figure 3-1). A dry hollow the walk drops into (filled more than
-//   LEAF_HOLLOW_M) ends it: the water stays there until the hollow fills.
+//   (Appendix F, the equations of Figure 3-1).
+// - A dry hollow (cells the fill raises more than LEAF_HOLLOW_M, joined): on a channel (its largest
+//   drainage area over LEAF_CHANNEL_M2) it fills from the base flow coming into it, R a (R the
+//   steady recharge, SUB_START_RECHARGE_MM_PER_YR; decisions 81, 82), so the leaf waits its volume
+//   over R a and goes on from where it spills; sheet flow ends there, as the water has gathered. Off
+//   the channels it ends the trip: the water stays there until the hollow fills (Claude (hub),
+//   decision 101: erosion's cell-scale lumps make shallow hollows in channels the spin-up has not yet
+//   filled, and on a channel these fill and spill).
 // TR-55: Urban Hydrology for Small Watersheds, Technical Release 55, 2nd ed., June 1986, chapter 3
 // (pp. 3-1 to 3-4) and Appendix F (p. F-1).
 import { fillDepressions } from './fill.js';
+import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR } from './constants.js';
 
 export const FT = 0.3048;                       // m per foot
 export const TR55_SHEET_MAX_FT = 300;           // ft; TR-55 p. 3-3: "For sheet flow of less than 300 feet, use Manning's kinematic solution"; "After a maximum of 300 feet, sheet flow usually becomes shallow concentrated flow"
@@ -52,6 +59,50 @@ export const LEAF_MIN_SLOPE = 0.001;      // m/m; dry steps on flatter ground us
 export const LEAF_MAX_STEPS = 200000;     // steps at most; chosen (a 2048 map's longest path is about 6,000 cells)
 export const LEAF_POND_MAX_CELLS = 4e6;   // cells a pond's flood fill may visit; chosen (a whole 2048 map)
 export const LEAF_NO_OUTFLOW_M3_PER_S = 1e-6;   // m^3/s; a pond with less outflow keeps the leaf; chosen
+
+// Manning's n for sheet flow at cell k (TR-55 Table 3-1) from what grows there: coverA the plant
+// model's cover (4 per cell: cove, oak-pine, meadow, riparian), coverW its wetland, use its land use
+// (>= 1 managed), lc the NLCD classes (null on made-up ground). The mapping is chosen.
+export function sheetNAt(coverA, coverW, use, lc, k) {
+  const n = TR55_SHEET_N;
+  if (lc) { const c = lc[k]; if (c === 22 || c === 23 || c === 24) return n.smooth; if (c === 82) return n.cultivatedLow; }   // NLCD developed (paved and built ground); cultivated crops
+  const a = coverA[4 * k], b = coverA[4 * k + 1], m = coverA[4 * k + 2], r = coverA[4 * k + 3], w = coverW[k];
+  if (a + b + m + r + w < 0.05) return n.fallow;   // bare ground
+  if (use[k] >= 1) return n.shortGrass;            // kept as pasture: grazed, short
+  const top = Math.max(a, b, m, r, w);
+  return top === a || top === r ? n.woodsDense : top === b ? n.woodsLight : n.denseGrass;   // cove and streamside: dense underbrush; oak-pine: light; meadow and wetland: dense grasses
+}
+// NLCD developed, medium and high intensity, counts as paved (TR-55 Appendix F).
+export const pavedAt = (lc, k) => !!lc && (lc[k] === 23 || lc[k] === 24);
+
+// The dry hollows (decision 101): of[k] the hollow cell k is in (-1: none), and for each its volume
+// (m^3), largest drainage area (m^2), whether it is on a channel, and the time it takes to fill from
+// the base flow coming in (s; Infinity off the channels). Cells joined by any of their 8 neighbours.
+export function dryHollows(g) {
+  const { N, dx } = g, n = N * N, of = new Int32Array(n).fill(-1), list = [];
+  const R = SUB_START_RECHARGE_MM_PER_YR / 1000 / SECONDS_PER_YEAR;   // m/s
+  const isHollow = (k) => g.filled[k] - g.ground[k] > LEAF_HOLLOW_M && !(g.depth[k] > LEAF_WET_M);
+  const stack = [];
+  for (let k0 = 0; k0 < n; k0++) {
+    if (of[k0] >= 0 || !isHollow(k0)) continue;
+    const id = list.length;
+    let volume = 0, maxArea = 0;
+    of[k0] = id; stack.push(k0);
+    while (stack.length) {
+      const k = stack.pop(), i = k % N, j = (k - i) / N;
+      volume += (g.filled[k] - g.ground[k]) * dx * dx; if (g.area[k] > maxArea) maxArea = g.area[k];
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+        const m = nj * N + ni;
+        if (of[m] < 0 && isHollow(m)) { of[m] = id; stack.push(m); }
+      }
+    }
+    const onChannel = maxArea >= LEAF_CHANNEL_M2;
+    list.push({ volume, maxArea, onChannel, wait: onChannel ? volume / (R * maxArea) : Infinity });
+  }
+  return { of, list };
+}
 
 // TR-55 eq. 3-3, sheet flow travel time in seconds for a flow length L (m), n, slope s (m/m).
 export function sheetSeconds(Lm, n, s, P2in = LEAF_P2_IN) {
@@ -89,8 +140,10 @@ export function drainageArea(filled, N, dx) {
 // The walk. g: { N, dx, ground (m), filled (filledGround), area (drainageArea's), depth (m), vel (Float32Array of x, z speed
 // pairs, m/s), open: { north, south, west, east }, sheetN(k) -> Manning's n at cell k, paved(k) -> bool }.
 // start: [x, z] in metres. Returns { points: [[x, z, t]], seconds, metres, end, parts }, end one of
-// 'edge' (left the map), 'pond' (a pond with no way out), 'hollow' (a dry hollow), 'cap' (too long).
+// 'edge' (left the map), 'pond' (a pond with no way out), 'hollow' (a dry hollow off the channels),
+// 'cap' (too long). g.hollows (dryHollows(g)) is worked out if not given.
 export function walkLeaf(g, start) {
+  const H = g.hollows ?? dryHollows(g), waited = new Uint8Array(H.list.length);
   const { N, dx } = g, L = N * dx;
   const cellOf = (x, z) => [Math.min(N - 1, Math.max(0, Math.floor(x / dx))), Math.min(N - 1, Math.max(0, Math.floor(z / dx)))];
   const idx = (i, j) => j * N + i;
@@ -112,7 +165,7 @@ export function walkLeaf(g, start) {
   const pondy = (k) => g.depth[k] > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
 
   let [x, z] = start, t = 0, metres = 0, end = 'cap', sheetLeft = TR55_SHEET_MAX_FT * FT, sheet = null;
-  const parts = { sheet: 0, shallow: 0, water: 0, pond: 0 };
+  const parts = { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0 };
   const points = [[x, z, 0]];
   const seenPond = new Uint8Array(N * N);
   for (let step = 0; step < LEAF_MAX_STEPS; step++) {
@@ -156,22 +209,27 @@ export function walkLeaf(g, start) {
       if (s > bestS) { bestS = s; best = idx(ni, nj); bestD = d; }
     }
     if (best < 0) { end = 'hollow'; break; }   // cannot happen on filled ground away from a closed edge
-    if (g.filled[best] - g.ground[best] > LEAF_HOLLOW_M && !(g.depth[best] > LEAF_WET_M)) {
-      // Into a dry hollow: the water stays there until it fills.
-      const bi = best % N, bj = (best - bi) / N;
-      x = (bi + 0.5) * dx; z = (bj + 0.5) * dx; metres += bestD; points.push([x, z, t]);
-      end = 'hollow'; break;
+    // A dry hollow, here or just ahead: off the channels the water stays there until it fills; on a
+    // channel the leaf waits while it fills from the base flow, once, and goes on (sheet flow ends).
+    const h = H.of[k] >= 0 ? H.of[k] : H.of[best];
+    if (h >= 0 && !waited[h]) {
+      const hl = H.list[h];
+      if (!hl.onChannel) {
+        if (H.of[k] < 0) { const bi = best % N, bj = (best - bi) / N; x = (bi + 0.5) * dx; z = (bj + 0.5) * dx; metres += bestD; points.push([x, z, t]); }
+        end = 'hollow'; break;
+      }
+      waited[h] = 1; t += hl.wait; parts.hollow += hl.wait; sheetLeft = 0; sheet = null;
+      points.push([x, z, t]);
     }
     const s = Math.max((g.ground[k] - g.ground[best]) / bestD, bestS, LEAF_MIN_SLOPE);
     let dt;
     if (channel(k)) sheetLeft = 0;   // sheet flow ends where the water reaches a channel
     if (sheetLeft > 0) {
       // Sheet flow: TR-55 eq. 3-3 over the stretch so far, its slope the stretch's mean.
-      sheet ??= { L: 0, drop: 0, t0: t, n: g.sheetN(k) };
+      sheet ??= { L: 0, drop: 0, done: 0, n: g.sheetN(k) };
       const l = Math.min(bestD, sheetLeft);
       sheet.L += l; sheet.drop += s * l; sheetLeft -= l;
-      const tNow = sheet.t0 + sheetSeconds(sheet.L, sheet.n, sheet.drop / sheet.L);
-      dt = Math.max(0, tNow - t); parts.sheet += dt;
+      dt = Math.max(0, sheetSeconds(sheet.L, sheet.n, sheet.drop / sheet.L) - sheet.done); sheet.done += dt; parts.sheet += dt;
       if (l < bestD) { const more = (bestD - l) / shallowSpeed(s, g.paved(k)); dt += more; parts.shallow += more; }
     } else { dt = bestD / shallowSpeed(s, g.paved(k)); parts.shallow += dt; }
     const bi = best % N, bj = (best - bi) / N;
@@ -179,6 +237,111 @@ export function walkLeaf(g, start) {
     points.push([x, z, t]);
   }
   return { points, seconds: t, metres, end, parts };
+}
+
+// Every cell's time to the map's edge (s; Infinity where the water has no way out: a dry hollow off
+// the channels, a pond with no outflow, a loop), by the walk's rules along the D8 receivers (g.rec,
+// drainageArea's). A dry hollow on a channel adds its wait once, at the cell where the path leaves it:
+// the stretch after the sheet flow is summed downstream once for all cells (each cell's step plus its
+// receiver's time), then each cell adds its own sheet flow over its first TR55_SHEET_MAX_FT. On dry
+// ground this is the walk's time exactly (the walk's dry steps follow the same receivers); where
+// water moves in a channel the step is the D8 step at the cell's live speed, where the walk follows
+// the velocity itself, so the two differ a little there. Stage 4 part 2.
+export function edgeTimes(g) {
+  const { N, dx, rec } = g, n = N * N;
+  const speedAt = (k) => Math.hypot(g.vel[2 * k], g.vel[2 * k + 1]);
+  const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2;
+  const wet = (k) => channel(k) && g.depth[k] > LEAF_WET_M && speedAt(k) > LEAF_STILL_M_PER_S;
+  const pondy = (k) => g.depth[k] > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
+  const onOpen = (k) => { const i = k % N, j = (k - i) / N; return (g.open.west && i === 0) || (g.open.east && i === N - 1) || (g.open.north && j === 0) || (g.open.south && j === N - 1); };
+  const H = g.hollows ?? dryHollows(g), hOf = H.of;
+  const diag = dx * Math.SQRT2, dist = (k, m) => { const o = m - k; return o === 1 || o === -1 || o === N || o === -N ? dx : diag; };   // m is one of k's 8 neighbours
+  const slope = (k, m, d) => Math.max((g.ground[k] - g.ground[m]) / d, (g.filled[k] - g.filled[m]) / d, LEAF_MIN_SLOPE);
+  // Ponds: each still pool once, its V / Q and its outlet.
+  const pondOf = new Int32Array(n).fill(-1), ponds = [], seen = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    if (seen[k] || !pondy(k)) continue;
+    const p = pond(g, k, seen), id = ponds.length;
+    for (const c of p.list) pondOf[c] = id;
+    ponds.push(p.outflow > LEAF_NO_OUTFLOW_M3_PER_S && p.outlet >= 0 ? { dt: p.volume / p.outflow, outlet: p.outlet } : null);
+  }
+  // Each cell's next cell and step time after the sheet flow (-1: the edge; -2: no way out); and for
+  // the sheet flow, each dry cell's step length, slope and shallow speed, and whether sheet flow
+  // stops there (SHEET_STOP: the edge, moving water, a pond, a channel) or the way on is blocked.
+  const next = new Int32Array(n), step = new Float64Array(n), how = new Uint8Array(n), dA = new Float32Array(n), sA = new Float32Array(n), vA = new Float32Array(n);
+  const SHEET_STOP = 1, BLOCKED = 2;
+  for (let k = 0; k < n; k++) {
+    if (onOpen(k)) { next[k] = -1; how[k] = SHEET_STOP; continue; }
+    if (wet(k)) { how[k] = SHEET_STOP; const m = rec[k]; if (m < 0) { next[k] = -2; continue; } next[k] = m; step[k] = dist(k, m) / speedAt(k); continue; }
+    if (pondOf[k] >= 0) { how[k] = SHEET_STOP; const p = ponds[pondOf[k]]; if (!p) { next[k] = -2; continue; } next[k] = p.outlet; step[k] = p.dt; continue; }
+    if (channel(k)) how[k] = SHEET_STOP;
+    const m = rec[k], hk = hOf[k], hm = m >= 0 ? hOf[m] : -1;
+    if (hk >= 0) how[k] = SHEET_STOP;   // sheet flow ends in a hollow on a channel (off one, the trip ends)
+    if (m < 0 || (hk >= 0 && !H.list[hk].onChannel) || (hm >= 0 && hm !== hk && !H.list[hm].onChannel)) { next[k] = -2; how[k] |= BLOCKED; continue; }
+    const d = dist(k, m), s = slope(k, m, d), v = shallowSpeed(s, g.paved(k));
+    next[k] = m; step[k] = d / v + (hk >= 0 && hm !== hk ? H.list[hk].wait : 0); dA[k] = d; sA[k] = s; vA[k] = v;
+  }
+  // Summed downstream: follow each unvisited chain to a known time, then unwind it.
+  const A = new Float64Array(n), state = new Uint8Array(n), chain = new Int32Array(n);   // state 0 new, 1 on the chain, 2 done
+  for (let k0 = 0; k0 < n; k0++) {
+    if (state[k0] === 2) continue;
+    let len = 0, k = k0, base;
+    for (;;) {
+      if (next[k] === -1) { A[k] = 0; state[k] = 2; base = 0; break; }
+      if (next[k] === -2) { A[k] = Infinity; state[k] = 2; base = Infinity; break; }
+      if (state[k] === 2) { base = A[k]; break; }
+      if (state[k] === 1) { base = Infinity; break; }   // a loop (a pond whose outlet drains back into it): no way out, as the walk ends 'pond'
+      state[k] = 1; chain[len++] = k; k = next[k];
+    }
+    for (let q = len - 1; q >= 0; q--) { const c = chain[q]; base = base === Infinity ? Infinity : base + step[c]; A[c] = base; state[c] = 2; }
+  }
+  // Each cell's own sheet flow first, as the walk: on dry hillside cells, over its first 300 ft.
+  // sheetSeconds(L, n, drop / L) as K n^0.8 L^1.2 / drop^0.4 (every step's slope is at least
+  // LEAF_MIN_SLOPE, so the mean is too).
+  // L^1.2 from a table: before the last (cut) step, L is a whole number of straight and diagonal steps.
+  const T = new Float32Array(n), sheetMax = TR55_SHEET_MAX_FT * FT, K = 3600 * 0.007 / (Math.sqrt(LEAF_P2_IN) * Math.pow(FT, 0.8));
+  const W = Math.ceil(sheetMax / dx) + 2, L12 = new Float64Array(W * W);
+  for (let a = 0; a < W; a++) for (let b = 0; b < W; b++) L12[a * W + b] = Math.pow(a * dx + b * diag, 1.2);
+  for (let k0 = 0; k0 < n; k0++) {
+    if (how[k0] & SHEET_STOP) { T[k0] = A[k0]; continue; }
+    if (how[k0] & BLOCKED) { T[k0] = Infinity; continue; }
+    const kn = K * Math.pow(g.sheetN(k0), 0.8);
+    let k = k0, t = 0, left = sheetMax, L = 0, drop = 0, out, a = 0, b = 0;
+    for (;;) {
+      if ((how[k] & SHEET_STOP) || left <= 0) { out = t + A[k]; break; }
+      if (how[k] & BLOCKED) { out = Infinity; break; }
+      const d = dA[k], s = sA[k];
+      let l, Lp;
+      if (d < left) { l = d; if (d > dx * 1.2) b++; else a++; Lp = L12[a * W + b]; } else { l = left; Lp = Math.pow(L + l, 1.2); }
+      L += l; drop += s * l; left -= l;
+      let dt = kn * Lp / Math.pow(drop, 0.4) - t;
+      if (dt < 0) dt = 0;
+      if (l < d) dt += (d - l) / vA[k];
+      t += dt; k = rec[k];
+    }
+    T[k0] = out;
+  }
+  return T;
+}
+
+// Strahler's stream order (Strahler 1957, Transactions of the American Geophysical Union 38,
+// 913-920) on the D8 network (rec, area from drainageArea) above `threshold` m^2: a stream with no
+// stream above it is order 1; where two of the same order meet, the order goes up by one; else it
+// keeps the highest that flows in. 0 off the network. One pass in topological order.
+export function strahler(rec, area, N, threshold = LEAF_CHANNEL_M2) {
+  const n = N * N, order = new Uint8Array(n), inflow = new Int32Array(n), maxIn = new Uint8Array(n), nMax = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const r = rec[k]; if (area[k] >= threshold && r >= 0 && area[r] >= threshold) inflow[r]++; }
+  const queue = new Int32Array(n); let head = 0, tail = 0;
+  for (let k = 0; k < n; k++) if (area[k] >= threshold && !inflow[k]) queue[tail++] = k;
+  while (head < tail) {
+    const k = queue[head++];
+    order[k] = maxIn[k] === 0 ? 1 : nMax[k] >= 2 ? Math.min(255, maxIn[k] + 1) : maxIn[k];
+    const r = rec[k];
+    if (r < 0 || area[r] < threshold) continue;
+    if (order[k] > maxIn[r]) { maxIn[r] = order[k]; nMax[r] = 1; } else if (order[k] === maxIn[r]) nMax[r]++;
+    if (--inflow[r] === 0) queue[tail++] = r;
+  }
+  return order;
 }
 
 // The pond around cell k: the still water deeper than LEAF_POND_M joined to it (4 neighbours), its
@@ -213,7 +376,7 @@ function pond(g, k0, seen) {
       if (q > 0) { outflow += q; if (q > most) { most = q; outlet = n; } }
     }
   }
-  return { volume, outflow, outlet, cells: cells.length };
+  return { volume, outflow, outlet, cells: cells.length, list: cells };
 }
 
 // "5 h 40 min", "35 min", "2 days 3 h", "40 s".

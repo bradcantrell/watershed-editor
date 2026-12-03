@@ -13,7 +13,8 @@ import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
-import { walkLeaf, filledGround, drainageArea, tripTime, TR55_SHEET_N } from './model/leaf.js';
+import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt } from './model/leaf.js';
+import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
@@ -98,6 +99,17 @@ const LEAF_POND = (t, d) => `the leaf came to rest in a pond with no way out aft
 const LEAF_HOLLOW = (t, d) => `the leaf came to rest in a dry hollow after ${t}, ${d} downstream. Water stays here until the hollow fills`;
 const LEAF_CAP = (d) => `the leaf was still going after ${d}`;
 const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
+// Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
+// worked out off the page's thread (model/readingWorker.js) over one readback. The time to the edge
+// when its overlay is chosen and then every READING_REFRESH_MS while the water runs; the stream
+// network (the order overlay, and the streams on the map) when chosen and after the ground changes:
+// an edit, a wall, or every READING_GROUND_REFRESH_MS while erosion runs.
+const READING_REFRESH_MS = 5000;         // ms between refreshes of the time to the edge while the water runs; chosen
+const READING_GROUND_REFRESH_MS = 30000; // ms between refreshes of the network while erosion changes the ground; chosen
+const READING_SAMPLE = 16;               // every this many cells counted for the readout's half and farthest; chosen
+const READING_LINE = (half, far) => `half the map reaches the edge within <span class="hv">${half}</span>, the farthest place in <span class="hv">${far}</span>`;
+const READING_NO_WAY_LINE = (pc) => `, <span class="hv">${pc}</span> with no way out`;
+const READING_WAIT_LINE = 'working out the time to the edge';
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -123,6 +135,9 @@ async function start() {
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
+    reading: { gen: 0, at: -Infinity, groundAt: -Infinity, edits: -1, open: null, busy: false, force: false, worker: null, next: 0, waiting: new Map(), stats: null, ms: null },   // time to the edge and stream order (stage 4 part 2)
+    streams: false,         // streams by their flow on the map
+    groundEdits: 0,         // strokes and undos to the ground so far (the stream network is worked out again after one)
     readbackTimeouts: {},   // readbacks given up after READBACK_TIMEOUT_MS, by name (guarded())
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
@@ -189,7 +204,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
-  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, reading = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -273,6 +288,7 @@ async function start() {
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
       const brush = terrain?.brush;
       section?.dispose();
+      reading?.dispose();
       beaver?.dispose();
       ecology?.dispose();
       subsurface?.dispose();
@@ -291,7 +307,8 @@ async function start() {
       section.attachEcology(ecology);
       beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
       beaver.setFloodsBreach(state.damStorms);
-      view.beaver = beaver;
+      reading = new Reading(renderer, terrain, water, ecology);
+      view.beaver = beaver; view.reading = reading;
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -339,6 +356,7 @@ async function start() {
     state.firstRainUsed = false; state.firstRainUntil = 0;   // each landscape gets its own first rain
     state.keepRunning = false;   // a new landscape may rest again once settled
     state.leaf = null; state.leafAnim = null; view.setLeafPaths(null);
+    reading.clear(); state.reading.gen++; state.reading.at = -Infinity; state.reading.stats = null;
     state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     wakeSim();
@@ -460,6 +478,44 @@ async function start() {
     state.cutFillScale = p98(cut); state.fillScale = p98(fill);
     view.setCutFillScale(state.cutFillScale, state.fillScale);
     return state.cutFillScale;
+  }
+  // Streams by their flow on the map (stage 4 part 2).
+  function setStreams(on) {
+    state.streams = !!on; view.setStreams(state.streams);
+    document.querySelector('[data-action="streams"]')?.classList.toggle('tg-on', state.streams);
+  }
+  // The time to the edge and the stream order (stage 4 part 2): one readback, then the worker.
+  // times: false works out the network alone (one readback of the ground).
+  async function updateReading({ times = true } = {}) {
+    const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize;
+    R.edits = state.groundEdits; R.open = JSON.stringify(terrain.openEdges); R.groundAt = performance.now();
+    const [ground, depth, vel, cov, use] = await guarded('reading', times
+      ? Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()])
+      : Promise.all([terrain.readGround()]));
+    if (gen !== R.gen) return null;   // a new landscape meanwhile
+    const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
+    if (!R.worker) {
+      R.worker = new Worker(new URL('./model/readingWorker.js', import.meta.url), { type: 'module' });
+      R.worker.onmessage = (e) => { const p = R.waiting.get(e.data.id); if (!p) return; R.waiting.delete(e.data.id); if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data); };
+      R.worker.onerror = (e) => { for (const p of R.waiting.values()) p.reject(new Error(e.message || 'the reading worker failed')); R.waiting.clear(); };
+    }
+    const id = ++R.next;
+    const out = await new Promise((resolve, reject) => {
+      R.waiting.set(id, { resolve, reject });
+      R.worker.postMessage(times ? { id, N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { id, N, dx, open: terrain.openEdges, ground, times });
+    });
+    if (gen !== R.gen || terrain.size !== N) return null;
+    reading.setData(out.time, out.order);
+    R.ms = out.ms;
+    const maxOrder = out.order.reduce((a, b) => Math.max(a, b), 0);
+    if (!times) return { ms: out.ms, maxOrder };
+    // For the readout: half the map's cells and the farthest, from a sample, and the share with no way out.
+    const t = [];
+    let none = 0, seen = 0;
+    for (let k = 0; k < out.time.length; k += READING_SAMPLE) { seen++; if (Number.isFinite(out.time[k])) t.push(out.time[k]); else none++; }
+    t.sort((a, b) => a - b);
+    R.stats = { half: t.length ? t[Math.floor(t.length / 2)] : NaN, farthest: t.length ? t[t.length - 1] : NaN, noWayOut: seen ? none / seen : 0 };
+    return { ms: out.ms, stats: R.stats, maxOrder };
   }
   // Undo the last change, to the ground or to the plants, whichever came last.
   function undo() {
@@ -613,7 +669,7 @@ async function start() {
     onChoose: (group, v) => {
       if (group === 'view') setView(v);
       else if (group === 'tool') setTool(v);
-      else if (group === 'overlay') { if (v === 'beavers') beaver.refresh(); view.setOverlay(v); }
+      else if (group === 'overlay') { if (v === 'beavers') beaver.refresh(); view.setOverlay(v); if (v === 'edgetime') state.reading.force = true; }
       else if (group === 'beavers') state.beaversOn = v === 'on';
       else if (group === 'damFloods') { state.damStorms = v === 'storms'; beaver.setFloodsBreach(state.damStorms); }
       else if (group === 'rain') setRain(v === 'on');
@@ -663,6 +719,7 @@ async function start() {
       else if (a === 'orbit') orbitVideo();
       else if (a === 'trees') setTrees(view.plantsDrawn === false);
       else if (a === 'restSettled') setRestWhenSettled(!restWhenSettled());
+      else if (a === 'streams') setStreams(!state.streams);
       else if (a === 'contours') { state.contours = state.contours ? 0 : contourInterval(); view.setContours(state.contours); document.querySelector('[data-action="contours"]').classList.toggle('tg-on', !!state.contours); }
     },
     keys: {
@@ -818,8 +875,7 @@ async function start() {
     const [ground, depth, vel, cov, use] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
     const open = terrain.openEdges;
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const sheetN = (k) => leafSheetN(cov, use, lc, k);
-    const paved = (k) => !!lc && (lc[k] === 23 || lc[k] === 24);   // NLCD developed, medium and high intensity
+    const sheetN = (k) => sheetNAt(cov.a, cov.w, use, lc, k), paved = (k) => pavedAt(lc, k);
     const filled = filledGround(ground, N, open), { area } = drainageArea(filled, N, dx);
     const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved }, [x, z]);
     const at = (px, pz) => { const i = Math.min(N - 1, Math.max(0, Math.floor(px / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(pz / dx))), k = j * N + i; return ground[k] + Math.max(0, depth[k]); };
@@ -831,17 +887,6 @@ async function start() {
     state.leafAnim = { t0: performance.now() };
     activity.wake();
     return trip;
-  }
-  // Manning's n for sheet flow at cell k (TR-55 Table 3-1) from what grows there.
-  function leafSheetN(cov, use, lc, k) {
-    const n = TR55_SHEET_N;
-    if (lc && (lc[k] === 22 || lc[k] === 23 || lc[k] === 24)) return n.smooth;   // NLCD developed: paved and built ground
-    if (lc && lc[k] === 82) return n.cultivatedLow;                               // NLCD cultivated crops
-    const a = cov.a, q = [a[4 * k], a[4 * k + 1], a[4 * k + 2], a[4 * k + 3], cov.w[k]], tot = q.reduce((u, v) => u + v, 0);
-    if (tot < 0.05) return n.fallow;                                              // bare ground
-    if (use[k] >= 1) return n.shortGrass;                                         // kept as pasture: grazed, short
-    const m = q.indexOf(Math.max(...q));
-    return m === 0 || m === 3 ? n.woodsDense : m === 1 ? n.woodsLight : n.denseGrass;   // cove and streamside: dense underbrush; oak-pine: light; meadow and wetland: dense grasses (chosen)
   }
   function leafNotice() {
     const L = state.leaf, tr = L.trip, km = tr.metres >= 1000 ? `${(tr.metres / 1000).toFixed(1)} km` : `${Math.round(tr.metres)} m`;
@@ -881,7 +926,7 @@ async function start() {
     }
     if (state.waterRunning) {
       if (state.groundMode === 'longterm') {
-        if (state.groundEdited && !pointer.stroking) { longTerm.groundChanged(); state.groundEdited = false; }   // after a stroke: the routing from the top (decision 68)
+        if (state.groundEdited && !pointer.stroking) { longTerm.groundChanged(); state.groundEdited = false; state.groundEdits++; }   // after a stroke: the routing from the top (decision 68)
         longTerm.step(1);
         // Plants over the same years, with the wetness index from this step's routing (summer state).
         renderer.compute(ecology.k.twi); ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR);
@@ -1238,6 +1283,10 @@ async function start() {
       ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
     const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
+    if (view.overlayName === 'edgetime') {
+      const st = state.reading.stats;
+      lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : READING_WAIT_LINE);
+    }
     if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill: full colour at <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink), <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
       const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
@@ -1290,6 +1339,17 @@ async function start() {
         state.cutFillAt = now; state.cutFillBusy = true;
         guarded('cutfill', updateCutFillScale()).catch(skipTimeout).finally(() => { state.cutFillBusy = false; });
       }
+      const R = state.reading;
+      if (!R.busy) {
+        const wantTimes = view.overlayName === 'edgetime', wantNetwork = view.overlayName === 'order' || (state.streams && view.mode === 'plan');
+        const groundChanged = R.edits !== state.groundEdits || R.open !== JSON.stringify(terrain.openEdges)
+          || (awake && (erosionSettings.on || state.groundMode === 'longterm') && now - R.groundAt > READING_GROUND_REFRESH_MS);
+        const times = wantTimes && (R.force || ((awake || !reading.hasTimes) && now - R.at > READING_REFRESH_MS));
+        if (times || (wantNetwork && (!reading.hasOrder || groundChanged))) {
+          R.at = now; R.busy = true; R.force = false;
+          updateReading({ times }).catch(skipTimeout).catch((e) => console.error(`watershed: the time to the edge failed: ${e.message || e}`)).finally(() => { R.busy = false; R.at = performance.now(); });
+        }
+      }
       drawFurniture();
       state.gpuFrames++;
       if (awake && now - state.readoutAt > READOUT_INTERVAL_MS && !state.readoutBusy) {
@@ -1341,6 +1401,7 @@ async function start() {
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
     get readbackTimeouts() { return state.readbackTimeouts; },
     dropLeafAt, get leaf() { return state.leaf; },
+    updateReading, setStreams, get reading() { return reading; }, get readingState() { return state.reading; },
     activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
