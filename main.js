@@ -83,6 +83,10 @@ const FULL_OK_MS = 17.5;                 // ms, the mean interval under which fu
 const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
 const FULL_CEILING_MS = 30000;           // ms a step count that ran slow just after it was given back is not tried again; chosen (decision 84)
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
+const SLOW_FRAME_FACTOR = 4;             // a frame this many times its budget (about 133 ms in balanced, 72 in full) cuts the water steps at once; chosen (frames this slow make the page look frozen)
+const SLOW_FRAMES_IN_A_ROW = 2;          // such frames in a row before the cut; chosen (a shader compiling on an overlay change makes one)
+const SLOW_FRAME_HOLD_FRAMES = 3;        // frames after a cut that are not judged: they were queued on the GPU at the old steps; chosen (a browser queues 2-3 frames)
+const FRAME_MS_MAX = 250;                // ms; one frame counts at most this much in the frame-time average, so a few very slow frames do not hold the steps down for long; chosen (the old cut-off)
 const DRAWER_SLIDE_MS = 300;             // ms; the drawer's 0.25 s slide (style.css) and a little more, before the guide measures it
 const FIRST_RAIN_MS = 10000;             // ms; the first rain on a landscape, in balanced or saver, runs more water steps for this long; chosen (the hub: the first 10 s should look wet)
 const FIRST_RAIN_BOOST = 4;              // times the water steps a frame during the first rain, as far as the step governor allows; chosen (2x makes up 30 frames/s against 60, 2x more for a visible first rain)
@@ -98,7 +102,7 @@ async function start() {
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
-    power: 'full', stepsCap: null, fullOk: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
+    power: 'full', stepsCap: null, fullOk: 0, slowFrames: 0, slowHold: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
   let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
@@ -909,6 +913,18 @@ async function start() {
       state.stepsCap = next >= want ? null : next; state.restoredTo = next; state.window = [];
     }
   }
+  // A frame far over its budget cuts the water steps at once, in proportion, without waiting for
+  // the readout (which waits behind the same slow GPU work) or the frame-time average to catch up.
+  function slowFrame(ms) {
+    if (performance.now() < (state.governFrom ?? 0) || state.sim.asleep || !state.waterRunning) return;
+    const P = POWER_MODES[state.power], budget = P.governor ? 1000 / GOVERNOR_FPS : FULL_SLOW_MS;
+    if (state.slowHold > 0) { state.slowHold--; return; }   // frames queued before the last cut still run at the old steps
+    if (ms < SLOW_FRAME_FACTOR * budget) { state.slowFrames = 0; return; }
+    if (++state.slowFrames < SLOW_FRAMES_IN_A_ROW) return;   // one slow frame (a shader compiling) is not a GPU that cannot keep up
+    state.slowFrames = 0;
+    const want = stepsWanted(), cur = Math.min(state.stepsCap ?? want, want, P.steps ?? Infinity);
+    if (cur > 1) { state.stepsCap = Math.max(1, Math.floor(cur * budget / ms)); state.slowHold = SLOW_FRAME_HOLD_FRAMES; }
+  }
   function firstRain() { return state.firstRainUntil > performance.now() && waterSettings.rainOn && POWER_MODES[state.power].governor; }
   function stepsWanted() { return state.waterSteps * (firstRain() ? FIRST_RAIN_BOOST : 1); }
   function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(stepsWanted(), state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
@@ -1056,11 +1072,19 @@ async function start() {
   }
 
   // One frame of the page, run by the Activity while something is happening (decision 63).
-  function loop(now) {
+  function loop(now, chained) {
     let dt = (now - state.last) / 1000;
     state.last = now;
-    if (dt > 0.25) dt = 1 / 60;   // after a rest: one frame's step, and the frame time not averaged
-    else { state.frameMs = state.frameMs * 0.95 + dt * 1000 * 0.05; state.window.push([now, dt * 1000]); if (state.window.length > 600) state.window.shift(); }
+    // After a rest: one frame's step, and the frame time not averaged. A frame that follows the
+    // last with no rest counts however long it took: frames over 0.25 s were once skipped, so the
+    // governor never saw a GPU that could not keep up (the first rain's extra steps froze the page).
+    const frameMs = dt * 1000;
+    if (!chained) dt = 1 / 60;
+    else {
+      state.frameMs = state.frameMs * 0.95 + Math.min(frameMs, FRAME_MS_MAX) * 0.05; state.window.push([now, frameMs]); if (state.window.length > 600) state.window.shift();
+      if (dt > 0.25) dt = 1 / 60;   // the tools' step stays one frame's
+      slowFrame(frameMs);
+    }
     if (state.running) {
       const awake = simAwake();
       if (awake || pointer.stroking) frame(dt);   // a stroke uses its tool even with the water paused

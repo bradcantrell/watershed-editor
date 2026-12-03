@@ -487,7 +487,7 @@ while building inside an approved step and reported afterwards.
   - At 512: about 12-18 ms, comfortably inside the 30 frames/s cap.
   - Settled: no frames at all.
 - **Alternatives:** a fixed 30 frames/s everywhere (still busy when nothing moves); rest only when the water is physically still (tens of minutes after rain); trusting the Battery API; sizing by `navigator.deviceMemory` (Chrome only, coarse).
-- **Who:** Claude (hub), from Brad's report of fans on a MacBook Pro M2; Claude (build) for the rest tests and thresholds.
+- **Who:** Claude (hub), from Brad's report of fans on an Apple-silicon (M2) laptop; Claude (build) for the rest tests and thresholds.
 - **Revisit:** `SETTLED_*` and `RECEDING_*` in `main.js`; `interface/activity.js`, `interface/device.js`; checks 49 and 50.
 
 ### 64. Phones and tablets: compact layout, touch, no-WebGPU page
@@ -1112,7 +1112,7 @@ while building inside an approved step and reported afterwards.
 
 ### 90. Recalled values checked against the sources found (open item 14)
 - **Date:** 2026-12-01
-- **Decision:** the values item 14 listed as recalled are replaced or marked confirmed, from open copies that Claude (hub) found and checked (kept on vlmars, outside the repository). Nothing in the model changes value except one comment's range.
+- **Decision:** the values item 14 listed as recalled are replaced or marked confirmed, from open copies that Claude (hub) found and checked (kept outside the repository). Nothing in the model changes value except one comment's range.
   - **Manning's n, Chow 1959 table 5-6**, as reproduced verbatim in the HEC-RAS 5.0 Hydraulic Reference Manual (Table 3-1, p. 3-14). Normal values, with min and max:
     - The floodplain rows `ECO_N_DEEP` uses are all confirmed: heavy timber with flow below branches 0.100 (0.080-0.120); high grass 0.035 (0.030-0.050); medium to dense brush in summer 0.100 (0.070-0.160); light brush and trees in summer 0.060 (0.040-0.080).
     - The channel's 0.035 (`MANNING_N_S_PER_M_1_3`) is the normal value of natural main channels "clean, straight ... but more stones and weeds" (A.1.b). It is inside mountain streams with gravels, cobbles and few boulders (A.3.a: 0.030 / 0.040 / 0.050); with large boulders it is 0.040 / 0.050 / 0.070.
@@ -1232,3 +1232,22 @@ while building inside an approved step and reported afterwards.
 - **Cost:** at high ground speeds the plants run ahead of the beavers, so a pond's flooding kills trees over more plant years per beaver year than at the default.
 - **Who:** Claude (hub) asked; Claude (build).
 - **Revisit:** `BEAVER_MAX_GROUND_SPEED` in `model/constants.js`; `beaverAfterWater`, `hud` in `main.js`; check 76.
+
+### 95. The step governor sees slow frames, and a click brings a backgrounded page back (amends decisions 63, 65)
+- **Date:** 2026-12-02
+- **Report:** Brad, on the live site (a laptop with built-in graphics, so balanced power and a 512 grid): "the clock starts when i do a hard refresh and it says rain is running but nothing happens, if i press running again it keeps going". Not reproduced on the development workstation's graphics card in any configuration tried (full, balanced 512, phone emulation, saver, fresh landscapes, power changes): there the clock runs and water appears.
+- **Found:** two ways the page can look stopped with the rain on.
+  1. **Slow frames were invisible to the governor.** The frame loop treated any frame over 0.25 s as one after a rest. Its time was left out of the frame-time average and of full power's window, so a GPU that could not keep up was never seen. The first rain on balanced asks for 4 times the water steps (decision 65). Where that takes a frame past 0.25 s, the page drew about 1 frame a second for the 10 s of the boost, and the readouts waited behind the same work. Shown by raising the water steps: at 6,000 steps a frame it stayed near 1 frame a second until the boost ended, with no cut. After the boost anything pressed finds it running again, as in the report.
+  2. **The 60 s background rule could only be undone by the window's focus event.** After it, a click in the page did not bring the frames back. Shown by check 77 on the old code: 0 s of water time in 4 s after a click on "rain on".
+- **Decision:**
+  - The Activity says whether a frame follows the last drawn frame with no rest between ("chained"). A chained frame counts in the governor's frame time however long it took. In the running average each frame counts at most `FRAME_MS_MAX` (250 ms), so a few very slow frames do not hold the steps down for long.
+  - Two chained frames in a row over `SLOW_FRAME_FACTOR` (4) times the frame budget (about 133 ms in balanced) cut the water steps at once, in proportion, without waiting for a readout. The next `SLOW_FRAME_HOLD_FRAMES` (3) frames are not judged, because they were queued at the old steps. None of this acts during the governor's warm-up after a new landscape, or while resting or paused.
+  - A pointer press or a key anywhere in the page clears the background state.
+  - Rain already blocks resting: `settleTest` is the only place the page rests, and it does nothing while rain, springs, a stroke, a recording or the orbit are on. Unchanged.
+- **Result:** at 6,000 steps a frame on a 2048 grid, the page was back at 29 frames a second 4 s after rain on (before, about 1 frame a second for 10 s).
+- **Check 77**, extended:
+  - rain on at 0.5, 1 and 2 s after the page is ready, while resting, and by a click after the background rule: the clock must run each time;
+  - a GPU that cannot keep up, made by raising the steps until a boosted frame takes about 1 s, must draw at least 10 frames a second within 6 s.
+- **Open:** whether this was Brad's case is not confirmed. It fits his words: nothing for a while, then "running" finds it going. His console and readout would settle it.
+- **Who:** Brad reported it; Claude (hub) listed the suspects; Claude (build).
+- **Revisit:** `loop`, `slowFrame`, `SLOW_FRAME_*`, `FRAME_MS_MAX` in `main.js`; `Activity` in `interface/activity.js`; check 77.

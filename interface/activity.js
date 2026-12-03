@@ -20,11 +20,15 @@ export class Activity {
     this.offscreen = false;
     this.background = false;
     this.ticks = 0;                // frames run, for the checks
+    this.chained = false;          // the next frame follows a drawn frame with no rest between
     this.started = false;          // no frames until the page has made its first landscape
     this._blurTimer = null;
     document.addEventListener('visibilitychange', () => { this.hidden = document.visibilityState === 'hidden'; if (!this.hidden) this.wake(); });
     window.addEventListener('blur', () => { clearTimeout(this._blurTimer); this._blurTimer = setTimeout(() => { this.background = true; }, BLUR_REST_MS); });
     window.addEventListener('focus', () => { clearTimeout(this._blurTimer); this.background = false; this.wake(); });
+    // A click or a key in the page means someone is using it, even if the window's focus event
+    // never came (2026-12-02: a report of rain doing nothing until "running" was pressed again).
+    for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, () => { if (this.background) { clearTimeout(this._blurTimer); this.background = false; } }, { capture: true, passive: true });
     if ('IntersectionObserver' in window) {
       new IntersectionObserver((es) => { this.offscreen = !es.some((e) => e.isIntersecting); if (!this.offscreen) this.wake(); }).observe(canvas);
     }
@@ -42,6 +46,7 @@ export class Activity {
 
   _request() {
     if (!this.started || this.pending || this.away) return;
+    if (this.resting) this.chained = false;   // the next frame follows a rest, not the last frame
     this.pending = true; this.resting = false;
     requestAnimationFrame((now) => this._tick(now));
   }
@@ -52,9 +57,13 @@ export class Activity {
     const want = this.busy() || now < this.drawUntil;
     if (!want) { this.resting = true; return; }
     if (this.fpsCap > 0 && now - this.lastDrawn < 1000 / this.fpsCap - 2) { this._request(); return; }
+    // chained: this frame follows the last drawn frame with no rest between, so the time since it
+    // is the frame's own cost, however long (main.js's step governor reads it).
+    const chained = this.chained;
     this.lastDrawn = now;
     this.ticks++;
-    this.frame(now);
+    this.chained = true;
+    this.frame(now, chained);
     this._request();
   }
 }

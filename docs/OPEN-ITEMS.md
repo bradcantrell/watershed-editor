@@ -41,7 +41,7 @@ M (a part-day), L (a part of its own).
 
 - Tan bare patches on the grown hills (was 21): they start with steady-state soil, 1.02 m (Heimsath et al. 1997 against the Blue Ridge 10Be rate), on slopes up to Sc = 1.25; bare ground 22-74 % to 0.8-2.7 % (Doyles 0.9 %); decision 66, check 57.
 
-- Apple silicon and iOS (was 22 and 24): Brad's report, 2026-11-30. On his MacBook Pro M2 the live site runs with the fans quiet and goes to rest when the water settles. On his iPhone it loads and works. Frame times on Apple hardware are still unmeasured, and the governor's defaults stay as set in decision 63.
+- Apple silicon and iOS (was 22 and 24): Brad's report, 2026-11-30. On his Apple-silicon (M2) laptop the live site runs with the fans quiet and goes to rest when the water settles. On his iPhone it loads and works. Frame times on Apple hardware are still unmeasured, and the governor's defaults stay as set in decision 63.
 
 - Guide steps in the drawer on a phone (was 25): the drawer opens below the card and scrolls to the step's controls; decision 65, check 55. A first rain on phones (more water steps for 10 s) came with it, check 56.
 
