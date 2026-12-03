@@ -1,0 +1,342 @@
+// Renders a shot of the Watershed Editor to PNG frames, deterministically: a fixed number of water
+// steps (or long-term years) per output frame, whatever the wall clock; the page's own loop, step
+// governor and rest logic are off, and the script steps the models itself. Modelled on the flume
+// interface's dev/render_movie.js.
+//
+//   node dev/render_movie.mjs <shot.json> --logon-guard=external [--gpu=<adapter text>] [--only=0,12,40] [--headed]
+//
+// --only renders just those frames (the simulation still runs through every frame before them, so
+// a still is the same picture as that frame of the movie). Frames go to out/frames/<name>/
+// (git-ignored) as f00000.png ..., with shot.json beside them: the spec as given, the commit, the
+// adapter and the timings. The browser is Playwright's Chromium with WebGPU on the real GPU, on its
+// own persistent profile, out/chromium-profile-render (pre-filled as the checks' profile is, see
+// dev/harness.mjs; never a fresh or temporary one), so a render and the checks never share a lock.
+//
+// The shot spec (JSON). Positions are fractions of the grid: [x east, y south], 0 to 1.
+// {
+//   "name": "s01-doyles-opening",           // folder under out/frames; letters, digits, - and _
+//   "landscape": "doyles" | "moormans" | "overview" | "scenes/<name>/scene.json" | { "grown": 2 } | { "generated": 3 },
+//   "power": "full", "grid": 1024,           // as ?power= and ?grid= (the grid cap; 2048 needs full)
+//   "plants": "nlcd" | "suitability" | "bare",   // default: nlcd where the scene has land cover
+//   "fill": true,                            // the streams filled on base flow first (decision 96); default true
+//   "fillMs": 5000,                          // its cap here (ms of GPU time); default 5000
+//   "size": [3840, 2160], "fps": 30, "frames": 120,
+//   "stepsPerFrame": 16,                     // water steps per output frame (0.25 s of water each)
+//   "groundSpeed": 1,                        // erosion's speed-up (morph factor); "erosion": false stops it
+//   "longTerm": { "yearsPerFrame": 100 },    // the long-term mode instead of storms (C.LT_DT_YEARS a step)
+//   "warm": { "frames": 240, "stepsPerFrame": 256, "yearsPerFrame": 1000 },   // run before frame 0, not saved
+//   "season": 196 | [{ "frame": 0, "day": 196 }, { "frame": 119, "day": 300 }],   // day of the year (keys eased)
+//   "view": "3d" | "map", "overlay": "water", "exaggeration": 1.5, "trees": true,
+//                                            // overlays: water depth speed cutfill soil suits moisture heat landuse under beavers ponds
+//   "contours": true | 20,                   // contour lines: the page's interval for the relief, or every this many m
+//   "rain": { "on": true, "mmPerH": 40 },
+//   "springs": [[0.42, 0.61]],
+//   "events": [                              // at a frame (negative: during the warm-up, -1 its last frame)
+//     { "frame": -240, "rain": { "on": true, "mmPerH": 40 } }, { "frame": -120, "rain": { "on": false } },
+//     { "frame": 0, "beavers": [0.4, 0.55] },
+//     { "frame": 10, "wall": { "from": [0.3, 0.5], "to": [0.32, 0.52], "height": 8, "width": 30 } },
+//     { "frame": 10, "channel": { "from": [..], "to": [..], "depth": 3, "width": 20 } },
+//     { "frame": 0, "plantBrush": { "at": [0.5, 0.5], "radiusM": 200, "strength": 1, "mode": "clear" | "plant" | "pasture" | "wild", "community": "cove", "seconds": 2 } },
+//     { "frame": 0, "spring": [0.4, 0.6] }, { "frame": 0, "drain": true },
+//     { "frame": 0, "overlay": "cutfill" }, { "frame": 0, "view": "map" }, { "frame": 0, "trees": false },
+//     { "frame": 0, "section": { "from": [0.2, 0.5], "to": [0.8, 0.5] } }   // the cut, in 3D; "panel": true draws its panel in
+//   ],
+//   "camera": [                              // keys; each field eased between keys ("ease": "inOut" (default) | "linear")
+//     { "frame": 0, "target": [0.5, 0.5], "targetHeightM": 0, "azimuth": 0, "elevation": 35, "distanceKm": 9, "fov": 40 },
+//     { "frame": 119, "azimuth": 360 }       // a key gives only what changes; azimuth 0 looks north, 90 east
+//   ],                                       // the map view uses "target" and "widthKm" (the width shown)
+//   "panel": true,                           // the section panel drawn in, bottom left
+//   "furniture": true                        // on the map: the scale bar, north arrow and legend drawn in
+// }
+// The target's height is the ground there (drawn, with the exaggeration) plus targetHeightM.
+
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.f32': 'application/octet-stream' };
+const PROFILE_DIR = path.join(ROOT, 'out', 'chromium-profile-render');   // its own; never the checks' profile, never a fresh one
+const FRAMES_DIR = path.join(ROOT, 'out', 'frames');
+const READY_TIMEOUT_MS = 120000;
+const WINDOWS_EPOCH_OFFSET_US = 11644473600000000n;   // as dev/harness.mjs
+
+const args = process.argv.slice(2);
+const specFile = args.find((a) => !a.startsWith('--'));
+if (!specFile) { console.error('usage: node dev/render_movie.mjs <shot.json> --logon-guard=external [--gpu=<text>] [--only=0,12] [--headed]'); process.exit(1); }
+const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').map(Number) ?? null;
+const requiredGpu = args.find((a) => a.startsWith('--gpu='))?.slice(6) ?? null;
+const headed = args.includes('--headed');
+const spec = JSON.parse(await fs.readFile(specFile, 'utf8'));
+if (!/^[A-Za-z0-9_-]+$/.test(spec.name ?? '')) { console.error('the shot needs a "name" of letters, digits, - and _'); process.exit(1); }
+const outDir = path.join(FRAMES_DIR, spec.name);
+
+// Failed-logon guard, as the harness: count Windows event 4625 before and after, stop on a new one.
+function failedLogons() {
+  if (process.platform !== 'win32') return 0;
+  const ps = "try { (Get-WinEvent -LogName Security -FilterXPath '*[System[EventID=4625]]' -ErrorAction Stop | Measure-Object).Count } " +
+    "catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { 0 } else { 'UNREADABLE' } }";
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' });
+  const n = Number(r.stdout.trim());
+  return Number.isFinite(n) && r.stdout.trim() !== '' ? n : null;
+}
+const logonsBefore = failedLogons();
+if (logonsBefore === null && !args.includes('--logon-guard=external')) {
+  console.error('Cannot read the Windows Security log to count failed logons (event 4625). Pass --logon-guard=external when someone else counts before and after.');
+  process.exit(1);
+}
+
+// The project folder over HTTP, and POST /__frame?file=<name> to write a frame into outDir.
+function serve() {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://x');
+      if (req.method === 'POST' && url.pathname === '/__frame') {
+        const file = url.searchParams.get('file') ?? '';
+        if (!/^[A-Za-z0-9_.-]+\.(png|json)$/.test(file)) { res.writeHead(400); res.end(); return; }
+        const chunks = []; for await (const c of req) chunks.push(c);
+        await fs.writeFile(path.join(outDir, file), Buffer.concat(chunks));
+        res.writeHead(200); res.end('ok'); return;
+      }
+      let file = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));
+      if (file !== ROOT && !file.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end(); return; }
+      if ((await fs.stat(file)).isDirectory()) file = path.join(file, 'index.html');
+      const body = await fs.readFile(file);
+      res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(body);
+    } catch { res.writeHead(404); res.end('not found'); }
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+}
+async function prepareProfile() {
+  await fs.mkdir(PROFILE_DIR, { recursive: true });
+  const file = path.join(PROFILE_DIR, 'Local State');
+  let state = {};
+  try { state = JSON.parse(await fs.readFile(file, 'utf8')); } catch { /* new profile */ }
+  const pm = (state.password_manager ??= {});
+  if (pm.os_password_last_changed === undefined) {
+    pm.os_password_blank = false;
+    pm.os_password_last_changed = String(BigInt(Date.now()) * 1000n + WINDOWS_EPOCH_OFFSET_US);
+    await fs.writeFile(file, JSON.stringify(state));
+  }
+}
+const git = (a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+const commit = git(['rev-parse', 'HEAD']), dirty = git(['status', '--porcelain', '--untracked-files=no']) !== '';
+
+await fs.mkdir(outDir, { recursive: true });
+const server = await serve();
+const base = `http://127.0.0.1:${server.address().port}`;
+await prepareProfile();
+const browser = await chromium.launchPersistentContext(PROFILE_DIR, {
+  channel: 'chromium', headless: !headed, viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1,
+  args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--force_high_performance_gpu'],
+});
+let code = 0;
+try {
+  for (const p of browser.pages()) await p.close();
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.error(`page error: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') console.error(`console: ${m.text()}`); });
+  // ?start=noise: no opening spin-up of its own; the shot's landscape is made below.
+  const q = new URLSearchParams({ start: 'noise', ...(spec.power ? { power: spec.power } : {}), ...(spec.grid ? { grid: String(spec.grid) } : {}) });
+  await page.goto(`${base}/index.html?${q}`);
+  await page.waitForFunction(() => window.watershedReady || window.watershedError || window.watershedNoGpu, null, { timeout: READY_TIMEOUT_MS });
+  const err = await page.evaluate(() => window.watershedError || (window.watershedNoGpu ? `no WebGPU: ${window.watershedNoGpu}` : null));
+  if (err) throw new Error(`the page did not start: ${err}`);
+  const adapter = await page.evaluate(() => window.watershed.adapterInfo);
+  const desc = JSON.stringify(adapter ?? {});
+  if (requiredGpu && !desc.toLowerCase().includes(requiredGpu.toLowerCase())) throw new Error(`the adapter is not "${requiredGpu}": ${desc}`);
+  const t0 = Date.now();
+  const result = await page.evaluate(renderShot, { spec, only });
+  const sidecar = { spec, only, commit, dirty, adapter, frames: result.written, setup: result.setup, renderMs: Date.now() - t0, made: new Date().toISOString() };
+  await fs.writeFile(path.join(outDir, 'shot.json'), JSON.stringify(sidecar, null, 2));
+  console.log(`wrote ${result.written.length} frames to ${path.relative(ROOT, outDir)} in ${((Date.now() - t0) / 1000).toFixed(1)} s${dirty ? ' (uncommitted changes in tracked files)' : ''}`);
+} catch (e) {
+  console.error(String(e?.stack || e)); code = 1;
+} finally {
+  await browser.close();
+  server.close();
+  const after = logonsBefore === null ? null : failedLogons();
+  if (after !== null && after > logonsBefore) { console.error(`failed-logon guard: ${after - logonsBefore} new failed logons (event 4625) during the render`); code = 1; }
+}
+process.exit(code);
+
+// ---- in the page -------------------------------------------------------------------------
+async function renderShot({ spec, only }) {
+  const w = window.watershed, C = w.constants, state = w.state, view = w.view, q = w.renderer.backend.device.queue;
+  const { pickDown } = await import('/dev/lib/helpers.js');
+  const { drawMapFurniture } = await import('/view/mapFurniture.js');
+  const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
+  const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
+  const fail = (m) => { throw new Error(m); };
+  w.pause();   // the page's loop does nothing; this function steps and draws
+  const L0 = spec.landscape ?? 'doyles';
+  const opts = typeof L0 === 'string' ? { kind: 'scene', scene: SCENES[L0] ?? L0 }
+    : L0.grown !== undefined ? { kind: 'grown', seed: L0.grown, size: spec.grid ?? C.DEFAULT_GRID_SIZE }
+    : L0.generated !== undefined ? { kind: 'generated', seed: L0.generated, size: spec.grid ?? C.DEFAULT_GRID_SIZE } : fail(`unknown landscape ${JSON.stringify(L0)}`);
+  await w.newLandscape(opts);
+  if (spec.plants) { const sel = document.querySelector(`[data-group="plantStart"] [data-value="${spec.plants}"]`); if (!sel) fail(`no plant start "${spec.plants}"`); sel.click(); await q.onSubmittedWorkDone(); }
+  if (spec.erosion === false) w.erosion.setEnabled(false);
+  if (spec.groundSpeed) w.erosion.setMorphFactor(spec.groundSpeed);
+  if (spec.exaggeration) view.setExaggeration(spec.exaggeration);
+  if (spec.trees !== undefined) view.plantsDrawn = !!spec.trees;   // not setTrees: that times them and remembers the choice
+  w.setView(spec.view === 'map' ? 'plan' : 'orbit');
+  if (spec.overlay) view.setOverlay(spec.overlay);
+  const contours = (c) => { state.contours = c === true ? w.contourInterval() : +c || 0; view.setContours(state.contours); };
+  if (spec.contours) contours(spec.contours);
+  w.setTool('look');
+  const T = () => w.terrain, L = () => T().extent, at = (f) => [f[0] * L(), f[1] * L()];
+  let ground = await T().readGround();
+  const groundAt = (x, z) => { const N = T().size, i = Math.min(N - 1, Math.max(0, Math.floor(x / T().cellSize))), j = Math.min(N - 1, Math.max(0, Math.floor(z / T().cellSize))); return ground[j * N + i]; };
+  let fill = null;
+  if (spec.fill !== false && !spec.longTerm) { state.filled = null; fill = await w.fillStreams({ capMs: spec.fillMs ?? 5000 }); }
+  if (spec.rain) setRain(spec.rain);
+  for (const s of spec.springs ?? []) await spring(s);
+  if (spec.longTerm) w.setGroundMode('longterm');
+
+  function setRain(r) {
+    if (r.mmPerH !== undefined) { w.water.setRain({ mmPerH: r.mmPerH }); w.water.settings.rainMmPerH = r.mmPerH; }
+    if (r.on !== undefined) { w.setRain(!!r.on); state.firstRainUntil = 0; }   // no first-rain boost: the steps are the shot's
+  }
+  async function spring(f) { const [x, z] = at(f); await pickDown(T(), x, z); w.water.addSpringAtPick(x, z); state.springMarkers.push({ x, y: groundAt(x, z), z }); view.setSprings(state.springMarkers); }
+  async function line(tool, e) {
+    T().setLine({ height: e.height, depth: e.depth, width: e.width });
+    T().saveUndo();
+    const [ax, az] = at(e.from), [bx, bz] = at(e.to);
+    await pickDown(T(), ax, az); T().lineBegin();
+    await pickDown(T(), bx, bz); T().lineStep(tool);
+    await q.onSubmittedWorkDone();
+    w.beaver.afterGroundEdit?.();
+    ground = await T().readGround();
+  }
+  async function applyEvent(e) {
+    if (e.rain) setRain(e.rain);
+    if (e.spring) await spring(e.spring);
+    if (e.beavers) { const [x, z] = at(e.beavers); await w.releaseAt(x, z); }
+    if (e.wall) await line('wall', e.wall);
+    if (e.channel) await line('channel', e.channel);
+    if (e.plantBrush) {
+      const b = e.plantBrush, [x, z] = at(b.at);
+      w.setBrush({ radius: b.radiusM ?? 200, strength: b.strength ?? 1 });
+      await pickDown(T(), x, z);
+      const n = Math.max(1, Math.round((b.seconds ?? 1) * 60)), k = PLANT_KINDS.indexOf(b.community ?? 'cove');
+      if (k < 0) fail(`unknown community "${b.community}"`);
+      for (let s = 0; s < n; s++) w.ecology.applyBrush(b.mode ?? 'clear', k, 1 / 60);
+      await q.onSubmittedWorkDone();
+    }
+    if (e.drain) w.water.reset();
+    if (e.overlay) view.setOverlay(e.overlay);
+    if (e.contours !== undefined) contours(e.contours);
+    if (e.view) w.setView(e.view === 'map' ? 'plan' : 'orbit');
+    if (e.trees !== undefined) view.plantsDrawn = !!e.trees;
+    if (e.season !== undefined) w.setSeasonDay(e.season);
+    if (e.longTerm !== undefined) w.setGroundMode(e.longTerm ? 'longterm' : 'storm');
+    if (e.section) {
+      const [ax, az] = at(e.section.from), [bx, bz] = at(e.section.to);
+      w.setTool('section');
+      await pickDown(T(), ax, az); T().lineBegin();
+      await pickDown(T(), bx, bz); w.section.sample();
+      state.sectionData = await w.section.read();
+      w.sectionView.draw(state.sectionData, view.exaggeration.value);
+    }
+  }
+  // One frame of simulation: storms (water, plants, the ground below, beavers) or the long term.
+  async function advance(steps, yearsPerFrame) {
+    if (state.groundMode === 'longterm') {
+      const n = Math.max(1, Math.round(yearsPerFrame / C.LT_DT_YEARS));
+      for (let k = 0; k < n; k++) { w.longTerm.step(1); w.renderer.compute(w.ecology.k.twi); w.ecology.grow(C.LT_DT_YEARS, C.ECO_LT_STEP_YR); if (k % 50 === 49) await q.onSubmittedWorkDone(); }
+      await q.onSubmittedWorkDone();
+      return;
+    }
+    if (!(steps > 0)) return;
+    w.water.step(steps);
+    const sec = steps * w.water.dt, years = w.erosion.enabled ? w.erosion.yearsFor(sec) : 0;
+    w.ecology.afterWater(sec, years);
+    w.subsurface.afterWater(sec);
+    w.beaver.afterWater(sec);
+    if (state.beaversOn) {
+      const pace = w.erosion.morphFactor > C.BEAVER_MAX_GROUND_SPEED ? C.BEAVER_MAX_GROUND_SPEED / w.erosion.morphFactor : 1;
+      state.beaverYears = (state.beaverYears ?? 0) + years * pace;
+      if (w.beaver.yearAcc + state.beaverYears >= 1) { const y = state.beaverYears; state.beaverYears = 0; await w.beaver.advance(y); view.setLodges(w.beaver.lodges()); }
+    }
+    await q.onSubmittedWorkDone();
+  }
+  // Keys: each field eased between the keys that give it.
+  const ease = (f, kind) => (kind === 'linear' ? f : f * f * (3 - 2 * f));
+  function keyed(keys, frame, field) {
+    const ks = keys.filter((k) => k[field] !== undefined).sort((a, b) => a.frame - b.frame);
+    if (!ks.length) return undefined;
+    if (frame <= ks[0].frame) return ks[0][field];
+    for (let i = 1; i < ks.length; i++) {
+      if (frame <= ks[i].frame) {
+        const a = ks[i - 1], b = ks[i], f = ease((frame - a.frame) / Math.max(1e-9, b.frame - a.frame), b.ease);
+        const mix = (u, v) => u + (v - u) * f;
+        return Array.isArray(a[field]) ? a[field].map((u, j) => mix(u, b[field][j])) : mix(a[field], b[field]);
+      }
+    }
+    return ks[ks.length - 1][field];
+  }
+  const camKeys = spec.camera ?? [], seasonKeys = Array.isArray(spec.season) ? spec.season.map((k) => ({ frame: k.frame, day: k.day, ease: k.ease })) : null;
+  if (typeof spec.season === 'number') w.setSeasonDay(spec.season);
+  const [W, H] = spec.size ?? [1920, 1080], aspect = W / H;
+  let mapWidthM = null;   // metres across the output on the map (its frustum is refitted after each render)
+  function placeCamera(frame) {
+    const get = (f, d) => keyed(camKeys, frame, f) ?? d;
+    const [tx, tz] = at(get('target', [0.5, 0.5]));
+    if (view.mode === 'plan') {
+      const half = L() / 2 * 1.04, hw = aspect >= 1 ? half * aspect : half, cam = view.planCamera;
+      cam.position.set(tx, 100000, tz); view.planControls.target.set(tx, 0, tz);
+      mapWidthM = get('widthKm', 2 * hw / 1000) * 1000;
+      cam.zoom = (2 * hw) / mapWidthM;
+      cam.lookAt(tx, 0, tz); cam.updateProjectionMatrix();
+      return;
+    }
+    const e = view.exaggeration.value, ty = (groundAt(tx, tz) + get('targetHeightM', 0)) * e;
+    const az = get('azimuth', 0) * Math.PI / 180, el = get('elevation', 35) * Math.PI / 180, d = get('distanceKm', L() / 1000) * 1000;
+    const cam = view.orbitCamera;
+    cam.fov = get('fov', 40);
+    cam.position.set(tx - d * Math.sin(az) * Math.cos(el), ty + d * Math.sin(el), tz + d * Math.cos(az) * Math.cos(el));
+    view.orbitControls.target.set(tx, ty, tz);
+    cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
+  }
+  async function writeFrame(frame) {
+    placeCamera(frame);
+    view.time.value = frame / (spec.fps ?? 30);   // the water's shimmer on the shot's clock, not the wall's
+    const px = await view.renderToPixels(W, H);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), W, H), 0, 0);
+    const k = W / 1600;   // drawn-in parts scaled as on a 1600-pixel-wide screen
+    if (view.mode === 'plan' && spec.furniture) {
+      drawMapFurniture(g, W, H, mapWidthM / W, k, view.mapLegend());
+    }
+    if (spec.panel && state.sectionData) {
+      const s = w.sectionView.canvas;
+      w.sectionView.draw(state.sectionData, view.exaggeration.value);
+      const pw = Math.round(s.width * k / Math.min(window.devicePixelRatio || 1, 2)), ph = Math.round(s.height * k / Math.min(window.devicePixelRatio || 1, 2)), m = Math.round(24 * k);
+      g.drawImage(s, m, H - ph - m, pw, ph);
+    }
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const file = `f${String(frame).padStart(5, '0')}.png`;
+    const res = await fetch(`/__frame?file=${file}`, { method: 'POST', body: blob });
+    if (!res.ok) fail(`could not write ${file}: ${res.status}`);
+    return file;
+  }
+
+  const warm = spec.warm ?? {}, warmFrames = warm.frames ?? 0, frames = spec.frames ?? 1, last = only ? Math.max(...only) : frames - 1;
+  if (only && only.some((f) => !(f >= 0 && f < frames))) fail(`--only frames must be within 0..${frames - 1}`);
+  const events = spec.events ?? [];
+  const written = [];
+  for (let f = -warmFrames; f <= last; f++) {
+    for (const e of events.filter((x) => x.frame === f)) await applyEvent(e);
+    if (seasonKeys) w.setSeasonDay(keyed(seasonKeys, f, 'day'));
+    const inWarm = f < 0;
+    await advance(inWarm ? (warm.stepsPerFrame ?? spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME) : (spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME),
+      inWarm ? (warm.yearsPerFrame ?? spec.longTerm?.yearsPerFrame ?? 0) : (spec.longTerm?.yearsPerFrame ?? 0));
+    if (!inWarm && (!only || only.includes(f))) written.push(await writeFrame(f));
+  }
+  return { written, setup: { fill, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
+}
