@@ -30,6 +30,7 @@
 //   "season": 196 | [{ "frame": 0, "day": 196 }, { "frame": 119, "day": 300 }],   // day of the year (keys eased)
 //   "view": "3d" | "map", "overlay": "water", "exaggeration": 1.5, "trees": true,
 //                                            // overlays: water depth speed cutfill soil suits moisture heat landuse under beavers ponds
+//   "lodges": false,                         // no lodge domes drawn (default true); dams are ground and still show
 //   "contours": true | 20,                   // contour lines: the page's interval for the relief, or every this many m
 //   "rain": { "on": true, "mmPerH": 40 },
 //   "springs": [[0.42, 0.61]],
@@ -155,7 +156,7 @@ try {
   const result = await page.evaluate(renderShot, { spec, only });
   const sidecar = { spec, only, commit, dirty, adapter, frames: result.written, setup: result.setup, notes: result.notes, end: result.end, renderMs: Date.now() - t0, made: new Date().toISOString() };
   for (const n of result.notes) console.log(`frame ${n.frame}: beavers at ${JSON.stringify(n.beavers)}: "${n.said}" (${n.families} families now)`);
-  if (result.notes.length) console.log(`at the end: ${result.end.families} families, ${result.end.dams} dams standing, ${result.end.pondCells} pond cells, ${result.end.meadowCells} meadow cells`);
+  if (result.notes.length) console.log(`at the end: ${result.end.families} families, ${result.end.dams} dams standing, ${result.end.pondCells} pond cells, ${result.end.meadowCells} meadow cells; lodges at ${JSON.stringify(result.end.lodges)}${result.end.lodgesDrawn ? '' : ' (not drawn)'}`);
   await fs.writeFile(path.join(outDir, 'shot.json'), JSON.stringify(sidecar, null, 2));
   console.log(`wrote ${result.written.length} frames to ${path.relative(ROOT, outDir)} in ${((Date.now() - t0) / 1000).toFixed(1)} s${dirty ? ' (uncommitted changes in tracked files)' : ''}`);
 } catch (e) {
@@ -172,6 +173,8 @@ process.exit(code);
 async function renderShot({ spec, only }) {
   const w = window.watershed, C = w.constants, state = w.state, view = w.view, q = w.renderer.backend.device.queue;
   const notes = [];   // what the page said to events (a beaver release), for the log and shot.json
+  // "lodges": false draws no lodges (the beavers' only marks; their dams are ground and stay).
+  if (spec.lodges === false) { const setLodges = view.setLodges.bind(view); view.setLodges = () => setLodges([]); view.setLodges([]); }
   const { pickDown } = await import('/dev/lib/helpers.js');
   const { drawMapFurniture } = await import('/view/mapFurniture.js');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
@@ -349,6 +352,7 @@ async function renderShot({ spec, only }) {
       inWarm ? (warm.yearsPerFrame ?? spec.longTerm?.yearsPerFrame ?? 0) : (spec.longTerm?.yearsPerFrame ?? 0));
     if (!inWarm && (!only || only.includes(f))) written.push(await writeFrame(f));
   }
-  const end = { families: w.beaver.colonies.filter((c) => c.active).length, dams: w.beaver.dams.filter((d) => d.standing).length, pondCells: w.beaver.stats.pondCells, meadowCells: w.beaver.stats.meadowCells };
+  const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions
+  const end = { families: w.beaver.colonies.filter((c) => c.active).length, dams: w.beaver.dams.filter((d) => d.standing).length, pondCells: w.beaver.stats.pondCells, meadowCells: w.beaver.stats.meadowCells, lodges, lodgesDrawn: spec.lodges !== false };
   return { written, notes, end, setup: { fill, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
 }
