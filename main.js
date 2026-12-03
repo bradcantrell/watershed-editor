@@ -78,6 +78,11 @@ const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chose
 const GPU_ERROR_NOTICE_MS = 60000;       // ms the notice of a graphics card error stays up; chosen (long enough to read and copy the console)
 const GPU_ERROR_NOTICE = `the graphics card reported an error, so part of the view may not be drawn. Please send the lines that start with "watershed GPU error" from the browser's console`;
 const GPU_LOST_NOTICE = `the graphics card stopped working for this page. Reload it, and please send the text from the browser's console`;
+const FILL_NOTICE = 'filling the streams with water seeping up from the ground';
+const FILL_MS_GOVERNED = 1500;           // ms of wall time at most for the spin-up on balanced and saver; chosen (the hub, 2026-12-02)
+const FILL_MS_FULL = 1000;               // ms at full power; chosen (the hub, 2026-12-02)
+const FILL_CHUNK_MS = 150;               // ms of GPU work a chunk of the spin-up aims at, so its cap is kept; chosen
+const FILL_FIRST_STEPS = 64;             // water steps in the first chunk, to time them; chosen
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -421,9 +426,10 @@ async function start() {
     if (state.lastEdit === 'plants' && ecology.undoLast()) { state.lastEdit = 'ground'; return; }
     if (terrain.undoLast()) { state.sectionData = null; state.groundEdited = true; beaver.afterGroundEdit(); }
   }
-  function restart() {
+  async function restart() {
     const L = state.landscape;
-    return newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.askedSize ?? L.size, scene: L.scene });
+    await newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.askedSize ?? L.size, scene: L.scene });
+    if (L.kind !== 'heights') await fillStreams();
   }
 
   // ---- files: image, video, scene ----------------------------------------------------
@@ -583,7 +589,7 @@ async function start() {
         const seed = Math.max(0, Math.floor(sidebar.param('seed') || 0)), size = sidebar.param('grid');
         // Hills: the landscape grown by erosion for this seed if there is one (at its 1024 grid), else noise hills.
         const grown = v === 'generated' && GROWN_SEEDS.includes(seed) && size <= C.DEFAULT_GRID_SIZE;
-        const p = SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: grown ? 'grown' : v, seed, size });
+        const p = (SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: grown ? 'grown' : v, seed, size })).then(() => fillStreams());
         p.catch((e) => sidebar.showFatal(String(e.message || e)));
       }
     },
@@ -863,6 +869,58 @@ async function start() {
     activity?.wake();
   }
   function rest() { state.sim.asleep = true; state.sim.restedAt = performance.now(); hud(); }
+  // The spin-up of a new landscape (2026-12-02): its surface starts empty, so before the first
+  // frame the water runs on the ground's seepage alone, undrawn, in batches timed on the GPU,
+  // until the water on the land rises by less than RECEDING_SHARE_PER_WATER_S or the cap passes
+  // (FILL_MS_GOVERNED, FILL_MS_FULL); the live loop carries on from there. Erosion is uncoupled
+  // meanwhile (no ground years), and the water clock starts at 0 after it: the spin-up is setup,
+  // not the user's time. The ledgers keep it, so the water balance still closes. Only on the
+  // user's paths (the opening, the landscape buttons, restart), never for an opened scene file,
+  // which holds its own water, nor in newLandscape itself, which the checks call.
+  async function fillStreams({ capMs = null } = {}) {   // capMs: another cap (probes)
+    if (waterSettings.rainOn || state.groundMode === 'longterm' || state.filled?.landscape === state.landscape) return null;
+    const q = renderer.backend.device.queue, P = POWER_MODES[state.power];
+    const cap = capMs ?? (P.governor ? FILL_MS_GOVERNED : FILL_MS_FULL);
+    showNotice(FILL_NOTICE, cap + 1000);
+    view.render(); await q.onSubmittedWorkDone();
+    const wasEroding = erosion.enabled;
+    if (wasEroding) erosion.setEnabled(false);
+    state.filling = true;   // the live loop draws nothing and steps nothing meanwhile
+    const t0 = performance.now();
+    let steps = FILL_FIRST_STEPS, total = 0, prev = null, share = null, why = 'cap';
+    try {
+      while (performance.now() - t0 < cap) {
+        const c0 = performance.now();
+        water.step(steps);
+        const sec = steps * water.dt;
+        ecology.afterWater(sec, 0);
+        subsurface.afterWater(sec);
+        beaver.afterWater(sec);
+        await q.onSubmittedWorkDone();
+        total += steps;
+        const ms = performance.now() - c0, left = cap - (performance.now() - t0);
+        const r = await water.readout();
+        if (prev && r.stored > 0) {
+          share = (r.stored - prev.stored) / r.stored / (r.time - prev.time);
+          if (Math.abs(share) < RECEDING_SHARE_PER_WATER_S) { why = 'steady'; break; }
+        }
+        prev = r;
+        // The next chunk: about FILL_CHUNK_MS of work, and no more than the time left.
+        const per = ms / steps;
+        steps = Math.max(16, Math.floor(Math.min(FILL_CHUNK_MS, left) / Math.max(per, 1e-3)));
+      }
+    } finally {
+      if (wasEroding) erosion.setEnabled(true);
+      state.filling = false;
+    }
+    const filled = { landscape: state.landscape, steps: total, waterS: water.time, ms: performance.now() - t0, stored: prev?.stored ?? 0, share, why };
+    state.filled = filled;
+    water.time = 0;
+    document.getElementById('notice').hidden = true;
+    state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
+    wakeSim();
+    return filled;
+  }
   // After each readout: settled when it is quiet (no rain, springs, stroke or recording) and either
   // the stored water is only receding (RECEDING_SHARE_PER_WATER_S, in water time), or almost nothing leaves the map and
   // (one readback) no water deeper than a film moves faster than SETTLED_SPEED. A failed speed test
@@ -996,7 +1054,7 @@ async function start() {
     const L = state.landscape, full = L?.meta?.downsampled?.from ?? L?.askedSize ?? L?.size;
     if (L && L.kind !== 'heights' && (L.size > cap || (L.size < full && L.size < cap))) await restart();
   }
-  activity = new Activity({ canvas, frame: loop, busy: () => state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting) });
+  activity = new Activity({ canvas, frame: loop, busy: () => !state.filling && state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting) });
   // Anything done outside the canvas (sidebar, keys) may change the simulation; on the canvas, a
   // camera drag or a hover only needs drawing (a tool stroke wakes the simulation itself).
   for (const type of ['pointerdown', 'keydown', 'input', 'change', 'click']) {
@@ -1095,6 +1153,7 @@ async function start() {
 
   // One frame of the page, run by the Activity while something is happening (decision 63).
   function loop(now, chained) {
+    if (state.filling) { state.last = now; return; }   // the spin-up has the GPU (fillStreams)
     let dt = (now - state.last) / 1000;
     state.last = now;
     // After a rest: one frame's step, and the frame time not averaged. A frame that follows the
@@ -1142,6 +1201,7 @@ async function start() {
       hud();
     }
   }
+  if (query.get('start') !== 'noise') await fillStreams();   // not for the checks' noise opening
   activity.started = true;
   activity.wake();
 
@@ -1159,7 +1219,7 @@ async function start() {
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
-    activity, setPower, setTrees, wakeSim, stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, wakeSim, fillStreams, stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

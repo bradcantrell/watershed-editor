@@ -1252,3 +1252,25 @@ while building inside an approved step and reported afterwards.
 - **Open:** whether this was Brad's case is not confirmed. It fits his words: nothing for a while, then "running" finds it going. His console and readout would settle it.
 - **Who:** Brad reported it; Claude (hub) listed the suspects; Claude (build).
 - **Revisit:** `loop`, `slowFrame`, `SLOW_FRAME_*`, `FRAME_MS_MAX` in `main.js`; `Activity` in `interface/activity.js`; check 77.
+
+### 96. A new landscape's streams are filled before its first frame (amends decisions 63, 81)
+- **Asked:** the opening view should show the streams running on base flow. Before, the surface started empty. The ground's seepage then took minutes of screen time to fill the streams to a visible depth, and Brad's first look was a dry valley with the clock stopped (the 'dry' rest, amended under decision 81).
+- **Decided:** a spin-up, `fillStreams` in `main.js`. Before the first frame, the water runs on the ground's seepage alone, undrawn. It runs in chunks of about FILL_CHUNK_MS, each waited on the GPU to time it, and stops when the water on the land rises by less than RECEDING_SHARE_PER_WATER_S, or at the cap: FILL_MS_GOVERNED (1.5 s) on balanced and saver, FILL_MS_FULL (1.0 s) at full power. The live loop carries on filling from there.
+  - Erosion is uncoupled for its length, so no ground years pass. The plants' buckets, the ground (unspread) and the dams' leakage run as usual.
+  - The water clock starts at 0:00:00 after it: the spin-up is setup, not the user's time. The ledgers keep it, so the water balance still closes.
+  - It runs only on the user's paths: the opening, the ?scene= opening, the landscape buttons and restart. It never runs for an opened scene file (it holds its own water), with rain on, in the long-term mode, or in `newLandscape` itself, which the checks call and expect empty. A plant start does not reset the water, so it has none.
+  - The live loop draws and steps nothing while it runs. A one-line note says "filling the streams with water seeping up from the ground".
+- **Result (development workstation)**, the share of the steady water on the land each cap reaches. Steady needs a further 2.4 to 7 h of water time. An Apple-silicon laptop gets fewer steps in the same cap.
+
+  | | Doyles River | Moormans | grown seed 2 |
+  |---|---|---|---|
+  | balanced, 512 | 83 % (4.7 h of water; 2,164 of 3,105 cells over 5 mm) | 61 % | 80 % |
+  | balanced, 1024 | 60 % (1.4 h; 3,590 of 8,965 cells) | 30 % | 40 % |
+  | full, 512 | 65 % | 43 % | 61 % |
+  | full, 1024 | 46 % | 22 % | 31 % |
+
+  The main channels show in every case. The small tributaries fill live afterwards, and the page then rests by 'receding'.
+- **Alternatives considered:** a steady surface saved with each shipped scene, pre-spun offline. It is exact and free at load, but it is a file per scene and grid size that must be rebuilt with every change to the water or the ground. It is kept as the option if the cap proves too short on slow GPUs.
+- **Checks:** 80 (new): the opening at balanced 512 has at least 5,000 m³ and 500 cells over 5 mm at ready, the clock under 120 s, no ground years, and the spin-up within 2.5 s. 79 still holds.
+- **Who:** Claude (hub) asked for it and set the caps; Claude (build).
+- **Revisit:** `fillStreams`, `FILL_*` in `main.js`; checks 79, 80.
