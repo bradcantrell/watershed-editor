@@ -209,6 +209,9 @@ for (const check of checks) {
   try {
     ctx = await openPage(browser, base, check.viewport);
     const measured = (await check.run(ctx.page, { gpuShared })) ?? {};
+    // A check that makes console errors on purpose names them (expectedConsoleErrors, a RegExp);
+    // every other console error still fails it.
+    if (check.expectedConsoleErrors) ctx.problems = ctx.problems.filter((p) => !check.expectedConsoleErrors.test(p));
     if (ctx.problems.length) throw new Error(ctx.problems.join('\n'));
     if (gpuShared && check.timing === 'part') {
       inconclusive++;

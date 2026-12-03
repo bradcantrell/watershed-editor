@@ -75,6 +75,10 @@ const BEAVER_NOTICES = {
   longterm: 'Beavers need years to work. Set the ground clock to storms, then release them.',
 };
 const NOTICE_MS = 7000;                  // ms a one-line notice stays up; chosen
+const GPU_ERROR_NOTICE_MS = 60000;       // ms the notice of a graphics card error stays up; chosen (long enough to read and copy the console)
+const GPU_ERROR_NOTICE = `the graphics card reported an error, so part of the view may not be drawn. Please send the lines that start with "watershed GPU error" from the browser's console`;
+const GPU_LOST_NOTICE = `the graphics card stopped working for this page. Reload it, and please send the text from the browser's console`;
+const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
 const FULL_WINDOW_MS = 2000;             // ms of frames full power's governor averages over (decision 84); chosen: a stray slow frame, about one a second, adds 0.2 ms to the mean, a grid over budget 1 ms or more
@@ -135,6 +139,21 @@ async function start() {
     try { await renderer.init(); } catch (e2) { return showNoGpu('device', String(e2.message || e2)); }
   }
   if (!renderer.backend.isWebGPUBackend) return showNoGpu('webgl');
+  // Errors the graphics card reports that nothing caught (a pipeline that would not build, a buffer
+  // laid out differently on another GPU): written to the console with a clear prefix, kept for the
+  // checks, and said once in the page, so a report from another machine says what failed.
+  window.watershedGpuErrors = [];
+  renderer.onError = (e) => {
+    const list = window.watershedGpuErrors;
+    list.push({ type: e.type, message: e.message });
+    if (list.length <= GPU_ERRORS_LOGGED) console.error(`watershed GPU error ${list.length} (${e.type}): ${e.message}`);
+    if (list.length === 1) showNotice(GPU_ERROR_NOTICE, GPU_ERROR_NOTICE_MS);
+  };
+  renderer.onDeviceLost = (info) => {
+    if (info?.reason === 'destroyed') return;   // the page let it go itself
+    console.error(`watershed GPU device lost (${info?.reason ?? 'no reason given'}): ${info?.message ?? ''}`);
+    showNotice(GPU_LOST_NOTICE, GPU_ERROR_NOTICE_MS);
+  };
   // What this device can carry, and its power mode (decision 63).
   state.device = classifyDevice(adapterInfo, renderer.backend.device.limits);
   const query0 = new URLSearchParams(location.search);
@@ -491,10 +510,10 @@ async function start() {
   }
   async function saveScene() { download(await makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
   // A one-line notice for a few seconds (decision 73).
-  function showNotice(text) {
+  function showNotice(text, ms = NOTICE_MS) {
     const el = document.getElementById('notice');
     el.textContent = text; el.hidden = false;
-    clearTimeout(state.noticeTimer); state.noticeTimer = setTimeout(() => { el.hidden = true; }, NOTICE_MS);
+    clearTimeout(state.noticeTimer); state.noticeTimer = setTimeout(() => { el.hidden = true; }, ms);
   }
   async function openScene(buffer) {
     const files = await readZip(buffer);
