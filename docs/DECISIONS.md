@@ -1461,3 +1461,20 @@ while building inside an approved step and reported afterwards.
 - **Suite (2026-12-03):** 84 passed, 1 failed, 4 inconclusive, with another program holding 30 GB of the GPU. The failure was check 79, which rested ('receding') at 880 s of water time before the streams filled. It passed twice on its own straight after, and part 3 does not touch the rest or the spin-up. It is noted here as timing under a shared GPU, to watch.
 - **Who:** Claude (hub) (the flood measure, the strings, the call on the finding); Claude (build).
 - **Revisit:** `tools/nhd_names.mjs`; `streamCard`, `CARD_*` in `model/leaf.js`; `cardAt`, `cardLines`, `CARD_*`, `AGAINST` in `main.js`; `downsampleLabels` in `model/resample.js`; check 86; open item 13.
+
+### 103. The receding rest is judged over an hour of water time (amends decisions 74, 81, 93)
+- **The bug (check 79 in the suite of decision 102; Claude (hub): "exactly the kind of failure Brad hit on his M2").** The dry opening (balanced power, 512) rested as "receding" at 880 s of water, before its streams had filled. Another program was using 30 GB of the GPU at the time.
+- **Why.**
+  - On base flow the ground hands its water up to the surface only every 60 s of water time (`SUB_STEP_S`). In between, the water on the land soaks back in. So the stored water saws up and down, falling between hand-offs at about 7.5e-5 of itself a water second.
+  - Its trend while the streams fill is slow: about 2.2e-5 a second at 880 s on the opening, against the threshold `RECEDING_SHARE_PER_WATER_S` of 2.1e-5.
+  - The rule compared each readout with the one before, 4 in a row. At the page's own steps, a readout spans about one hand-off (about 60 s of water), so each pair measured that trend alone, and four in a row fell under the threshold by chance.
+  - With the readouts judged at the page's own steps through an hour of water, the old rule rested at 1,324 s and 1,804 s in two runs. So load is not the cause on its own: it moves the spin-up and the readouts' timing, and that changes when the chance comes.
+- **The change (Claude (hub)'s option 2).** The trend is judged over the last hour of water time (`RECEDING_SPAN_WATER_S` = 3600 s, 60 hand-offs), in a sliding window of readouts. The page rests as receding once the stored water has changed by less than the threshold a second across that whole span.
+  - Within the first hour, any rise in the stored water still counts as filling and blocks the other rests, as decision 81's guard did.
+  - After rain at the default speed, the rest now waits for an hour of water (about 15 s on screen) instead of 4 readouts (2 s).
+- **Checks:** 79 now has two more parts:
+  - the opening at its own steps, on to an hour of water (3,600 s: 15,452 m³ on the land and still rising, not resting);
+  - as on a slow GPU, 4 water steps a frame to 1,500 s of water.
+  - With the old rule, the hour-long part failed in both runs.
+- **Who:** Claude (hub) (the call, the option); Claude (build).
+- **Revisit:** `settleTest`, `RECEDING_SPAN_WATER_S` in `main.js`; checks 49, 79.
