@@ -35,7 +35,7 @@
 //   "springs": [[0.42, 0.61]],
 //   "events": [                              // at a frame (negative: during the warm-up, -1 its last frame)
 //     { "frame": -240, "rain": { "on": true, "mmPerH": 40 } }, { "frame": -120, "rain": { "on": false } },
-//     { "frame": 0, "beavers": [0.4, 0.55] },
+//     { "frame": 0, "beavers": [0.4, 0.55] },   // beavers on, a family released at the best site near there (what the page said is logged)
 //     { "frame": 10, "wall": { "from": [0.3, 0.5], "to": [0.32, 0.52], "height": 8, "width": 30 } },
 //     { "frame": 10, "channel": { "from": [..], "to": [..], "depth": 3, "width": 20 } },
 //     { "frame": 0, "plantBrush": { "at": [0.5, 0.5], "radiusM": 200, "strength": 1, "mode": "clear" | "plant" | "pasture" | "wild", "community": "cove", "seconds": 2 } },
@@ -153,7 +153,9 @@ try {
   if (requiredGpu && !desc.toLowerCase().includes(requiredGpu.toLowerCase())) throw new Error(`the adapter is not "${requiredGpu}": ${desc}`);
   const t0 = Date.now();
   const result = await page.evaluate(renderShot, { spec, only });
-  const sidecar = { spec, only, commit, dirty, adapter, frames: result.written, setup: result.setup, renderMs: Date.now() - t0, made: new Date().toISOString() };
+  const sidecar = { spec, only, commit, dirty, adapter, frames: result.written, setup: result.setup, notes: result.notes, end: result.end, renderMs: Date.now() - t0, made: new Date().toISOString() };
+  for (const n of result.notes) console.log(`frame ${n.frame}: beavers at ${JSON.stringify(n.beavers)}: "${n.said}" (${n.families} families now)`);
+  if (result.notes.length) console.log(`at the end: ${result.end.families} families, ${result.end.dams} dams standing, ${result.end.pondCells} pond cells, ${result.end.meadowCells} meadow cells`);
   await fs.writeFile(path.join(outDir, 'shot.json'), JSON.stringify(sidecar, null, 2));
   console.log(`wrote ${result.written.length} frames to ${path.relative(ROOT, outDir)} in ${((Date.now() - t0) / 1000).toFixed(1)} s${dirty ? ' (uncommitted changes in tracked files)' : ''}`);
 } catch (e) {
@@ -169,6 +171,7 @@ process.exit(code);
 // ---- in the page -------------------------------------------------------------------------
 async function renderShot({ spec, only }) {
   const w = window.watershed, C = w.constants, state = w.state, view = w.view, q = w.renderer.backend.device.queue;
+  const notes = [];   // what the page said to events (a beaver release), for the log and shot.json
   const { pickDown } = await import('/dev/lib/helpers.js');
   const { drawMapFurniture } = await import('/view/mapFurniture.js');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
@@ -217,7 +220,13 @@ async function renderShot({ spec, only }) {
   async function applyEvent(e) {
     if (e.rain) setRain(e.rain);
     if (e.spring) await spring(e.spring);
-    if (e.beavers) { const [x, z] = at(e.beavers); await w.releaseAt(x, z); }
+    if (e.beavers) {
+      // Beavers on (the page's "beavers on"), then a family released at the best site nearby; what the
+      // page said goes in the log and in shot.json, so a release that misses a stream shows.
+      w.sidebar.choose('beavers', 'on');
+      const [x, z] = at(e.beavers), said = await w.releaseAt(x, z);
+      notes.push({ frame: e.frame, beavers: e.beavers, said, families: w.beaver.colonies.filter((c) => c.active).length });
+    }
     if (e.wall) await line('wall', e.wall);
     if (e.channel) await line('channel', e.channel);
     if (e.plantBrush) {
@@ -340,5 +349,6 @@ async function renderShot({ spec, only }) {
       inWarm ? (warm.yearsPerFrame ?? spec.longTerm?.yearsPerFrame ?? 0) : (spec.longTerm?.yearsPerFrame ?? 0));
     if (!inWarm && (!only || only.includes(f))) written.push(await writeFrame(f));
   }
-  return { written, setup: { fill, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
+  const end = { families: w.beaver.colonies.filter((c) => c.active).length, dams: w.beaver.dams.filter((d) => d.standing).length, pondCells: w.beaver.stats.pondCells, meadowCells: w.beaver.stats.meadowCells };
+  return { written, notes, end, setup: { fill, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
 }
