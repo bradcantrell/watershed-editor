@@ -886,7 +886,10 @@ async function start() {
     }
     if (r.discharge.total >= SETTLED_OUTFLOW_M3_PER_S) { s.passes = 0; return; }
     if (++s.passes < s.need) return;
-    if (!(r.stored > 0)) { s.restedBy = 'dry'; rest(); return; }
+    // Dry only once the ground's seepage has been measured and is nil: a new landscape's surface
+    // starts empty, and the ground's first hand-off comes a step (SUB_STEP_S) in, so the first
+    // readouts saw a dry land and rested before any stream had started (2026-12-02).
+    if (!(r.stored > 0)) { if (!r.seepingKnown || r.seeping > 0) { s.passes = 0; return; } s.restedBy = 'dry'; rest(); return; }
     s.testing = true;
     const woke = s.wokeAt;
     Promise.all([water.readDepth(), water.readVelocity()]).then(([d, v]) => {
@@ -1124,6 +1127,7 @@ async function start() {
           // always spans one run of the ground's clock.
           const p = state.underReadout?.start === u.start ? state.underReadout : null;
           r.seeping = p && u.time > p.time && u.returned >= p.returned ? (u.returned - p.returned) / (u.time - p.time) : (p ? state.readout?.seeping ?? 0 : 0);
+          r.seepingKnown = !!p && u.time > p.time && u.handed > p.handed;   // measured across at least one of the ground's hand-offs to the surface
           if (!u.stale) state.underReadout = u;
           r.startedAt = startedAt; state.readout = r; settleTest(r); governor();
         }).finally(() => { state.readoutBusy = false; });
