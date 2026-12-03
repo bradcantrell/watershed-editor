@@ -15,6 +15,8 @@ export const name = 'the clock: speed steps, the date, the season following';
 
 const DT_STEP = 0.25;            // s of water a step (WATER_DT_S)
 const DAY_LIMIT_MS = 60000;      // ms allowed for 1 day/s to pass midnight; chosen
+const WEEK_SETTLE_MS = 2000;     // ms at 1 week/s before measuring, for the governor to settle; chosen
+const WEEK_SPAN_MS = 4000;       // ms the meter and the water clock are compared over; chosen
 
 export async function run(page) {
   const out = {};
@@ -39,7 +41,7 @@ export async function run(page) {
   out.date = `${dates.join(' / ')}; 31 December 06:00 + 18 h is ${ny}`;
 
   // 3-5. The page.
-  const p = await page.evaluate(async ({ dayLimit }) => {
+  const p = await page.evaluate(async ({ dayLimit, weekSettle, weekSpan }) => {
     const w = window.watershed, res = {}, hud = () => document.getElementById('hud').innerText;
     const frames = (n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
     w.resume();
@@ -50,10 +52,15 @@ export async function run(page) {
       await frames(10);
       res.dateLine = hud().split('\n').find((l) => / · /.test(l) && /\d{2}:\d{2}/.test(l));
       // 4. 1 week/s.
+      // The governor settles first (WEEK_SETTLE_MS); then the meter's readings over WEEK_SPAN_MS are
+      // set against the water clock over the same span. Over 4 s from the switch, with the GPU
+      // shared in the full suite, the meter's last second (1022 s/s) and the 4 s mean (1565 s/s) differed
+      // by half while the steps were still settling (2026-12-03).
       w.sidebar.choose('clockSpeed', 'week');
-      const t0 = w.water.time, c0 = performance.now();
-      await new Promise((r) => setTimeout(r, 4000));
-      res.week = { line: hud().split('\n').find((l) => l.startsWith('asked')), reached: w.state.meter?.rate, clock: (w.water.time - t0) / ((performance.now() - c0) / 1000), steps: w.stepsNow() };
+      await new Promise((r) => setTimeout(r, weekSettle));
+      const t0 = w.water.time, c0 = performance.now(), seen = [];
+      while (performance.now() - c0 < weekSpan) { await new Promise((r) => setTimeout(r, 250)); const m = w.state.meter?.rate; if (m > 0 && seen[seen.length - 1] !== m) seen.push(m); }
+      res.week = { line: hud().split('\n').find((l) => l.startsWith('asked')), reached: seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : null, readings: seen.length, clock: (w.water.time - t0) / ((performance.now() - c0) / 1000), steps: w.stepsNow() };
       // 5. 1 day/s, until the date passes midnight.
       w.sidebar.choose('clockSpeed', 'day');
       const start = Math.floor((await import('/interface/clock.js')).clockDate(w.state.clockStart, w.water.time).dayOfYear), c1 = performance.now();
@@ -65,12 +72,12 @@ export async function run(page) {
     } finally {
       w.setPower(w.state.power); w.setRestWhenSettled(null); w.pause();
     }
-  }, { dayLimit: DAY_LIMIT_MS });
+  }, { dayLimit: DAY_LIMIT_MS, weekSettle: WEEK_SETTLE_MS, weekSpan: WEEK_SPAN_MS });
   if (p.power === 'full' && (p.lit !== 'tenmin' || p.speed !== 'tenmin')) throw new Error(`full power did not start at 10 min/s (lit ${p.lit}, speed ${p.speed})`);
   if (!p.dateLine || !/^\d{1,2} [A-Z][a-z]+, \d{2}:\d{2} · /.test(p.dateLine)) throw new Error(`the readout has no date line (${p.dateLine})`);
   out.start = `${p.power} at ${p.lit}; readout "${p.dateLine}"`;
   if (!p.week.line || !/^asked 1 week\/s, running /.test(p.week.line)) throw new Error(`at 1 week/s the readout does not say what is reached (${p.week.line ?? 'no line'}; reached ${p.week.reached})`);
-  if (!(Math.abs(p.week.clock - p.week.reached) < 0.25 * p.week.reached)) throw new Error(`at 1 week/s the speed reached (${p.week.reached}) is not the water clock's (${p.week.clock})`);
+  if (!(Math.abs(p.week.clock - p.week.reached) < 0.25 * p.week.reached)) throw new Error(`at 1 week/s the speed reached (${p.week.reached}) is not the water clock's (${p.week.clock}) over the same ${WEEK_SPAN_MS / 1000} s (${p.week.readings} readings)`);
   out.week = `"${p.week.line}" (${p.week.steps} steps a frame; the water clock ran ${(p.week.clock / 3600).toFixed(1)} h/s)`;
   if (p.day.now === p.day.start) throw new Error(`at 1 day/s the date did not pass midnight in ${DAY_LIMIT_MS / 1000} s (${p.day.waterH.toFixed(1)} h of water)`);
   if (p.day.season !== p.day.now || Math.round(p.day.viewDay) !== p.day.now) throw new Error(`at 1 day/s the season did not follow the clock: clock day ${p.day.now}, season ${p.day.season}, drawn ${p.day.viewDay}`);
