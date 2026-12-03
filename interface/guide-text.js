@@ -82,7 +82,7 @@ export const GUIDE_STEPS = [
   {
     id: 'seasons', target: '#season', title: 'seasons',
     text: `<p>The forest changes through the year. Leaves come out in April, the hills are deep green in summer, the colour peaks in late October and the branches are bare from November. Pines stay green, and pasture turns from green to straw in late summer.</p>
-<p><b>season</b> sets the time of year in the storm view. The long term view always shows midsummer.</p>`,
+<p><b>season</b> sets the time of year in the storm view, and the date on the water clock moves to it. At a day a second and faster the season follows the clock. The long term view always shows midsummer.</p>`,
   },
   {
     id: 'beavers', target: ['[data-group="beavers"]', '[data-value="beaver"]', '[data-value="beavers"]'], title: 'beavers',
@@ -103,6 +103,29 @@ export const GUIDE_STEPS = [
   {
     id: 'section', target: '[data-value="section"]', title: 'section cut',
     text: `<p>Choose <b>section</b> and drag across a valley. A slice of the ground appears, showing rock, the loose soil on it, water, and in colour what was worn away or laid down since you started.</p>`,
+  },
+  {
+    id: 'leaf', target: '[data-value="leaf"]', title: 'follow a leaf',
+    text: `<p>Choose <b>leaf</b> and click anywhere. A leaf drops there and goes downhill with the water until it leaves the map, and a note says how long the trip took and how far it went.</p>
+<p>On dry ground the leaf moves as rain running off would, first as a thin sheet over the ground and then gathered into small rills, at the speeds of the US Department of Agriculture's TR-55 method. In a stream it moves with the water itself. In a pond it waits as long as water takes to pass through the pond.</p>
+<p>Change something, such as a dam, a beaver pond or a cleared slope, and drop the leaf again from the same spot. The last path stays beside the new one, and the note gives both times.</p>`,
+  },
+  {
+    id: 'reading', target: ['[data-value="edgetime"]', '[data-value="order"]', '[data-action="streams"]'], title: 'how long the water takes',
+    text: `<p><b>time to edge</b> colours every place by how long water from there takes to leave the map. It is minutes near the edges and the big rivers, and days on far ridges. Grey places have no way out, because their water stays in a hollow or a pond.</p>
+<p><b>stream order</b> ranks the streams. Where two of the smallest streams meet they make a stream of order 2, where two of order 2 meet they make order 3, and so on. A small stream joining a bigger one does not change its order. It lets you compare streams from place to place.</p>
+<p>On the map view, <b>streams</b> draws each stream wider and brighter the more water it carries.</p>`,
+  },
+  {
+    id: 'card', target: '[data-value="look"]', title: 'reading a stream',
+    text: `<p>With the <b>look</b> tool, click a stream, or press and hold on a phone. Its card says how much land drains to it, how much water it carries and how fast, its order, and how long its water takes to reach the edge. On the real places it also gives the stream's name, from the US Geological Survey's map of streams.</p>
+<p>The card also compares the flow with normal. Normal is what the stream would carry between storms, from the water seeping up from the ground. A flood is the high water of a typical year or two.</p>
+<p><b>follow downstream</b> draws the stream from there to the edge of the map. It shows the ground and the water along the way, the flow on the right, and the time the water takes marked along the top.</p>`,
+  },
+  {
+    id: 'waterclock', target: '[data-group="clockSpeed"]', title: 'the water clock',
+    text: `<p>The water runs on its own clock, shown at the top as a date and an hour. It starts at six in the morning on the day the season is set to.</p>
+<p>The speed buttons set how much water time passes in each second you watch, from real time to a week a second. If your graphics card cannot keep up, the box says how fast it really runs. At a day a second and faster the season follows the date, so the trees turn as the weeks go by.</p>`,
   },
   {
     id: 'scene', target: '.btns', title: 'keeping your work',

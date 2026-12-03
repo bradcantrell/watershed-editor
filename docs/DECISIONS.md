@@ -1526,3 +1526,15 @@ while building inside an approved step and reported afterwards.
 - **Check 87 re-measured** (found in this part's full suite, 88 of 89). At 1 week/s it set the meter's last second against the water clock's mean over the 4 s from the switch, while the governor was still settling the steps: 1022 against 1565 s/s with the GPU shared. It now waits 2 s, then sets the meter's readings over 4 s against the water clock over the same 4 s (both chosen). Alone it had passed every time.
 - **Who:** Claude (hub) (the strings); Claude (build).
 - **Revisit:** `longProfile`, `flowAcross` in `model/leaf.js`; `drawProfile`, `PROFILE_TEXT`, `TIME_MARKS_S` in `view/sectionView.js`; `profileAt`, `followDownstream`, `hideProfile` in `main.js`; check 88.
+
+### 106. Stage 4 part 6: the guide
+- **Four new steps** (`interface/guide-text.js`), after "section cut", all through Claude (hub)'s prose check as written:
+  - "follow a leaf" (the leaf tool): the walk, TR-55's sheet and rill speeds on dry ground, the water's own in streams, the wait in a pond, and the last path kept beside the new one;
+  - "how long the water takes" (time to edge, stream order, streams): what each shows, Strahler's rule in plain words, and grey for no way out;
+  - "reading a stream" (the look tool): the card's lines, normal as the flow between storms from the water seeping up, a flood as the high water of a typical year or two, and "follow downstream";
+  - "the water clock" (the speed steps): the date from the season's day at six in the morning, the steps, the readout when the graphics card cannot keep up, and the season following at a day a second.
+- **"seasons" amended:** the season slider moves the water clock's date, and at a day a second and faster the season follows the clock.
+- The readout's own strings went through the prose check with their parts (decisions 100-105).
+- **Checks:** the guide's walk on a phone (55) covers the new steps; no new check.
+- **Who:** Claude (hub) (the prose check); Claude (build).
+- **Revisit:** `GUIDE_STEPS` in `interface/guide-text.js`.
