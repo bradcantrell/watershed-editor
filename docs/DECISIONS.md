@@ -1421,3 +1421,43 @@ while building inside an approved step and reported afterwards.
   - NHD's orders and density (reported).
 - **Who:** Claude (hub) (the hollow rule, the strings); Claude (build).
 - **Revisit:** `edgeTimes`, `strahler`, `dryHollows` in `model/leaf.js`; `model/reading.js`; `model/readingWorker.js`; `updateReading`, `READING_*` in `main.js`; the reading colours in `view/terrainView.js`; `tools/nhd_flowlines.py`; check 85.
+
+### 102. Stage 4 part 3: the stream card and the stream names
+- **Names (`tools/nhd_names.mjs`; `scenes/rivanna-doyles/names.u16.z`, `scenes/rivanna-moormans/names.u16.z`).** NHDPlus HR's GNIS names (`nhd-flowlines.json`, decision 101) put on the model's own channels.
+  - The plan said a Python tool. The fetch is one, but the snap is in Node, because it routes with the page's own code (`model/leaf.js`: the heights with their pits filled, D8 with every edge open, channels over 0.1 km²). Agreed with Claude (hub).
+  - Each named NHD line's cells snap within 3 cells to the channel cell whose drainage area is nearest NHD's, by ratio, so a line beside a larger river is not snapped onto it. The name then runs down the model's channel from the line's top snapped cell to its lowest.
+  - Lines are taken largest first, and a cell keeps the first name it gets, so main stems keep their names at confluences. A name's stretches that do not meet are joined down the channel, up to 80 cells (all chosen).
+  - Doyles: 9 names on 2,555 cells. Moormans: 39 names on 17,771 cells. Stored as u16 a cell, 0 none, deflate-raw: 5 KB and 31 KB.
+  - The table, the source and what was placed go in a `names` entry appended to `scene.json` as text, so nothing else in the file changes.
+  - Big Branch (Doyles) and Stony Run (Moormans) get no cell. Their NHD lines start at the map's edge, so their catchments lie outside it, and the model takes no water in at its edges. `scene.json` lists them as `fromBeyondTheMap` (Claude (hub)).
+  - The names are kept on coarser grids (each block takes its most common name, `downsampleLabels` in `model/resample.js`) and in saved scenes (`names.u16`).
+- **The card (`streamCard` in `model/leaf.js`, in the reading worker).** It opens on a click with the look tool (a mouse press and release within 5 px and 500 ms, chosen), or a long press on a phone. Off the streams, the long press still shows the value under the finger.
+  - The click snaps to the nearest channel cell within 3 cells. It is one readback, then the worker. The card stays beside the stream until closed or replaced.
+  - **Lines**, all through Claude (hub)'s prose check:
+    - the name, or "unnamed tributary of" the first named cell down the D8 channel, or "unnamed stream";
+    - "drains N km²";
+    - "carrying Q m³/s, …" or "dry now" (under 0.001 m³/s, chosen);
+    - "flowing V m/s where it is deepest";
+    - "stream order N";
+    - "water from here reaches the edge in …" (the leaf's walk) or "has no way out".
+  - **The flow across the channel** is summed along the line across the flow, out to 10 cells each side while wet (chosen). The line passes through the deepest moving water within 3 cells of the channel cell, since the D8 line and the model's water are often in neighbouring cells. Before that change, the main stem read 0 at the start.
+  - **Against normal** is the flow over R a, the steady base flow, with R the steady recharge, 180 mm/yr (decisions 81, 82):
+    - under 0.5: "less than half of normal";
+    - up to 1.5: "about normal";
+    - then "N times normal";
+    - at the site's 2-year flood Q2 or more: "N times normal, a flood". Q2 comes from the Blue Ridge regression already used for the beavers (Austin, Krstolic and Wiegand 2011, USGS SIR 2011-5144, Table 3; Claude (hub)).
+    - The bands of R a are chosen. On Doyles River at 26.4 km², R a is 0.15 m³/s and Q2 19.7 m³/s.
+- **Found, kept as a true reading (Claude (hub), option a): the steady start reads "dry now" on the main stem.** The plan's check 2 expected "about normal".
+  - Doyles River halfway down carries 7e-5 m³/s after the spin-up, 1.5e-4 after 1 h of water, and 4.8e-3 after 24 h (3 % of R a). The whole map lets out 0.066 m³/s at its edges.
+  - Both the slow build-up from the start and the model's base-flow deficit feed this. It is now the first open item, item 13, the next science item.
+  - Check 86 reports the start's reading rather than asserting it.
+- **Checks:** 86 (new):
+  - a made-up channel five cells wide gives the flux across it exactly (25 m³/s), and a click 3 cells off snaps to it;
+  - "tributary of" a name downstream works, and off the streams there is no card;
+  - every name in both tables is on the map in the page, except the two from beyond it, and every named cell is on a channel;
+  - the main stem's card at the start is reported;
+  - a mouse click on the stream shows the card, and a click off it none;
+  - a phone's long press on Doyles River shows the card.
+- **Suite (2026-12-03):** 84 passed, 1 failed, 4 inconclusive, with another program holding 30 GB of the GPU. The failure was check 79, which rested ('receding') at 880 s of water time before the streams filled. It passed twice on its own straight after, and part 3 does not touch the rest or the spin-up. It is noted here as timing under a shared GPU, to watch.
+- **Who:** Claude (hub) (the flood measure, the strings, the call on the finding); Claude (build).
+- **Revisit:** `tools/nhd_names.mjs`; `streamCard`, `CARD_*` in `model/leaf.js`; `cardAt`, `cardLines`, `CARD_*`, `AGAINST` in `main.js`; `downsampleLabels` in `model/resample.js`; check 86; open item 13.

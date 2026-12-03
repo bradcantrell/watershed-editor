@@ -1,0 +1,134 @@
+// The stream card and the stream names (stage 4 part 3; streamCard in model/leaf.js,
+// tools/nhd_names.mjs; decision 102).
+// In Node (the card alone, on a made-up grid):
+// 1. A channel five cells wide, 0.5 m deep, flowing east at 1 m/s: the card's discharge is the flux
+//    across it, 5 x 0.5 x 1 x 10 m = 25 m^3/s; a click 3 cells off it snaps to it; with names only
+//    downstream, it is an unnamed tributary of that name; off the streams there is no card.
+// In the page:
+// 2. Every name in the Rivanna scenes' tables is on the map in the page (loaded and decoded), but the
+//    ones whose NHD lines come in from beyond the map's edge (said by name); and the names follow the
+//    channels: each named cell is a channel cell.
+// 3. The steady start, the streams filled on base flow: the card on Doyles River's main stem says
+//    how its flow stands against normal (reported, with the ratio).
+// 4. A click with the look tool on a stream shows the card; a click off the streams shows none.
+// 5. On a phone, a long press over a stream shows the card.
+import { filledGround, drainageArea, streamCard, LEAF_CHANNEL_M2 } from '../../model/leaf.js';
+import { openAsPhone, touch } from '../lib/mobile.mjs';
+
+export const name = 'the stream card: flow across the channel, names, a click and a long press';
+
+const OPEN = { north: true, south: true, west: true, east: true };
+
+export async function run(page) {
+  const out = {};
+  // 1. Made-up channel.
+  {
+    const N = 64, dx = 10, ground = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) ground[j * N + i] = 100 + (N - 1 - i) * dx * 0.01;
+    const filled = filledGround(ground, N, OPEN), { rec } = drainageArea(filled, N, dx);
+    const area = new Float32Array(N * N).fill(1e3), depth = new Float32Array(N * N), vel = new Float32Array(2 * N * N), names = new Uint16Array(N * N);
+    for (let j = 30; j <= 34; j++) for (let i = 0; i < N; i++) { const k = j * N + i; area[k] = 2 * LEAF_CHANNEL_M2; depth[k] = 0.5; vel[2 * k] = 1; }
+    for (let j = 30; j <= 34; j++) names[j * N + N - 2] = 7;   // named only near the east edge
+    const g = { N, dx, ground, filled, area, rec, order: new Uint8Array(N * N).fill(1), depth, vel, open: OPEN, sheetN: () => 0.24, paved: () => false };
+    const c = streamCard(g, 32 * N + 20, names), off = streamCard(g, 37 * N + 20, names), none = streamCard(g, 45 * N + 20, names);
+    if (!c || Math.abs(c.discharge - 25) > 1e-6) throw new Error(`a channel 5 cells wide, 0.5 m deep at 1 m/s: the card's discharge is ${c?.discharge}, not 25 m3/s`);
+    if (Math.abs(c.speed - 1) > 1e-9) throw new Error(`the deepest cell's speed is ${c.speed}, not 1 m/s`);
+    if (!off || off.cell !== 34 * N + 20) throw new Error(`a click 3 cells off the channel did not snap to it (${off?.cell})`);
+    if (c.nameId !== 7 || !c.tributary) throw new Error(`with a name only downstream, the card is not a tributary of it (${c.nameId}, ${c.tributary})`);
+    if (none) throw new Error('a click 11 cells off the streams gave a card');
+    out.madeUp = `discharge ${c.discharge} m3/s across 5 cells, deepest at ${c.speed} m/s; snaps 3 cells; tributary of name ${c.nameId}`;
+  }
+
+  const p = await page.evaluate(async () => {
+    const w = window.watershed, L = await import('/model/leaf.js'), res = {};
+    try {
+      // 2. Names on both Rivanna scenes, on the ground as loaded (the page stays paused, so erosion
+      // does not move the bed meanwhile).
+      for (const [key, scene] of [['doyles', 'scenes/rivanna-doyles/scene.json'], ['moormans', 'scenes/rivanna-moormans/scene.json']]) {
+        await w.newLandscape({ kind: 'scene', scene });
+        const meta = await (await fetch('/' + scene)).json(), nm = w.names, T = w.terrain, N = T.size;
+        if (!nm || nm.grid.length !== N * N) return { error: `${key}: no names loaded (${nm?.grid?.length})` };
+        const ids = new Set(); for (const v of nm.grid) if (v) ids.add(v);
+        const want = meta.names.table.filter((t) => !meta.names.fromBeyondTheMap.includes(t)), have = new Set([...ids].map((v) => nm.table[v - 1]));
+        const missing = want.filter((t) => !have.has(t));
+        const ground = await T.readGround(), { area } = L.drainageArea(L.filledGround(ground, N, T.openEdges), N, T.cellSize);
+        let off = 0, named = 0; for (let k = 0; k < N * N; k++) if (nm.grid[k]) { named++; if (area[k] < L.LEAF_CHANNEL_M2) off++; }
+        res[key] = { names: nm.table.length, onMap: have.size, missing, fromBeyond: meta.names.fromBeyondTheMap, named, offChannel: off, size: N };
+      }
+      // 3. Doyles River's main stem at the steady start, streams filled.
+      await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
+      w.resume();   // the harness pauses the page; the card's readback and the click are the page's own
+      w.setRain(false); await w.fillStreams();
+      const T = w.terrain, N = T.size, dx = T.cellSize, nm = w.names, id = nm.table.indexOf('Doyles River') + 1;
+      const ground = await T.readGround(), { area } = L.drainageArea(L.filledGround(ground, N, T.openEdges), N, dx);
+      let best = -1; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && (best < 0 || area[k] > area[best])) best = k;
+      const at = (k) => [((k % N) + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx];
+      // Halfway down: the cell of the main stem with half the largest drainage.
+      let mid = best; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && Math.abs(area[k] - area[best] / 2) < Math.abs(area[mid] - area[best] / 2)) mid = k;
+      const c = await w.cardAt(...at(mid));
+      res.steady = c ? { lines: c.lines, ratio: +(c.discharge / c.normal).toFixed(3), discharge: +c.discharge.toFixed(4), normal: +c.normal.toFixed(4), q2: +c.q2.toFixed(2), areaKm2: +(c.area / 1e6).toFixed(1) } : null;
+      // 4. A click with the look tool, on the stream and off it, through the page's pointer.
+      w.setTool('look'); w.setView('plan'); w.view.resetView();
+      for (let q = 0; q < 3; q++) await new Promise((r) => requestAnimationFrame(r));
+      const { Vector3 } = await import('three');
+      const screen = (k) => { const [x, z] = at(k), v = new Vector3(x, ground[k] * w.view.exaggeration.value, z).project(w.view.camera), r = w.renderer.domElement.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; };
+      res.clickOn = screen(mid);
+      // Off the streams: a cell more than 4 cells from any channel, near the middle.
+      let dryCell = -1;
+      for (let j = Math.floor(N * 0.4); j < N * 0.6 && dryCell < 0; j++) for (let i = Math.floor(N * 0.3); i < N * 0.7 && dryCell < 0; i++) {
+        let near = false; for (let dj = -5; dj <= 5 && !near; dj++) for (let di = -5; di <= 5; di++) if (area[(j + dj) * N + i + di] >= L.LEAF_CHANNEL_M2) { near = true; break; }
+        if (!near) dryCell = j * N + i;
+      }
+      res.clickOff = screen(dryCell);
+      return res;
+    } finally { w.pause(); }
+  });
+  if (p.error) throw new Error(p.error);
+  for (const key of ['doyles', 'moormans']) {
+    const r = p[key];
+    if (r.missing.length) throw new Error(`${key}: names in NHD not on the map: ${r.missing.join(', ')}`);
+    if (r.offChannel) throw new Error(`${key}: ${r.offChannel} of ${r.named} named cells are off the model's channels`);
+    out[key] = `${r.onMap} of ${r.names} names on ${r.named} cells at ${r.size}, all on channels; from beyond the map (none expected) ${r.fromBeyond.join(', ') || 'none'}`;
+  }
+  if (!p.steady) throw new Error("no card on Doyles River's main stem");
+  if (p.steady.lines[0] !== 'Doyles River') throw new Error(`the main stem's card is named "${p.steady.lines[0]}"`);
+  out.steady = `${p.steady.lines.join(' / ')} (flow ${p.steady.discharge} m3/s against R a ${p.steady.normal}, ratio ${p.steady.ratio}; Q2 ${p.steady.q2} m3/s at ${p.steady.areaKm2} km2)`;
+
+  // 4. The click, as a mouse.
+  const shown = () => page.evaluate(() => ({ hidden: document.getElementById('stream-card').hidden, text: document.getElementById('stream-card-lines').innerText.split(String.fromCharCode(10)).join(' / ') }));
+  await page.mouse.click(...p.clickOn);
+  await page.waitForFunction(() => !document.getElementById('stream-card').hidden, null, { timeout: 15000 }).catch(() => {});
+  const a = await shown();
+  if (a.hidden || !/drains/.test(a.text)) throw new Error(`a click with the look tool on Doyles River showed no card (${a.text || 'hidden'})`);
+  await page.click('#stream-card-close');
+  await page.mouse.click(...p.clickOff);
+  await page.waitForTimeout(3000);
+  const b = await shown();
+  if (!b.hidden) throw new Error(`a click off the streams showed a card (${b.text})`);
+  out.click = `${a.text}; off the streams, none`;
+
+  // 5. A phone: a long press over the same stream.
+  const cdp = await openAsPhone(page);
+  const ph = await page.evaluate(async () => {
+    const w = window.watershed, L = await import('/model/leaf.js'), { Vector3 } = await import('three');
+    await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
+    w.resume();
+    w.setTool('look'); w.setView('plan'); w.view.resetView();
+    for (let q = 0; q < 3; q++) await new Promise((r) => requestAnimationFrame(r));
+    const T = w.terrain, N = T.size, dx = T.cellSize, nm = w.names, id = nm.table.indexOf('Doyles River') + 1;
+    const ground = await T.readGround(), { area } = L.drainageArea(L.filledGround(ground, N, T.openEdges), N, dx);
+    let best = -1; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && (best < 0 || area[k] > area[best])) best = k;
+    let mid = best; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && Math.abs(area[k] - area[best] / 2) < Math.abs(area[mid] - area[best] / 2)) mid = k;
+    const v = new Vector3(((mid % N) + 0.5) * dx, ground[mid] * w.view.exaggeration.value, (Math.floor(mid / N) + 0.5) * dx).project(w.view.camera), r = w.renderer.domElement.getBoundingClientRect();
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, size: N };
+  });
+  await touch(cdp, 'touchStart', [{ x: ph.x, y: ph.y }]);
+  await page.waitForTimeout(900);
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForFunction(() => !document.getElementById('stream-card').hidden, null, { timeout: 15000 }).catch(() => {});
+  const c = await shown();
+  if (c.hidden || !/drains/.test(c.text)) throw new Error(`a long press on Doyles River on a phone showed no card (${c.text || 'hidden'})`);
+  out.phone = `${c.text} (at ${ph.size})`;
+  await page.evaluate(() => window.watershed.pause());
+  return out;
+}

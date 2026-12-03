@@ -112,6 +112,8 @@ export class Sidebar {
 // fingers move the camera); holding one finger still for LONG_PRESS_MS asks for the value there.
 const LONG_PRESS_MS = 550;      // ms; chosen (iOS's own long press is about 500)
 const LONG_PRESS_SLOP_PX = 10;  // px a finger may wander and still be a long press; chosen
+const CLICK_SLOP_PX = 5;        // px a mouse may move between press and release and still click (the look tool's click); chosen
+const CLICK_MS = 500;           // ms a click takes at most; chosen
 export class Pointer {
   constructor(canvas, handlers) {
     this.canvas = canvas;
@@ -141,6 +143,8 @@ export class Pointer {
         }
       }
       if (e.button !== 0) return;
+      // The look tool's click (a mouse press and release that hardly moves): the camera turns on a drag.
+      if (e.pointerType !== 'touch' && this.h.wantsLookClick?.()) this._click = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
       if (this.h.wantsClick?.()) { this.h.onClick?.(); return; }
       if (!this.h.wantsStroke?.()) return;
       canvas.setPointerCapture(e.pointerId);
@@ -149,6 +153,8 @@ export class Pointer {
     });
     const end = (e) => {
       if (e.pointerType === 'touch') { this.touches.delete(e.pointerId); if (this._press?.id === e.pointerId) this._cancelPress(); }
+      const c = this._click; this._click = null;
+      if (c && e.type === 'pointerup' && c.id === e.pointerId && Math.hypot(e.clientX - c.x, e.clientY - c.y) <= CLICK_SLOP_PX && performance.now() - c.t <= CLICK_MS) this.h.onLookClick?.(e.clientX, e.clientY);
       if (!this.stroking || e.button !== 0) return;
       this.stroking = false;
       this.h.onStrokeEnd?.();

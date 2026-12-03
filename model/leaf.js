@@ -379,6 +379,55 @@ function pond(g, k0, seen) {
   return { volume, outflow, outlet, cells: cells.length, list: cells };
 }
 
+// The stream card (stage 4 part 3): what a stream at cell k0 is doing. The cell snaps to the nearest
+// channel cell within CARD_SNAP_CELLS (the larger drainage on a tie); null if there is none. Then:
+// its drainage area and Strahler order (g.area, g.order), its name (names[k], or "tributary of" the
+// first named cell down the D8 channel), the flow across the channel (along the line across the
+// flow through the deepest moving water within CARD_SNAP_CELLS of it, out to CARD_ACROSS_CELLS each
+// side while wet: the sum of depth x the speed along the flow x the cell width, m^3/s), the speed of
+// its deepest cell, and the leaf's trip from it.
+export const CARD_SNAP_CELLS = 3;     // cells; a click this near a stream shows its card; chosen
+export const CARD_ACROSS_CELLS = 10;  // cells each side across the flow summed for the discharge; chosen
+export function streamCard(g, k0, names = null) {
+  const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N, channel = (k) => g.area[k] >= LEAF_CHANNEL_M2;
+  let k = -1, bestD = Infinity;
+  for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
+    const i = i0 + di, j = j0 + dj;
+    if (i < 0 || j < 0 || i >= N || j >= N) continue;
+    const m = j * N + i, d = di * di + dj * dj;
+    if (channel(m) && (d < bestD || (d === bestD && g.area[m] > g.area[k]))) { bestD = d; k = m; }
+  }
+  if (k < 0) return null;
+  // The name, or the first one downstream.
+  let nameId = names ? names[k] : 0, tributary = false;
+  if (names && !nameId) { for (let m = g.rec[k], s = 0; m >= 0 && s < N * N; m = g.rec[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
+  // The flow across the channel, through its deepest moving water within CARD_SNAP_CELLS of the
+  // channel cell (the D8 line and the model's water need not be in the same cell).
+  let w = -1;
+  { const ki = k % N, kj = Math.floor(k / N);
+    for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
+      const i = ki + di, j = kj + dj;
+      if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      const m = j * N + i;
+      if (g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6 && (w < 0 || g.depth[m] > g.depth[w])) w = m;
+    } }
+  let discharge = 0, speed = 0, deepest = 0;
+  if (w >= 0) {
+    const vx = g.vel[2 * w], vz = g.vel[2 * w + 1], v = Math.hypot(vx, vz);
+    const tx = vx / v, tz = vz / v, nx = -tz, nz = tx, ci = w % N + 0.5, cj = Math.floor(w / N) + 0.5;
+    for (const side of [1, -1]) for (let s = side === 1 ? 0 : 1; s <= CARD_ACROSS_CELLS; s++) {
+      const i = Math.floor(ci + side * s * nx), j = Math.floor(cj + side * s * nz);
+      if (i < 0 || j < 0 || i >= N || j >= N) break;
+      const m = j * N + i, d = g.depth[m];
+      if (!(d > LEAF_WET_M)) break;
+      discharge += d * (g.vel[2 * m] * tx + g.vel[2 * m + 1] * tz) * dx;
+      if (d > deepest) { deepest = d; speed = Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]); }
+    }
+  }
+  const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
+  return { cell: k, area: g.area[k], order: g.order ? g.order[k] : 0, nameId, tributary, discharge: Math.max(0, discharge), speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+}
+
 // "5 h 40 min", "35 min", "2 days 3 h", "40 s".
 export function tripTime(s) {
   if (!(s >= 0) || !Number.isFinite(s)) return '?';

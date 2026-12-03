@@ -14,6 +14,7 @@ import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
 import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt } from './model/leaf.js';
+import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR, BEAVER_Q2_EQ, M2_PER_MI2, M3S_PER_CFS } from './model/constants.js';
 import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
@@ -26,7 +27,7 @@ import { GUIDE_STEPS } from './interface/guide-text.js';
 import { makeZip, readZip } from './interface/zip.js';
 import { Activity } from './interface/activity.js';
 import { classifyDevice, gridCap, POWER_MODES, FALLBACK_GRID, SMALL_GRID, UNKNOWN_FRAME_MS } from './interface/device.js';
-import { downsampleHeights, downsampleClasses, downsampleChannels } from './model/resample.js';
+import { downsampleHeights, downsampleClasses, downsampleChannels, downsampleLabels } from './model/resample.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
 const LINE_TOOLS = new Set(['wall', 'channel']);
@@ -110,6 +111,24 @@ const READING_SAMPLE = 16;               // every this many cells counted for th
 const READING_LINE = (half, far) => `half the map reaches the edge within <span class="hv">${half}</span>, the farthest place in <span class="hv">${far}</span>`;
 const READING_NO_WAY_LINE = (pc) => `, <span class="hv">${pc}</span> with no way out`;
 const READING_WAIT_LINE = 'working out the time to the edge';
+// The stream card (stage 4 part 3): a click with the look tool on a stream, or a long press on a
+// phone. Against normal is the flow over R a, the steady base flow (R the steady recharge,
+// SUB_START_RECHARGE_MM_PER_YR, decisions 81-82); a flood is the site's 2-year flood or more, Q2 from
+// its drainage area by the Blue Ridge regression (BEAVER_Q2_EQ: Austin, Krstolic and Wiegand 2011,
+// USGS SIR 2011-5144, Table 3) (Claude (hub)).
+const CARD_DRY_M3_PER_S = 0.001;        // m^3/s; less is "dry now"; chosen
+const CARD_NORMAL_BANDS = [0.5, 1.5];   // flow over R a: under the first "less than half of normal", up to the second "about normal"; chosen
+const CARD_NAME = (n) => n;
+const CARD_TRIBUTARY = (n) => `unnamed tributary of ${n}`;
+const CARD_UNNAMED = 'unnamed stream';
+const CARD_AREA = (a) => `drains ${a} km&sup2;`;
+const CARD_FLOW = (q, against) => `carrying ${q} m&sup3;/s, ${against}`;
+const CARD_DRY = 'dry now';
+const CARD_SPEED = (v) => `flowing ${v} m/s where it is deepest`;
+const CARD_ORDER = (o) => `stream order ${o}`;
+const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
+const CARD_NO_WAY = 'water from here has no way out';
+const AGAINST = { low: 'less than half of normal', normal: 'about normal', times: (n) => `${n} times normal`, flood: (n) => `${n} times normal, a flood` };
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -138,6 +157,8 @@ async function start() {
     reading: { gen: 0, at: -Infinity, groundAt: -Infinity, edits: -1, open: null, busy: false, force: false, worker: null, next: 0, waiting: new Map(), stats: null, ms: null },   // time to the edge and stream order (stage 4 part 2)
     streams: false,         // streams by their flow on the map
     groundEdits: 0,         // strokes and undos to the ground so far (the stream network is worked out again after one)
+    names: null,            // the scene's stream names: { grid (u16 a cell, 0 none), table } (stage 4 part 3)
+    card: null,             // the stream card shown: its data and lines
     readbackTimeouts: {},   // readbacks given up after READBACK_TIMEOUT_MS, by name (guarded())
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
@@ -252,7 +273,19 @@ async function start() {
       else if (meta.landcover.encoding) throw new Error(`scene ${url}: unknown land cover encoding "${meta.landcover.encoding}"`);
       if (landcover.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${landcover.length} land cover cells for a ${meta.size} grid`);
     }
-    return { meta, heights, landcover };
+    // Stream names (stage 4 part 3, tools/nhd_names.mjs), if the scene has them.
+    let names = null;
+    if (meta.names) {
+      const nr = await fetch(new URL(meta.names.file, base));
+      if (!nr.ok) throw new Error(`scene ${url}: names ${nr.status}`);
+      let b = new Uint8Array(await nr.arrayBuffer());
+      if (meta.names.encoding === BYTES_ENCODING) b = await inflateRaw(b);
+      else if (meta.names.encoding) throw new Error(`scene ${url}: unknown names encoding "${meta.names.encoding}"`);
+      const grid = new Uint16Array(b.buffer, b.byteOffset, b.byteLength / 2).slice();
+      if (grid.length !== meta.size * meta.size) throw new Error(`scene ${url}: ${grid.length} name cells for a ${meta.size} grid`);
+      names = { grid, table: meta.names.table };
+    }
+    return { meta, heights, landcover, names };
   }
 
   // Age generated hills with the long-term mode, erosion sped up, then bake the result into the heights.
@@ -348,6 +381,8 @@ async function start() {
     subsurface.startSteady(ecology.env);   // water under the ground at its steady state (decision 81)
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
+    state.names = loaded?.names ?? null;
+    hideCard();
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
     const tbl = document.getElementById('tb-landscape');
@@ -374,7 +409,7 @@ async function start() {
     const r = conditionDem(heights, m, open, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
     const meta = { ...loaded.meta, size: m, cellSize_m: loaded.meta.cellSize_m * f, downsampled: { from: n, factor: f, conditionedCells: r.changed, conditionedShare: r.share } };
     delete meta.heightRange_m;
-    return { meta, heights, landcover: loaded.landcover ? downsampleClasses(loaded.landcover, n, f) : null };
+    return { meta, heights, landcover: loaded.landcover ? downsampleClasses(loaded.landcover, n, f) : null, names: loaded.names ? { grid: downsampleLabels(loaded.names.grid, n, f), table: loaded.names.table } : null };
   }
 
   // Start the plants again on the same ground: 'nlcd' (today's cover and land use, scenes with land
@@ -485,6 +520,72 @@ async function start() {
     document.querySelector('[data-action="streams"]')?.classList.toggle('tg-on', state.streams);
   }
   // The time to the edge and the stream order (stage 4 part 2): one readback, then the worker.
+  // The reading worker (model/readingWorker.js), started on first use: one message, one answer.
+  function askWorker(msg) {
+    const R = state.reading;
+    if (!R.worker) {
+      R.worker = new Worker(new URL('./model/readingWorker.js', import.meta.url), { type: 'module' });
+      R.worker.onmessage = (e) => { const p = R.waiting.get(e.data.id); if (!p) return; R.waiting.delete(e.data.id); if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data); };
+      R.worker.onerror = (e) => { for (const p of R.waiting.values()) p.reject(new Error(e.message || 'the reading worker failed')); R.waiting.clear(); };
+    }
+    const id = ++R.next;
+    return new Promise((resolve, reject) => { R.waiting.set(id, { resolve, reject }); R.worker.postMessage({ id, ...msg }); });
+  }
+  // The stream card at (x, z) m (stage 4 part 3): null off the streams. One readback, then the worker.
+  async function cardAt(x, z) {
+    const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
+    const [ground, depth, vel, cov, use] = await guarded('card', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
+    const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx)));
+    const names = state.names && state.names.grid.length === N * N ? state.names.grid : null;
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc });
+    if (gen !== state.reading.gen || !out.card) return null;
+    const c = out.card;
+    c.name = c.nameId ? state.names.table[c.nameId - 1] : null;
+    c.normal = SUB_START_RECHARGE_MM_PER_YR / 1000 / SECONDS_PER_YEAR * c.area;   // m^3/s, R a
+    c.q2 = 10 ** (BEAVER_Q2_EQ[0] + BEAVER_Q2_EQ[1] * Math.log10(c.area / M2_PER_MI2)) * M3S_PER_CFS;   // m^3/s
+    c.lines = cardLines(c);
+    return c;
+  }
+  function cardLines(c) {
+    const fix = (v) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toFixed(3));
+    const km2 = c.area / 1e6, ratio = c.discharge / c.normal, n = Math.round(ratio);
+    const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
+    const dry = c.discharge < CARD_DRY_M3_PER_S;
+    return [
+      c.name ? (c.tributary ? CARD_TRIBUTARY(c.name) : CARD_NAME(c.name)) : CARD_UNNAMED,
+      CARD_AREA(km2 >= 1 ? km2.toFixed(1) : km2.toFixed(2)),
+      dry ? CARD_DRY : CARD_FLOW(fix(c.discharge), against),
+      ...(dry ? [] : [CARD_SPEED(c.speed.toFixed(2))]),
+      CARD_ORDER(c.order),
+      c.trip.end === 'edge' ? CARD_EDGE(tripTime(c.trip.seconds)) : CARD_NO_WAY,
+    ];
+  }
+  // Show it beside (px, py) on the screen, kept inside the view; stays until closed or replaced.
+  const cardEl = document.getElementById('stream-card'), cardLinesEl = document.getElementById('stream-card-lines');
+  document.getElementById('stream-card-close').addEventListener('click', () => hideCard());
+  function showCard(c, px, py) {
+    state.card = c;
+    cardLinesEl.innerHTML = c.lines.map((l, q) => `<div${q === 0 ? ' class="card-name"' : ''}>${l}</div>`).join('');
+    cardEl.hidden = false;
+    const r = canvas.getBoundingClientRect(), w = cardEl.offsetWidth, h = cardEl.offsetHeight, gap = 16;
+    const left = Math.min(Math.max(r.left + gap, px + gap), r.right - w - gap), top = Math.min(Math.max(r.top + gap, py - h - gap), r.bottom - h - gap);
+    Object.assign(cardEl.style, { left: `${left}px`, top: `${top}px` });
+    activity.wake();
+  }
+  function hideCard() { if (cardEl) cardEl.hidden = true; state.card = null; }
+  // A click with the look tool, or a long press: the card if there is a stream there (a long press
+  // off the streams shows the value under the finger, as before).
+  async function cardAtScreen(px, py, { orValue = false } = {}) {
+    const r = canvas.getBoundingClientRect();
+    pointer.ndc = { x: ((px - r.left) / r.width) * 2 - 1, y: -((py - r.top) / r.height) * 2 + 1 };
+    if (!pick()) return null;
+    const p = await terrain.readPick();
+    if (!p.hit) return null;
+    const c = await cardAt(p.x, p.z);
+    if (c) { touchValue.hidden = true; showCard(c, px, py); } else if (orValue) await showValueAt(px, py);
+    return c;
+  }
   // times: false works out the network alone (one readback of the ground).
   async function updateReading({ times = true } = {}) {
     const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize;
@@ -494,16 +595,7 @@ async function start() {
       : Promise.all([terrain.readGround()]));
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    if (!R.worker) {
-      R.worker = new Worker(new URL('./model/readingWorker.js', import.meta.url), { type: 'module' });
-      R.worker.onmessage = (e) => { const p = R.waiting.get(e.data.id); if (!p) return; R.waiting.delete(e.data.id); if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data); };
-      R.worker.onerror = (e) => { for (const p of R.waiting.values()) p.reject(new Error(e.message || 'the reading worker failed')); R.waiting.clear(); };
-    }
-    const id = ++R.next;
-    const out = await new Promise((resolve, reject) => {
-      R.waiting.set(id, { resolve, reject });
-      R.worker.postMessage(times ? { id, N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { id, N, dx, open: terrain.openEdges, ground, times });
-    });
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times });
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
@@ -604,12 +696,15 @@ async function start() {
       // The beavers (stage 3): their clocks and random stream, colonies, dams, and the cells the dams
       // hold (sparse: material, soil set aside, owner, ground before the dam, material washed out).
       beavers: await beaver.saveState(),
+      // Stream names (stage 4 part 3): u16 a cell, 0 none, k the k-th of the table.
+      names: state.names ? { file: 'names.u16', table: state.names.table } : null,
     };
     return [{ name: 'scene.json', data: JSON.stringify(scene, null, 2) },
       { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs },
       { name: 'plant-cover.f32', data: plants.cover }, { name: 'plant-wetland.f32', data: plants.wetland }, { name: 'landuse.f32', data: plants.landuse },
       { name: 'soil-water.f32', data: plants.bucket }, { name: 'plant-record.f32', data: plants.env },
-      ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : [])];
+      ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : []),
+      ...(state.names ? [{ name: 'names.u16', data: new Uint8Array(state.names.grid.buffer, state.names.grid.byteOffset, state.names.grid.byteLength) }] : [])];
   }
   async function saveScene() { download(await makeZip(await sceneFiles()), `watershed-scene-${stamp()}.zip`); }
   // A one-line notice for a few seconds (decision 73).
@@ -646,6 +741,11 @@ async function start() {
       state.plantStart = scene.plants.start ?? state.plantStart;
       sidebar.show('plantStart', state.plantStart);
       if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
+    }
+    if (scene.names) {
+      const b = need(scene.names.file).slice(), g = new Uint16Array(b.buffer, b.byteOffset, b.byteLength / 2);
+      if (g.length !== saved * saved) throw new Error(`${scene.names.file}: ${g.length} values for a ${saved} grid`);
+      state.names = { grid: fct === 1 ? g : downsampleLabels(g, saved, fct), table: scene.names.table };
     }
     beaver.refresh();
     // The beavers, if saved and on the grid they were saved on (averaged down, their dams stay as ground).
@@ -809,7 +909,9 @@ async function start() {
     onStrokeEnd: () => { if (SCULPT_TOOLS.has(state.tool) || LINE_TOOLS.has(state.tool)) beaver.afterGroundEdit(); },   // the dams' records follow the edited ground
     onClick: () => (state.tool === 'beaver' ? releaseBeavers() : state.tool === 'leaf' ? dropLeaf().catch((e) => { if (!e?.readbackTimeout) console.error(e); }) : placeSpring()),
     wantsLongPress: () => state.tool === 'look',
-    onLongPress: (x, y) => { showValueAt(x, y).catch(() => {}); },
+    onLongPress: (x, y) => { cardAtScreen(x, y, { orValue: true }).catch((e) => { if (!e?.readbackTimeout) console.error(e); }); },
+    wantsLookClick: () => state.tool === 'look',
+    onLookClick: (x, y) => { cardAtScreen(x, y).catch((e) => { if (!e?.readbackTimeout) console.error(e); }); },
   });
 
   // A long press on the view (touch): the ground, the water and the plants under the finger, for a
@@ -1402,6 +1504,7 @@ async function start() {
     get readbackTimeouts() { return state.readbackTimeouts; },
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, get reading() { return reading; }, get readingState() { return state.reading; },
+    cardAt, cardAtScreen, hideCard, get card() { return state.card; }, get names() { return state.names; },
     activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },

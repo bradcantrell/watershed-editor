@@ -2498,5 +2498,38 @@
     "file": "nhd-flowlines.json",
     "source": "NHDPlus High Resolution (USGS, The National Map), NHDPlus_HR map service, layer 3 NetworkNHDFlowline: nhdplusid, gnis_name, streamorde (Strahler), totdasqkm, ftype; fetched for the scene's square 2026-12-03",
     "toGrid": "each line's cells sampled every fifth of a cell along it"
+  },
+  "names": {
+    "file": "names.u16.z",
+    "encoding": "deflate-raw",
+    "format": "uint16 little-endian, row-major, row 0 north, column 0 west. 0 no name, k the k-th entry of \"table\" (1-based)",
+    "source": "GNIS names of NHDPlus High Resolution network flowlines (nhd-flowlines.json: NHDPlus High Resolution (USGS, The National Map), NHDPlus_HR map service, layer 3 NetworkNHDFlowline: nhdplusid, gnis_name, streamorde (Strahler), totdasqkm, ftype; fetched for the scene's square 2026-12-03), snapped within 3 cells to the model's D8 channels over 0.1 km2 by the drainage area nearest NHD's, and run down the model's channel (tools/nhd_names.mjs)",
+    "table": [
+      "Big Branch",
+      "Doyles River",
+      "Jones Run",
+      "Little Gate Branch",
+      "North Fork Moormans River",
+      "Rocky Creek",
+      "Shop Run",
+      "Wards Creek",
+      "Whiteoak Run"
+    ],
+    "cells": {
+      "Doyles River": 1130,
+      "North Fork Moormans River": 694,
+      "Rocky Creek": 253,
+      "Jones Run": 249,
+      "Big Branch": 0,
+      "Wards Creek": 175,
+      "Shop Run": 25,
+      "Little Gate Branch": 28,
+      "Whiteoak Run": 1
+    },
+    "fromBeyondTheMap": [
+      "Big Branch"
+    ],
+    "namesNotPlaced": [],
+    "linesMissed": []
   }
 }

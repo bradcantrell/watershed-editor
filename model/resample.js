@@ -31,6 +31,26 @@ export function downsampleClasses(c, n, f) {
   return out;
 }
 
+// Labels on a stream (u16 names, 0 none, stage 4 part 3): each f x f block takes its most common
+// label other than 0, so a stream one cell wide keeps its name on the coarser grid; 0 if it has none.
+export function downsampleLabels(c, n, f) {
+  const m = n / f;
+  if (!Number.isInteger(m)) throw new Error(`downsampleLabels: ${n} is not a multiple of ${f}`);
+  const out = new Uint16Array(m * m), count = new Map();
+  for (let J = 0; J < m; J++) for (let I = 0; I < m; I++) {
+    let best = 0, bestN = 0;
+    count.clear();
+    for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) {
+      const v = c[(J * f + j) * n + I * f + i];
+      if (!v) continue;
+      const k = (count.get(v) ?? 0) + 1; count.set(v, k);
+      if (k > bestN) { bestN = k; best = v; }
+    }
+    out[J * m + I] = best;
+  }
+  return out;
+}
+
 // Several values per cell (k a cell, interleaved), each the mean of its f x f block, or the sum
 // (sum: true, for amounts per cell such as a spring's m^3/s, so the total is kept). Saved scenes
 // opened on a smaller grid (decision 73).

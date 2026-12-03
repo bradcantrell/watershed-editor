@@ -1,6 +1,6 @@
 # Stage 4 plan: reading the watershed
 
-Approved 2026-12-03 by Brad, all seven decisions as recommended (relayed by Claude (hub); DECISIONS.md 100). Part 1 is built (decision 100): the leaf, check 84. Part 2 is built (decision 101): the time to the edge, stream order and streams on the map, check 85; 0.1 km² matches NHD's network density to about 10 %. Part 1 corrected two things here after reading TR-55: sheet flow runs up to 300 ft, not 100, and on hillsides the walk uses TR-55's speeds even where the model's water is wet (decision 100). Brad said yes to the stage (2026-12-03, relayed by Claude (hub)). The ideas come from a Hudson River watershed simulator Brad saw; we borrow ideas only, not its look or its code. Every number below is either from a source (named, with where in it) or marked **chosen**. Where a source is named but has not been read here yet, it says so, and the part that uses it reads it first (open item 14's list).
+Approved 2026-12-03 by Brad, all seven decisions as recommended (relayed by Claude (hub); DECISIONS.md 100). Part 1 is built (decision 100): the leaf, check 84. Part 2 is built (decision 101): the time to the edge, stream order and streams on the map, check 85; 0.1 km² matches NHD's network density to about 10 %. Part 3 is built (decision 102): the stream card and the names, check 86; the start's main stem reads "dry now", a true reading (open item 13). Part 1 corrected two things here after reading TR-55: sheet flow runs up to 300 ft, not 100, and on hillsides the walk uses TR-55's speeds even where the model's water is wet (decision 100). Brad said yes to the stage (2026-12-03, relayed by Claude (hub)). The ideas come from a Hudson River watershed simulator Brad saw; we borrow ideas only, not its look or its code. Every number below is either from a source (named, with where in it) or marked **chosen**. Where a source is named but has not been read here yet, it says so, and the part that uses it reads it first (open item 14's list).
 
 ## What a student or designer should be able to do
 
@@ -51,6 +51,30 @@ On a click with the look tool over a cell whose drainage area passes the channel
 - **Time to the edge:** the leaf walk from this cell.
 - **Against normal:** the discharge over R a, the steady base flow at this cell (decisions 81, 82), said in words: "about normal", "2 times normal", "20 times normal (a flood)". The bands are **chosen**.
 - **Name** (Rivanna scenes): from NHDPlus High Resolution flowlines (USGS, HU4 0208; the GNIS_Name attribute), rasterised at import by a Python tool onto the scene grid, and snapped to the model's channel within 3 cells (**chosen**). They are stored as a small index grid (u16, deflated as decision 98) plus a name table in `scene.json`. The data source is recorded in `scene.json` as the scenes' DEM and NLCD sources are. Unnamed reaches say "unnamed tributary of" the next named reach downstream.
+
+#### Part 3 in detail (2026-12-03, while the final videos render from f707024)
+
+- **The names, as built** (`tools/nhd_names.mjs`; `scenes/<scene>/names.u16.z` and a `names` entry in `scene.json`). The plan said a Python tool. The fetch is one (`tools/nhd_flowlines.py`, part 2), but the snap is in Node, because it routes with the page's own code (`model/leaf.js`: the filled heights, D8 with every edge open, channels over 0.1 km²). A change to the plan, agreed with Claude (hub).
+  - Each named NHD line's cells snap within 3 cells to the channel cell whose drainage area is nearest NHD's (by ratio). The name then runs down the model's channel from the line's top snapped cell to its lowest.
+  - Lines are taken largest first, and a cell keeps the first name it gets, so main stems keep their names at confluences. A name's stretches that do not meet are joined down the channel, up to 80 cells.
+  - Doyles: 9 names on 2,555 cells. Moormans: 39 names on 17,771 cells.
+  - One name in each has no cell: Big Branch (Doyles) and Stony Run (Moormans). Both NHD lines start at the map's edge, and their catchments are outside it. The model takes no water in at its edges, so these streams are not on the model's map. `names.json` lists them as "from beyond the map". The check excludes them and says so.
+  - Stored as `names.u16.z` (u16 a cell, 0 no name; deflate-raw, as decision 98): 5 KB for Doyles, 31 KB for Moormans. The table, the source and what was placed go in `scene.json`'s `names` entry.
+- **The card** (a click with the look tool on a channel cell; a long press on phones). Its lines, for the prose check:
+  - the name: "Doyles River", or "unnamed tributary of Doyles River" (the first named cell down the D8 channel), or "unnamed stream" (none downstream, or made-up ground);
+  - "drains 12.3 km²";
+  - "carrying 0.42 m³/s, about normal", or "dry now" under 0.001 m³/s (chosen);
+  - "flowing 0.35 m/s where it is deepest";
+  - "stream order 3";
+  - "water from here reaches the edge in 5 h 20 min" (the leaf's walk), or "water from here has no way out";
+  - a button, "follow downstream", for part 5's long profile.
+- **Against normal** is the discharge over R a, with R the steady recharge, 180 mm/yr (`SUB_START_RECHARGE_MM_PER_YR`); "a flood" is set by the site's 2-year flood instead, Q2 from its drainage area by the Blue Ridge regression already used for the beavers (`BEAVER_Q2_EQ`: Austin, Krstolic and Wiegand 2011, USGS SIR 2011-5144, Table 3; Claude (hub)). The words:
+  - under 0.5 R a: "less than half of normal";
+  - 0.5 to 1.5 R a: "about normal";
+  - from 1.5 R a up to Q2: "N times normal", N rounded (the bands of R a chosen);
+  - Q2 and over: "N times normal, a flood", the high water of a typical year or two.
+  - On Doyles River at 12.3 km², R a is 0.07 m³/s and Q2 11.4 m³/s, about 160 times normal.
+- **The discharge across the channel**: from the clicked cell, along the line across the flow (normal to its velocity), out to 10 cells each side (chosen) while the cells are wet. It sums depth × the speed across that line × the cell width. The mean speed is that of the deepest cell.
 
 ### 3. New colourings, and the network on the map
 
