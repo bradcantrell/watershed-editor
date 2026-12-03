@@ -526,7 +526,10 @@ async function start() {
   }
   // The time to the edge and the stream order (stage 4 part 2): one readback, then the worker.
   // The reading worker (model/readingWorker.js), started on first use: one message, one answer.
-  function askWorker(msg) {
+  // `fresh` are arrays read back for this message alone: they are handed over, not copied, so the
+  // page's thread does not copy some 150 MB at 2048 (a frame waited 262 ms for that copy with the
+  // GPU shared, check 85). The page's own grids (land cover, names) are copied as before.
+  function askWorker(msg, fresh = []) {
     const R = state.reading;
     if (!R.worker) {
       R.worker = new Worker(new URL('./model/readingWorker.js', import.meta.url), { type: 'module' });
@@ -534,7 +537,8 @@ async function start() {
       R.worker.onerror = (e) => { for (const p of R.waiting.values()) p.reject(new Error(e.message || 'the reading worker failed')); R.waiting.clear(); };
     }
     const id = ++R.next;
-    return new Promise((resolve, reject) => { R.waiting.set(id, { resolve, reject }); R.worker.postMessage({ id, ...msg }); });
+    const transfer = [...new Set(fresh.map((a) => a.buffer))].filter((b) => b.byteLength > 0);
+    return new Promise((resolve, reject) => { R.waiting.set(id, { resolve, reject }); R.worker.postMessage({ id, ...msg }, transfer); });
   }
   // The stream card at (x, z) m (stage 4 part 3): null off the streams. One readback, then the worker.
   async function cardAt(x, z) {
@@ -543,7 +547,7 @@ async function start() {
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx)));
     const names = state.names && state.names.grid.length === N * N ? state.names.grid : null;
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc });
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc }, [ground, depth, vel, cov.a, cov.w, use]);
     if (gen !== state.reading.gen || !out.card) return null;
     const c = out.card;
     c.name = c.nameId ? state.names.table[c.nameId - 1] : null;
@@ -600,7 +604,8 @@ async function start() {
       : Promise.all([terrain.readGround()]));
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times });
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times },
+      times ? [ground, depth, vel, cov.a, cov.w, use] : [ground]);
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
