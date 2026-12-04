@@ -18691,5 +18691,6 @@
       "90 woody wetlands": 0.0072,
       "95 emergent herbaceous wetlands": 0.0008
     }
-  }
+  },
+  "spun": {"512":{"file":"spun-512.bin.z","encoding":"deflate-raw","layout":"float32 depth (m), uint16 deficit (x deficitMax_m / 65535), uint16 bucket water (x bucketMax_m / 65535), n x n each","deficitMax_m":0.1,"bucketMax_m":0.2,"days":14,"from":"the relaxed steady start, no rain, erosion off, plants from the land cover","storedM3":8359275,"outM3PerS":0.2711,"lastDayStoredChange":0.035,"key":"9af20f4e","commit":"c46aced with uncommitted model changes","by":"dev/analysis/spin-scenes.mjs"},"1024":{"file":"spun-1024.bin.z","encoding":"deflate-raw","layout":"float32 depth (m), uint16 deficit (x deficitMax_m / 65535), uint16 bucket water (x bucketMax_m / 65535), n x n each","deficitMax_m":0.1,"bucketMax_m":0.2,"days":14,"from":"the relaxed steady start, no rain, erosion off, plants from the land cover","storedM3":6632519,"outM3PerS":0.4866,"lastDayStoredChange":0.0346,"key":"9af20f4e","commit":"c46aced with uncommitted model changes","by":"dev/analysis/spin-scenes.mjs"}}
 }

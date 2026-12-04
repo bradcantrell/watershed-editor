@@ -323,7 +323,7 @@ async function start() {
   // kind: generated | flat | scene (a URL) | heights (from a saved file: { heights, size, cellSize }).
   // plants: 'nlcd' (real scenes with land cover: today's cover; the default there), 'suitability'
   // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null } = {}) {
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
     const askedSize = size;
     // Made-up ground: 512 and 1024 cells span 10 km, 2048 spans 20 km; on a smaller grid cap the
@@ -404,6 +404,14 @@ async function start() {
     hideCard();
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
+    // A shipped scene's spun-up start, if it has one for this grid (dev/analysis/spin-scenes.mjs):
+    // the water on the land, under the ground and in the soil after SPIN days without rain from the
+    // relaxed steady start, so its streams carry the model's own base flow from the first frame.
+    state.spun = null;
+    if (spun && loaded && !plants) {
+      const s = await loadSpun(scene, loaded.meta, size);
+      if (s) { water.setDepth(s.depth); subsurface.setDeficit(s.deficit); ecology.setBucket(s.bucket); state.spun = s.info; }
+    }
     const tbl = document.getElementById('tb-landscape');
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
     state.landscape = { kind, seed, size, askedSize, cellSize, scene, meta: loaded?.meta ?? null, title: loaded?.meta?.title ?? data?.title ?? (kind === 'generated' ? `hills, seed ${seed}` : kind), downsampled: loaded?.meta?.downsampled ?? null };
@@ -417,6 +425,33 @@ async function start() {
     wakeSim();
   }
 
+  // A shipped scene's spun-up state for an n grid (meta.spun[n]): one deflated file of the water's
+  // depth (float32), the deficit under the ground and the soil buckets' water (uint16 over
+  // SPUN_DEFICIT_MAX_M and SPUN_BUCKET_MAX_M), n x n each. Null if the scene has none for this grid.
+  // The key of the constants a spun-up state depends on (the water, the ground's water, the plants'
+  // effects on them): FNV-1a over their names and values. A file made under other values is stale.
+  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_'];
+  function spunKey() {
+    const text = JSON.stringify(Object.keys(C).filter((k) => SPUN_KEY_PREFIXES.some((p) => k.startsWith(p))).sort().map((k) => [k, C[k]]));
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  }
+  async function loadSpun(url, meta, n) {
+    const e = meta.spun?.[String(n)];
+    if (!e) return null;
+    if (e.key !== spunKey()) { console.warn(`watershed: ${url}'s spun-up state for ${n} was made under other water constants (key ${e.key}, now ${spunKey()}); starting from the relaxed steady start instead. Regenerate it with dev/analysis/spin-scenes.mjs.`); return null; }
+    if (e.encoding !== BYTES_ENCODING) throw new Error(`scene ${url}: unknown spun-up encoding "${e.encoding}"`);
+    const r = await fetch(new URL(e.file, new URL(url, location.href)));
+    if (!r.ok) throw new Error(`scene ${url}: spun-up state ${r.status}`);
+    const b = await inflateRaw(new Uint8Array(await r.arrayBuffer())), c = n * n;
+    if (b.byteLength !== c * 8) throw new Error(`scene ${url}: spun-up state has ${b.byteLength} bytes for a ${n} grid`);
+    const depth = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + 4 * c));
+    const u = new Uint16Array(b.buffer.slice(b.byteOffset + 4 * c, b.byteOffset + 8 * c));
+    const deficit = new Float32Array(c), bucket = new Float32Array(c);
+    for (let k = 0; k < c; k++) { deficit[k] = u[k] / 65535 * e.deficitMax_m; bucket[k] = u[c + k] / 65535 * e.bucketMax_m; }
+    return { depth, deficit, bucket, info: { size: n, days: e.days, file: e.file } };
+  }
   // A scene on a coarser grid than it was made at: heights averaged over blocks of cells, land
   // cover by the commonest class, then conditioned again (averaging can leave small pits).
   function shrinkScene(loaded, cap) {
@@ -1602,7 +1637,7 @@ async function start() {
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,
     get readbackTimeouts() { return state.readbackTimeouts; },
     dropLeafAt, get leaf() { return state.leaf; },
-    updateReading, setStreams, get reading() { return reading; }, get readingState() { return state.reading; },
+    updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, hideCard, get card() { return state.card; }, get names() { return state.names; },
     activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),

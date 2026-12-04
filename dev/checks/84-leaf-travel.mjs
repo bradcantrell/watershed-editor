@@ -78,7 +78,7 @@ export async function run(page) {
   const wall = await page.evaluate(async () => {
     const w = window.watershed, q = w.renderer.backend.device.queue;
     const { pickDown } = await import('/dev/lib/helpers.js');
-    await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });   // conditioned ground (the noise hills keep real hollows)
+    await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json', spun: false });   // conditioned ground (the noise hills keep real hollows), from the relaxed start: the spun-up state's still pools would keep the leaf before the wall (decision 107)
     const T = w.terrain, LL = T.extent, start = [0.5 * LL, 0.3 * LL];
     const a = await w.dropLeafAt(...start);
     // Across the path a third of the way along it.

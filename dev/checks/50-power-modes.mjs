@@ -41,7 +41,8 @@ export async function run(page) {
       if (w.state.plantStart !== 'nlcd' || !w.state.landcover || w.state.landcover.length !== 512 * 512) fail('saver: Doyles lost its NLCD land cover at 512');
       if (w.activity.fpsCap !== 30) fail(`saver: frame cap ${w.activity.fpsCap}`);
       if (w.view.plantsDrawn !== false) fail('saver: trees still drawn');
-      if (w.stepsNow() > 6) fail(`saver: ${w.stepsNow()} water steps a frame`);
+      const { POWER_MODES } = await import('/interface/device.js');   // saver's cap, 8 since decision 104 (it was 6; this check still said 6 and failed when frames ran slow)
+      if (w.stepsNow() > POWER_MODES.saver.steps) fail(`saver: ${w.stepsNow()} water steps a frame (at most ${POWER_MODES.saver.steps})`);
       out.saver = `Doyles ${t.size} x ${t.size} at ${t.cellSize} m; conditioning at load changed ${L.downsampled.conditionedCells} cells (${(L.downsampled.conditionedShare * 100).toFixed(2)} %), none again; ${w.stepsNow()} steps, 30 frames/s, no trees`;
       await w.setPower('full');
       if (w.terrain.size !== 1024) fail(`full: Doyles at ${w.terrain.size}, expected 1024 again`);

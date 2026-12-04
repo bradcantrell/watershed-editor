@@ -1,6 +1,6 @@
 // Plants' wetness follows the water under the ground (decision 82). 1. At a new landscape's steady
-// start the wetness index the deficit implies (Subsurface.impliedIndex) is the topographic index
-// that seeded it, wherever the ground is not saturated, and at least ln(T0 / R) where it is. 2. The
+// start's formula (before its relaxation, SUB_RELAX_DAYS) the wetness index the deficit implies
+// (Subsurface.impliedIndex) is the topographic index that seeded it, wherever the ground is not saturated, and at least ln(T0 / R) where it is. 2. The
 // plants feel the deficit: with the ground full everywhere, wetland and streamside woods suit more
 // of the land than at the steady start, and with it empty, less.
 export const name = "plants' wetness follows the water under the ground";
@@ -17,6 +17,7 @@ export async function run(page) {
     if (C.SUB_FORM !== 1) fail('the check is written for the power-law form (SUB_FORM 1)');
     const R = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), cap = Math.log(C.SUB_T0_M2_PER_S / R);
     const mp = C.SUB_POWER_MAX_DEFICIT_M, nn = C.SUB_POWER_N;
+    sub.startSteady(e.env, undefined, { relaxDays: 0 });   // the formula alone (the page's start then relaxes it)
     const [, env0] = await e.readSuitability(), d0 = await sub.readDeficit();
     let worst = 0, at = -1, unsat = 0, sat = 0, badSat = 0;
     for (let k = 0; k < n; k++) {

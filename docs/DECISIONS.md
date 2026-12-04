@@ -1538,3 +1538,97 @@ while building inside an approved step and reported afterwards.
 - **Checks:** the guide's walk on a phone (55) covers the new steps; no new check.
 - **Who:** Claude (hub) (the prose check); Claude (build).
 - **Revisit:** `GUIDE_STEPS` in `interface/guide-text.js`.
+
+### 107. Open item 13, the base flow: the diagnosis, the relaxed start and the spun-up scenes; return flow and a streambed rate set aside
+- **Date:** 2026-12-03. **Who:** Claude (hub) (the plan of the diagnosis, the calls below); Claude (build). For Brad: the sub-grid channel plan (docs/PLAN-SUBGRID-CHANNEL.md), and the fact that the fix moves where water shows on the map.
+- **The finding.** Doyles River's main stem fell to 3 % of R a after a day of water (decision 102). A budget probe measured it: Doyles from the steady start, no rain, erosion off, the page's coupling, every ledger read hourly (`dev/analysis/item13/base-flow.mjs` on branch proto/item13-base-flow).
+  - At 24 h, 2.39 m³/s came out of the ground, 2.12 soaked back in, and 1.85 drained from the buckets back down. Only 0.06 left the map, and 0.25 after a week. With soaking in switched off, the main stem reached 0.30 m³/s in 24 h (2 × R a) and the edges 0.49. That gap is the deficit.
+  - Not the cause: PET 0 gave the same 24 h; holding the recharge at R changed nothing at 24 h; T0, mp and t_d set how fast the layer drains, not this.
+  - Where it soaks in: 56 % on cells off the D8 network beside the seeps and streams, and a third on cells within 5 mm of saturation, where it churns straight back out.
+  - Why: the base flow runs as films 1-4 mm deep over whole 10 m cells at under 5 mm/s. Streamside woods' sheet-flow n of 0.80 (TR-55) gives about 2 mm/s on a 2 mm film, so a cell holds the water for some 80 minutes, and at forest ksat (63 mm/h) it soaks away.
+  - On a stepped bed the kinematic layer is not saturated all along the stem (open item 37). Halfway down, cells with up to 99 mm of deficit alternate with saturated ones.
+  - Four quick prototypes did not help:
+    - a full bucket refusing water;
+    - a streambed limit on water deeper than 5 mm (the films are thinner than that);
+    - closing soaking in below 5 mm of deficit (the soaking moves to cells at 5-20 mm);
+    - flow down the water table instead of the ground (Sy 0.1): it relaxes in 2 days, but the loop stays.
+- **The relaxed start (built; was open item 32; `SUB_RELAX_DAYS`, `Subsurface.startSteady`).**
+  - The steady formula uses the long-term mode's D8 wetness index, but the layer routes through eight neighbours. So the formula's state let out 2.7 times the recharge on Doyles' first day (2.4 on Moormans) and took weeks to settle.
+  - Now 30 days of the layer's own steps under the same recharge follow the formula, and what comes out meanwhile is thrown away. What leaves is then within 0.6 % of the recharge on both scenes. It costs 0.3 s of GPU at 1024 and 1 s at 2048.
+  - Check 69 tests the formula without it (`relaxDays: 0`).
+- **The opening is drier, and that is the honest answer.**
+  - From the relaxed start, nothing on Doyles moves faster than 2 cm/s for hours: the fastest water is 0.016 m/s at 1 h, 0.057 at 24 h and 0.14 from day 3. So the page rested 'still' at 122 s and check 79 failed, and check 80 found 4,942 m³ on the land at ready against its 5,000.
+  - It was the old start's fourfold excess seepage that had made the opening wet.
+  - Neither threshold was changed. The shipped scenes open on a spun-up state instead.
+- **Spun-up scene states (built; `dev/analysis/spin-scenes.mjs`; `loadSpun`, `spunKey` in `main.js`).**
+  - Each one is 14 days of water without rain from the relaxed start, with the page's coupling, plants from the land cover and erosion off.
+  - Saved as `scenes/<scene>/spun-<n>.bin.z`, deflated: the water's depth (float32), the deficit and the buckets' water (uint16 over 0.1 and 0.2 m). A `spun` line in `scene.json` records the days, what the file holds, the water on the land and what left, the key and the commit.
+  - **They are generated files.** Regenerate one with `SPIN='{"scene":"rivanna-doyles","n":512}' node dev/harness.mjs "spin scene" --dir=dev/analysis --gpu=nvidia --logon-guard=external`, for each scene and grid. It takes about 1.5 min at 512 and 6 min at 1024.
+  - **Stale files are refused.**
+    - The key is FNV-1a over the names and values of the constants that the water, the ground's water and the plants' effects on them depend on (prefixes SUB_, ECO_, WATER_, INFILTRATION_, EVAPORATION_, MANNING_, SURFACE_, CELL_SIZE_).
+    - A file under another key is not loaded. The scene opens from the relaxed start, and the console says so (check 89).
+    - A change to the kernels themselves is not in the key. Regenerate the files after one; the commit is recorded for that.
+  - Only 512 and 1024 are shipped, for Doyles, Moormans and the overview (Claude (hub): option 2, about 9 MB). At 2048, on user-made landscapes and on the grown scenes, the opening falls back to the relaxed start and the spin-up fill (open item 39). Check 89 opens Moormans at 2048 from the menu and checks that the page does not rest while water is still arriving.
+  - Doyles at 512, the water on the land: 8,171 m³ on day 1, 15,464 on day 3, 23,996 on day 7, 25,630 on day 10, 26,100 on day 14. Out at the edges, 0.08-0.10 m³/s from day 7, about 15 % of R A. That is the model's own base flow, deficit included.
+  - Moormans and the overview were still filling at day 14 (their larger basins take longer): Moormans at 512 rose from 261,135 to 310,634 m³ on the land between days 10 and 14, and its outflow from 0.15 to 0.25 m³/s. Their files hold that state, and the `spun` line records the last day's change.
+  - The six files add about 10 MB: Doyles 0.6 and 2.2 MB, Moormans 0.7 and 2.4 MB, the overview 0.9 and 3.3 MB, at 512 and 1024.
+  - With it, checks 79 and 80 pass unchanged:
+    - 79: no rest in the 10 s, the hour or the slow case, with 0.84-0.92 m³/s seeping up.
+    - 80: 26,094 m³ on the land and 3,795 cells over 5 mm at ready.
+- **(a) Return flow to the channel: tried and set aside.**
+  - What it did: seepage off the channels went to the first saturated D8 channel cell within 300 m, by a compensated GPU gather; mass held to 2e-8.
+  - The 300 m came from a measured distribution of the seepage off the channels, by distance to a saturated channel cell:
+
+    | Within | Doyles | Moormans |
+    |---|---|---|
+    | 100 m | 64 % | 59 % |
+    | 200 m | 85 % | 84 % |
+    | 300 m | 94 % | 95 % |
+    | 500 m | 98 % | 99 % |
+
+  - On Doyles the stem gained little: 2.6e-4 m³/s at 72 h.
+  - On the gauges: design storms of decision 82, then 14 dry days. The model's dry level is its median daily flow on dry days 3-14. The gauges' level is the median daily flow on dormant-season recession days with 3 or more days falling, from USGS daily values.
+
+  | White Oak Run | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) |
+  |---|---|---|---|---|---|
+  | gauge | 0.853 | 1.32 | 5.9 | 0.73 / 0.47 | 0.78 |
+  | steady formula | 0.869 | 1.33 | 2.67 | 0.84 / 0.88 | 0.41 |
+  | relaxed start | 0.856 | 1.32 | 2.65 | 0.84 / 0.88 | 0.41 |
+  | relaxed start, (a) | 0.850 | 1.31 | 2.42 | 0.83 / 0.87 | 0.38 |
+
+  | NF Moormans (held out) | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) |
+  |---|---|---|---|---|---|
+  | gauge | 0.867 | 1.44 | 10.4 | 0.74 / 0.55 | 1.27 |
+  | steady formula | 0.896 | 1.44 | 3.53 | 0.85 / 0.88 | 0.39 |
+  | relaxed start | 0.894 | 1.44 | 3.51 | 0.84 / 0.88 | 0.38 |
+  | relaxed start, (a) | 0.901 | 1.49 | 3.32 | 0.84 / 0.87 | 0.37 |
+
+  - It moves the gauges by 0.01-0.05 and the dry level down a little, so it does not earn its place. The code is kept on the branch.
+- **(b) A streambed rate: tried and set aside.** Doyles, relaxed start, no rain; the stem halfway down, where R a is 0.150 m³/s:
+
+  | Variant | stem 24 h | stem 72 h | soaking in, 72 h | out at the edges, 72 h |
+  |---|---|---|---|---|
+  | relaxed start alone | 2.4e-5 | 3.1e-5 | 1.25 | 0.028 |
+  | K 1e-5 m/s where inflow > 1e-4 m³/s | 2.4e-5 | 7.9e-4 | 0.95 | 0.033 |
+  | K 1e-6, same | 2.4e-5 | 6.4e-5 | 0.65 | 0.054 |
+  | K 1e-7, same | 2.4e-5 | 6.8e-3 | 0.55 | 0.089 |
+  | K 1e-6 on channel cells (0.1 km², long-term routing) | 2.4e-5 | 9.4e-5 | 0.80 | 0.045 |
+  | the same with bed n 0.035 (Chow, main channel) | 1.8e-5 | 2.1e-3 | 0.82 | 0.060 |
+  | K 1e-7 on channel cells, n 0.035 | 4.8e-3 | 0.010 | 0.77 | 0.091 |
+  | the same with (a) | 7.7e-3 | 0.016 | 0.78 | 0.122 |
+
+  - The best K is the bottom of Calver's band, and it gives 11 % of R a at 72 h. Calver 2001: "concentrated in the region 1.0e-7 to 1.0e-3 m/s" (abstract only; the full text is on Brad's fetch list).
+  - The soaking in that remains is on cells beside the routed line, where the water runs on the real ground.
+  - K stays unsourced until Calver is read (open item 38).
+  - The width was Lotspeich 2009's Piedmont bankfull curve, used as an upper bound: USGS SIR 2009-5206, Table 4, p. 10, W = 12.964 DA^0.4294 (ft and mi²), R² 0.913, n 17. It stands in for the Blue Ridge, which has no Virginia curve; its sites include the Mechums River near White Hall (02031000).
+  - Leopold and Maddock's at-a-station width exponent was verified for the plan: USGS PP 252, 1953, p. 9, "b = 0.26, f = 0.40, m = 0.34", averages "biased toward semiarid conditions".
+- **What is proposed instead:** a sub-grid channel in the cells that carry stream flow (docs/PLAN-SUBGRID-CHANNEL.md), for Brad. None of it is built.
+- **Checks:**
+  - 69: the formula without relaxation.
+  - 89 (new): a fresh spun-up state loads; a stale one is refused with a console warning; Moormans at 2048 does not rest while water is still arriving.
+  - 79 and 80 pass unchanged.
+  - Found in this change's full suite (86 of 89 at first), none a threshold lowered:
+    - 84's wall test opened Doyles on its spun-up state, where a still pool now keeps the leaf before the wall ('pond'). It now opens from the relaxed start (`spun: false`), as the test was written for. The shipped-scene part (leaves end at an edge or a pond) still uses the spun-up states.
+    - 50 still held saver to 6 water steps a frame, against its cap of 8 since decision 104. With frames running slow it took 7. It now reads saver's cap from `POWER_MODES`.
+    - 87's 1 week/s test set an unweighted mean of the meter's readings against the water clock over 4 s, and was off by half in the suite: 925 against 602 s/s, with the meter's windows of differing length. Now each of the meter's windows is set against the water clock that the check samples itself every 100 ms over the same window (within 25 %). Alone: 3 windows, within 4.9 % and 6.8 %.
+- **Revisit:** `SUB_RELAX_DAYS`, `startSteady` in `model/subsurface.js`; `loadSpun`, `spunKey`, `SPUN_KEY_PREFIXES` in `main.js`; `setBucket` in `model/ecology.js`; `dev/analysis/spin-scenes.mjs`; `scenes/*/spun-*.bin.z`; branch proto/item13-base-flow; open items 13, 37, 38, 39.

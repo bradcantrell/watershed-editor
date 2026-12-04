@@ -173,6 +173,8 @@ export class Subsurface {
     })().compute(SP, [64]);
 
     this.k.reset = perCell((i) => { Dd.element(i).assign(vec2(u.start, 0)); this.pend.element(i).assign(vec4(0, 0, u.start, 0)); TE.element(i).assign(0); LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
+    this.k.syncPend = perCell((i) => { this.pend.element(i).z.assign(Dd.element(i).x); });   // the deficit's copy for the bucket's drainage, after a set deficit
+    this.k.clearPend = perCell((i) => { const pd = this.pend.element(i).toVar(); this.pend.element(i).assign(vec4(0, 0, pd.z, 0)); });   // what came out of the ground and what waits to recharge, dropped (the relaxed start)
     this.k.clearLedger = perCell((i) => { LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
     this.k.touch = Fn(() => { TE.element(0).assign(Dd.element(0).x); })().compute(1);
   }
@@ -221,7 +223,11 @@ export class Subsurface {
   // flow is R a, so T0 exp(-d / m) tan(b) = R a and d = -m (ln(R / T0) + ln(a / tan b)), from the
   // plants' wetness index (env.w, model/ecology.js) of the long-term mode's routing; 0 where that
   // is below 0 (saturated). A new landscape starts here, so its streams run from the first frame.
-  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400)) {
+  // The formula's routing is the long-term mode's D8, not the layer's own eight neighbours, so it is
+  // then relaxed: `relaxDays` of the layer's own steps under the same recharge, what comes out of the
+  // ground meanwhile thrown away (it is the start, not water the surface should get), the ledger
+  // cleared after (open item 32; SUB_RELAX_DAYS).
+  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = C.SUB_RELAX_DAYS } = {}) {
     if (this._steadyEnv !== env) {
       const T0 = C.SUB_T0_M2_PER_S, total = this.terrain.cellCount, u = this.u;
       this._steadyR = uniform(0);
@@ -239,7 +245,15 @@ export class Subsurface {
       this._steadyEnv = env;
     }
     this._steadyR.value = rechargeMPerS;
-    this.renderer.compute([this.k.steady, this.k.clearLedger]);
+    this.renderer.compute(this.k.steady);
+    if (relaxDays > 0) {
+      const keep = this.u.recharge.value;
+      this.u.recharge.value = rechargeMPerS;
+      this.step(relaxDays * 86400);
+      this.u.recharge.value = keep;
+      this.renderer.compute(this.k.clearPend);
+    }
+    this.renderer.compute(this.k.clearLedger);
     this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0;
   }
   // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
@@ -272,7 +286,7 @@ export class Subsurface {
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');
     const a = this.deficit.value; for (let k = 0; k < array.length; k++) { a.array[2 * k] = array[k]; a.array[2 * k + 1] = 0; } a.needsUpdate = true;
-    this.renderer.compute(this.k.touch);
+    this.renderer.compute([this.k.touch, this.k.syncPend]);
   }
 
   // The deficit for other models' kernels (the plants' wetness, part 4) and the view's overlay:

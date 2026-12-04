@@ -391,6 +391,14 @@ export class Ecology {
     const [cover, wetland, landuse, bucket, env] = await Promise.all([this._read(this.cover[0]), this._read(this.coverW[0]), this._read(this.landuse), this._read(this.bucket), this._read(this.env)]);
     return { cover, wetland, landuse, bucket, env };
   }
+  // The soil buckets' water alone (m a cell; the spun-up start of a shipped scene, open item 13 item 3).
+  setBucket(water) {
+    const n = this.terrain.cellCount;
+    if (water.length !== n) throw new Error(`Ecology.setBucket: ${water.length} values, expected ${n}`);
+    const a = this.bucket.value.array; for (let k = 0; k < n; k++) { a[2 * k] = water[k]; a[2 * k + 1] = 0; }
+    this.bucket.value.needsUpdate = true;
+    this.renderer.compute([this.k.touchState, this.k.effects]);
+  }
   setState(s) {
     const n = this.terrain.cellCount;
     const put = (node, a, k, name) => { if (!a || a.length !== k * n) throw new Error(`Ecology.setState: ${name} has ${a?.length} values, expected ${k * n}`); node.value.array.set(a); node.value.needsUpdate = true; };
