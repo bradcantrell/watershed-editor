@@ -3,7 +3,8 @@
 // 1. The field's arithmetic, on Doyles River at 512 with set flows: a cell's flow is the larger of
 //    what its pipes send out and what arrives; it is smoothed over CHANNEL_HOLD_S (exactly, over a
 //    step of known length); the channel's width is Lotspeich 2009's W_bf times (Q / Q_bf)^0.26, held
-//    between the channel's smallest flow and Q_bf, and never wider than the cell.
+//    between the channel's smallest flow and Q_bf, and never wider than the cell; the channel's bed
+//    lies the bankfull depth less CHANNEL_DEM_CUT_M below the ground, never above it (decision 113).
 // 2. Hysteresis: a channel cell stays one until its smoothed flow falls below CHANNEL_OFF_SHARE of
 //    CHANNEL_Q; a cell that is not one becomes one only at CHANNEL_Q.
 // 3. The map overlay ('channels') draws the channel's share of each channel cell, and nothing elsewhere.
@@ -54,13 +55,13 @@ export async function run(page) {
       const rows = [];
       cells.forEach((k, n) => {
         const [o, i, qs] = set[n], Q = Math.max(o, i), b = bf(k);
-        const want = { flow: qs * 0.5 + Q * 0.5, width: widthOf(Q, b), dbf: b.dbf };
-        const got = { flow: f.flow[k], on: f.on[k], width: f.width[k], dbf: f.bankfullDepth[k] };
+        const want = { flow: qs * 0.5 + Q * 0.5, width: widthOf(Q, b), dbf: Math.max(b.dbf - C.CHANNEL_DEM_CUT_M, 0) };
+        const got = { flow: f.flow[k], on: f.on[k], width: f.width[k], dbf: f.bedDepth[k] };
         const wantOn = [want.flow >= Qc, want.flow >= Qc, false, false, false, true][n];
         const rel = (a, b) => Math.abs(a - b) / Math.max(Math.abs(b), 1e-12);
         if (rel(got.flow, want.flow) > 1e-4) throw new Error(`cell ${n}: smoothed flow ${got.flow}, want ${want.flow}`);
         if (rel(got.width, want.width) > 1e-3) throw new Error(`cell ${n}: width ${got.width} m, want ${want.width} (Q ${Q}, W_bf ${b.wbf.toFixed(2)}, Q_bf ${b.qbf.toExponential(2)})`);
-        if (rel(got.dbf, want.dbf) > 1e-3) throw new Error(`cell ${n}: bankfull depth ${got.dbf} m, want ${want.dbf}`);
+        if (Math.abs(got.dbf - want.dbf) > 1e-4) throw new Error(`cell ${n}: the bed ${got.dbf} m below the ground, want ${want.dbf} (D_bf ${b.dbf.toFixed(3)} less ${C.CHANNEL_DEM_CUT_M})`);
         if (got.on !== (wantOn ? 1 : 0)) throw new Error(`cell ${n}: channel ${got.on}, want ${wantOn ? 1 : 0} (smoothed ${got.flow.toExponential(3)} against ${Qc.toExponential(3)}, off below ${Qoff.toExponential(3)})`);
         rows.push(`${got.flow.toExponential(2)} m3/s ${got.on ? 'on' : 'off'}, w ${got.width.toFixed(2)} m`);
       });

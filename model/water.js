@@ -108,12 +108,12 @@ export class Water {
       // as restated in Neal et al. 2015, J. Hydrol. 529, appendix A; decision 113). A channel cell's
       // water fills its channel of width w first: its depth above the channel's bed is
       // h = d dx / w up to bankfull (A10), then bankfull plus the rest over the whole cell (A13).
-      // The bed lies hb (1 - w / dx) below the cell's ground (hb the bankfull depth): a channel as
-      // wide as the cell is the ground the elevation model gives (decision 113). The water's
-      // surface is the bed plus h; elsewhere the ground plus d, as before.
+      // The bed lies hb below the cell's ground: the bankfull depth less what the elevation model
+      // already cuts (model/channel.js, decision 113). The water's surface is the bed plus h;
+      // elsewhere the ground plus d, as before.
       const chan = (k, dk, zk) => {
         const f = CH.element(k).toVar(), on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25));
-        const w = max(f.z, 1e-3), hb = f.w.mul(float(1).sub(min(f.z.div(dx), 1))).toVar();
+        const w = max(f.z, 1e-3), hb = f.w.toVar();
         const dFull = w.mul(hb).div(dx), h = select(dk.lessThanEqual(dFull), dk.mul(dx).div(w), hb.add(dk.sub(dFull)));
         const bed = zk.sub(hb);
         return { on, dir: floor(f.y.mul(0.5)), w, bed: select(on, bed, zk), eta: select(on, bed.add(h), zk.add(dk)) };

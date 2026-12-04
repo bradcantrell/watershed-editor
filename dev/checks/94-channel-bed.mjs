@@ -10,14 +10,14 @@
 // 4. a cell beside the trough with no channel keeps the ground's own rate (the multiplier -1).
 export const name = 'the channel\'s bed: soaking in over its width, nothing in a gaining reach';
 
-const N = 256, DX = 10, SLOPE = 0.005, WALL_M = 5, WIDTH_M = 3, BANKFULL_M = 1;   // as check 93
+const N = 256, DX = 10, SLOPE = 0.005, WALL_M = 5, WIDTH_M = 3, BED_M = 0.7;   // as check 93
 const Q_BELOW = 0.5, Q_ABOVE = 8;   // m^3/s; chosen
 const RUN_S = 3 * 3600;             // s of water to steady flow; chosen
 const MEASURE_S = 1800;             // s over which the soaking in is measured once steady; chosen
 const TOL = 0.01;                   // relative; chosen
 
 export async function run(page) {
-  const r = await page.evaluate(async ({ N, DX, SLOPE, WALL_M, WIDTH_M, BANKFULL_M, Q_BELOW, Q_ABOVE, RUN_S, MEASURE_S }) => {
+  const r = await page.evaluate(async ({ N, DX, SLOPE, WALL_M, WIDTH_M, BED_M, Q_BELOW, Q_ABOVE, RUN_S, MEASURE_S }) => {
     const w = window.watershed, C = w.constants, q = w.renderer.backend.device.queue, y0 = N / 2;
     const heights = new Float32Array(N * N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = 100 + (N - i) * DX * SLOPE + (j === y0 ? 0 : WALL_M);
@@ -27,12 +27,12 @@ export async function run(page) {
       w.erosion.setEnabled(false); w.ecology.setFeedbacks(false);
       w.water.setInfiltration(C.INFILTRATION_DEFAULT_MM_PER_H); w.water.setEvaporation(0); w.water.setRain({ on: false });
       const ch = w.channel; ch.frozen = true;
-      const n = N * N, on = new Uint8Array(n), dir = new Uint8Array(n).fill(1), width = new Float32Array(n), bankfullDepth = new Float32Array(n);
-      for (let i = 0; i < N; i++) { const k = y0 * N + i; on[k] = 1; width[k] = WIDTH_M; bankfullDepth[k] = BANKFULL_M; }
+      const n = N * N, on = new Uint8Array(n), dir = new Uint8Array(n).fill(1), width = new Float32Array(n), bedDepth = new Float32Array(n);
+      for (let i = 0; i < N; i++) { const k = y0 * N + i; on[k] = 1; width[k] = WIDTH_M; bedDepth[k] = BED_M; }
       const mid = y0 * N + N / 2;
       const runAt = async (Q, deficit) => {
         w.water.reset(); w.subsurface.reset(deficit);
-        ch.setField({ on, dir, width, bankfullDepth });
+        ch.setField({ on, dir, width, bedDepth });
         const sp = new Float32Array(n); sp[y0 * N + 1] = Q; w.water.setSpringField(sp);
         const per = Math.round(C.SUB_STEP_S / w.water.dt);
         const go = async (s) => { for (let t = 0; t < s; t += C.SUB_STEP_S) { w.water.step(per); ch.afterLayerStep(C.SUB_STEP_S); if ((t / C.SUB_STEP_S) % 50 === 49) await q.onSubmittedWorkDone(); } await q.onSubmittedWorkDone(); };
@@ -51,7 +51,7 @@ export async function run(page) {
       if (w.channel) w.channel.frozen = false;
       await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     }
-  }, { N, DX, SLOPE, WALL_M, WIDTH_M, BANKFULL_M, Q_BELOW, Q_ABOVE, RUN_S, MEASURE_S });
+  }, { N, DX, SLOPE, WALL_M, WIDTH_M, BED_M, Q_BELOW, Q_ABOVE, RUN_S, MEASURE_S });
   const { CHANNEL_BED_K_M_PER_S: K, INFILTRATION_DEFAULT_MM_PER_H: I0 } = await page.evaluate(() => window.watershed.constants);
   const share = WIDTH_M / DX, ground = I0 * 1e-3 / 3600, out = {};
   const want = K * share;

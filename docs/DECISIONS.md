@@ -1748,6 +1748,48 @@ while building inside an approved step and reported afterwards.
   - 59 failed by 0.1 ms in the suite and passed alone twice.
   - 87 failed at 1 week/s and at 1 day/s, for want of steps. It fails the same way on 698c4b4, before this part, so it is not this change (open item 40, the governor).
 - **Revisit:** the flux kernel in `model/water.js`; `model/channel.js`; `setDams` and `damsChanged`; open item 40.
+- **Second part (2026-12-04): the bed less what the DEM cuts, a steady direction, the diagonal.** The hub's review of part 2 came after it was committed.
+  - **What the DEM already cuts.** Measured along NHDPlus HR's lines on the scene grids (`heights.f32`). At each line cell, the ground below the lower of the two banks is set against the thalweg (the lowest of the cell and its two neighbours across). The banks are taken across the line at W_bf / 2 + dx / 2. This is an upper bound on the cut, as the banks carry the valley's side slope too. Correcting for that slope (each bank's slope carried to the centre) gave negative depths in most cells, as valley floors are concave. Medians:
+
+    | drainage area | cells (Doyles) | Lotspeich D_bf | DEM below its lower bank, median (quartiles) | NF Moormans, median |
+    |---|---|---|---|---|
+    | under 0.5 km² | 3,216 | 0.13 m | 0.24 m (0.08-0.50) | 0.20 m |
+    | 0.5-2 km² | 11,131 | 0.18 m | 0.19 m (0.07-0.41) | 0.18 m |
+    | 2-5 km² | 2,877 | 0.28 m | 0.13 m (0.05-0.29) | 0.14 m |
+    | 5-15 km² | 1,791 | 0.40 m | 0.11 m (0.05-0.29) | 0.10 m |
+    | 15-40 km² | 1,011 | 0.61 m | 0.12 m (0.02-0.40) | 0.11 m |
+    | over 40 km² | 409 | 0.81 m | 0.23 m (-0.01-0.55) | 0.72 m (5,303 cells, D_bf 1.24 m) |
+    | all | 20,435 | | 0.178 m (0.061-0.399) | 0.179 m (78,741 cells) |
+
+  - So the DEM already holds about the bankfull depth of the smallest streams, and 0.1-0.2 m of the larger ones' 0.3-0.8 m. The first part's bed, hb (1 - w / dx) below the ground, had it the other way round. It cut the small streams about 0.1 m more than they need, and the large ones (w near dx) by nothing. It also moved with the flow's width.
+  - **Now** the bed lies max(0, D_bf - `CHANNEL_DEM_CUT_M`) below the cell's ground, with the cut at 0.18 m, the median above (the hub: one measured median, not bins). The field's w holds that depth (`bedDepth` in `readField`).
+  - **Not cell by cell.** A first try took each cell's own cut, its depth below the lower of its two neighbours across the channel's direction. The banks are noisy, so that bed was pitted. Along Doyles River's main stem downstream of 26 km², it rose downstream 104 times in 325 channel cells, 34.6 m in all, where the ground has no rise. The water stood in the pits. The stem carried 0.33, 0.26 and 0.17 R a after 1, 2 and 3 days, and the card said its water had no way out. With the median the same stretch has 45 rises, 2.8 m in all (where the channel's direction leaves the long-term routing's line and the drainage area, so D_bf, steps down).
+  - **Direction.** A cell's channel turns to another pipe only once that pipe sends out more than 1 + `CHANNEL_DIR_MARGIN` (0.5, chosen) times the old direction's. Probe from Doyles River's relaxed start at 512: 6 h of base flow, the field read every 600 s, 12,972 channel cells.
+    - Without the margin: 957 turned once, 102 more than once, 94 turned back to a direction they had.
+    - With it: 610, 38 and 32.
+    - The ones that turn once are the start's steepest way down turning to where the water goes.
+  - **The diagonal.** The flux kernel already used sqrt 2 dx as a diagonal channel pipe's length, for the slope and the momentum. Check 93 now runs its trough along the diagonal too.
+  - **The spin's start** (the hub). Each channel cell's channel is filled to its uniform-flow depth for R a, by the channel's own Manning formula on the ground's slope along it (at least `CHANNEL_FILL_MIN_SLOPE`, 1e-3), at most to bankfull (`Channel.fillToBaseFlow`, `dev/analysis/spin-scenes.mjs`). So the spin's days are not spent filling the channels.
+  - **The spin's fill and the regenerated states.** The fill added, in m³ (channel cells):
+    - Doyles River: 5,115 (3,563) at 512, 5,498 (6,979) at 1024;
+    - NF Moormans: 63,506 (8,214) and 61,694 (16,201);
+    - the overview: 3,114,632 (32,680) and 3,246,402 (68,338).
+  - The overview's stored water still rose 14 % from day 10 to 14 at 1024 (over the hub's 5 %), so it is spun 28 days. Its water leaving the map is flat from day 10 (1.34, 1.47, 1.33 m³/s at days 10, 21, 28), and the store rose 5.6 % over days 21-28. The others are spun 14 days.
+  - What leaves the map at the end, at 1024, in m³/s:
+
+    | scene | after part 3 | measured cut, no fill | the median, filled |
+    |---|---|---|---|
+    | Doyles River (14 days) | 0.132 | 0.111 | 0.105 |
+    | NF Moormans (14 days) | 0.61 | 0.41 | 0.47 |
+    | the overview | 1.96 (14 days) | 0.58 (14 days, rising) | 1.33 (28 days) |
+
+    The column "measured cut, no fill" is the pitted bed above.
+  - Doyles River's main stem at 26.3 km² (R a 0.150 m³/s), from the spun-up start: 0.21, 0.20 and 0.19 R a after 1, 2 and 3 days. After part 3 it was 0.40, 0.30 and 0.24. It falls less from day to day now, with the channels full from the start. The water leaving the map stays at 0.10-0.12 m³/s. The target (0.5 R a, Brad's answer 7) is judged at part 5, against the gauges.
+  - **Check 95 (new).** The margin's rule with flows set by hand: 1.4 times keeps, 1.6 turns, none keeps. Under steady base flow from Doyles River's spun-up start at 512, over 6 h of water (360 updates), of 12,972 channel cells 283 turned once, 22 more than once, and 21 (0.16 %) turned back. The limit is 0.5 %.
+  - **Check 93.** Along the diagonal, 0.5 m³/s runs at a channel depth of 0.237 m (Manning 0.5000 m³/s). 8 m³/s runs at 1.288 m, 23.6 % of it over the floodplain (Manning 8.0000). The balance is within 6.4e-6 %. Its bed is set by hand at 0.7 m below the ground, as before.
+  - **Check 92.** The bed's depth is checked cell by cell against D_bf less `CHANNEL_DEM_CUT_M`.
+  - **Suite** (with decisions 115 and 116, under a GPU lease): 96 passed, 0 failed, 2 inconclusive (GPU shared). The three it could not judge (frame time at 1024, grass and reeds, the plants' frame time) passed alone after.
+  - **Revisit:** `CHANNEL_DEM_CUT_M`, `CHANNEL_DIR_MARGIN`, `fillToBaseFlow` in `model/channel.js`.
 
 ### 114. The channel inside the cell, part 3: soaking in through the bed (decision 110)
 - **The rule (`soak` in `model/channel.js`).**

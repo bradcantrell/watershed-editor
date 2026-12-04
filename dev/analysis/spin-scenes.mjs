@@ -6,6 +6,9 @@
 // in scene.json's "spun" (one line, replaced if there), with the key of the water constants it was
 // made under (spunKey in main.js; a stale file is refused) and the commit. Not a check. One scene and grid a run:
 //   SPIN='{"scene":"rivanna-doyles","n":512}' node dev/harness.mjs "spin scene" --dir=dev/analysis --gpu=nvidia --logon-guard=external
+// ("days": n in SPIN for another length). At the start each channel is filled to its uniform-flow
+// depth for its base flow R a (Channel.fillToBaseFlow; decision 113), so the days are not spent
+// filling the channels' trenches.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -34,8 +37,9 @@ export async function run(page) {
       const water = w.water, eco = w.ecology, sub = w.subsurface, T = w.terrain, N = T.size, dx = T.cellSize;
       if (N !== P.n) return { error: `the scene opened at ${N}, not ${P.n}` };
       w.erosion.setEnabled(false); water.setRain({ on: false });
+      const fill = await w.channel.fillToBaseFlow();
       const q = w.renderer.backend.device.queue, per = Math.round(86400 / water.dt / P.BATCH), t0 = performance.now(), days = [];
-      for (let d = 1; d <= P.SPIN_DAYS; d++) {
+      for (let d = 1; d <= (P.days ?? P.SPIN_DAYS); d++) {
         for (let b = 0; b < per; b++) { water.step(P.BATCH); eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); if (b % 64 === 63) await q.onSubmittedWorkDone(); }
         await q.onSubmittedWorkDone();
         const ro = await water.readout();
@@ -51,7 +55,7 @@ export async function run(page) {
         u[k] = Math.round(Math.min(1, Math.max(0, dq)) * 65535); u[c + k] = Math.round(Math.min(1, Math.max(0, bq)) * 65535);
       }
       const bytes = new Uint8Array(buf); let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return { key: w.spunKey(), N, dx, days, clipped, wallS: Math.round((performance.now() - t0) / 1000), b64: btoa(s) };
+      return { key: w.spunKey(), N, dx, days, fill, clipped, wallS: Math.round((performance.now() - t0) / 1000), b64: btoa(s) };
     } finally {
       w.state.gridCap = keepCap;
     }
@@ -63,7 +67,7 @@ export async function run(page) {
   // The entry, as one line of scene.json's "spun", so nothing else in the file changes.
   const commit = execSync('git rev-parse --short HEAD', { cwd: ROOT }).toString().trim() + (execSync('git status --porcelain --untracked-files=no -- model main.js', { cwd: ROOT }).toString().trim() ? ' with uncommitted model changes' : '');
   const text = fs.readFileSync(file, 'utf8'), meta = JSON.parse(text), last = r.days.at(-1), before = r.days.at(-2);
-  const spun = { ...(meta.spun ?? {}), [String(plan.n)]: { file: name, encoding: 'deflate-raw', layout: 'float32 depth (m), uint16 deficit (x deficitMax_m / 65535), uint16 bucket water (x bucketMax_m / 65535), n x n each', deficitMax_m: DEFICIT_MAX_M, bucketMax_m: BUCKET_MAX_M, days: SPIN_DAYS, from: 'the relaxed steady start, no rain, erosion off, plants from the land cover', storedM3: last.storedM3, outM3PerS: last.outM3PerS, lastDayStoredChange: +((last.storedM3 - before.storedM3) / Math.max(before.storedM3, 1)).toFixed(4), key: r.key, commit, by: 'dev/analysis/spin-scenes.mjs' } };
+  const spun = { ...(meta.spun ?? {}), [String(plan.n)]: { file: name, encoding: 'deflate-raw', layout: 'float32 depth (m), uint16 deficit (x deficitMax_m / 65535), uint16 bucket water (x bucketMax_m / 65535), n x n each', deficitMax_m: DEFICIT_MAX_M, bucketMax_m: BUCKET_MAX_M, days: r.days.length, from: 'the relaxed steady start, its channels filled to their uniform-flow depth for R a, no rain, erosion off, plants from the land cover', channelFillM3: Math.round(r.fill.addedM3), storedM3: last.storedM3, outM3PerS: last.outM3PerS, lastDayStoredChange: +((last.storedM3 - before.storedM3) / Math.max(before.storedM3, 1)).toFixed(4), key: r.key, commit, by: 'dev/analysis/spin-scenes.mjs' } };
   const line = `  "spun": ${JSON.stringify(spun)}`;
   const lines = text.replace(/\s+$/, '').split('\n'), at = lines.findIndex((l) => l.startsWith('  "spun": '));
   if (at >= 0) lines[at] = line + (lines[at].trimEnd().endsWith(',') ? ',' : '');
@@ -71,5 +75,5 @@ export async function run(page) {
   const out = lines.join('\n') + '\n';
   JSON.parse(out);
   fs.writeFileSync(file, out);
-  return { scene: plan.scene, n: r.N, file: name, kB: Math.round(z.length / 1024), wallS: r.wallS, days: r.days.filter((d) => [1, 3, 7, 10, 14].includes(d.day)).map((d) => `day ${d.day} ${d.storedM3} m3, ${d.outM3PerS} m3/s out`).join('; ') };
+  return { scene: plan.scene, n: r.N, file: name, kB: Math.round(z.length / 1024), wallS: r.wallS, fill: `${Math.round(r.fill.addedM3)} m3 into ${r.fill.cells} channel cells`, days: r.days.filter((d) => [1, 3, 7, 10, 14, 21, 28].includes(d.day)).map((d) => `day ${d.day} ${d.storedM3} m3, ${d.outM3PerS} m3/s out`).join('; ') };
 }
