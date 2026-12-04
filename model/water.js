@@ -10,7 +10,7 @@
 
 import {
   Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4,
-  max, min, select, cbrt, clamp, floor, storage, mix, exp,
+  max, min, select, cbrt, clamp, floor, storage, mix, exp, fract, pow,
 } from 'three/tsl';
 import * as C from './constants.js';
 import { cellOfThread } from './cells.js';
@@ -42,6 +42,10 @@ export class Water {
     // open-water evaporation the water here feels, the open sky above it (1 without plants; plants
     // set it, decision 81); w spare.
     this.sources = instancedArray(n, 'vec4');
+    // The channel inside the cell (model/channel.js writes it; decisions 112, 113): x the smoothed
+    // flow (m^3/s), y 2 x the channel's direction (its pipe) + 1 in a channel cell (0 out), z the
+    // channel's width (m), w its bankfull depth (m). All 0: no channels, the flows as before.
+    this.channel = instancedArray(n, 'vec4');
     this.gauge = instancedArray(4 * C.GAUGE_PARTS, 'float');      // outflow (m^3/s) by edge, partial sums
     this.sumDepth = instancedArray(C.SUM_PARTS, 'float');
     this.sumLedger = instancedArray(C.SUM_PARTS, 'vec4');
@@ -71,7 +75,7 @@ export class Water {
 
   _build() {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, dt = this.dt;
-    const B = t.height, D = this.depth, F = this.flux, V = this.velocity, Lg = this.ledger;
+    const B = t.height, D = this.depth, F = this.flux, V = this.velocity, Lg = this.ledger, CH = this.channel;
     const u = this.u, g = C.GRAVITY_M_PER_S2, area = dx * dx, SF = this.surface;
     const wg = [C.WORKGROUP_SIZE];
     // Open edges as four 0/1 uniforms: west, east, north, south.
@@ -98,7 +102,23 @@ export class Water {
       const z = t._ground(i).toVar(), d = D.element(i).toVar(), eta = z.add(d).toVar();
       const sf = SF.element(i).toVar();
       const th = u.theta, side = float(1).sub(th).mul(0.5).toVar();
-      const out = PIPES.map((p) => {
+      // The channel inside the cell (Neal, Schumann and Bates 2012, LISFLOOD-FP's sub-grid channel,
+      // as restated in Neal et al. 2015, J. Hydrol. 529, appendix A; decision 113). A channel cell's
+      // water fills its channel of width w first: its depth above the channel's bed is
+      // h = d dx / w up to bankfull (A10), then bankfull plus the rest over the whole cell (A13).
+      // The bed lies hb (1 - w / dx) below the cell's ground (hb the bankfull depth): a channel as
+      // wide as the cell is the ground the elevation model gives (decision 113). The water's
+      // surface is the bed plus h; elsewhere the ground plus d, as before.
+      const chan = (k, dk, zk) => {
+        const f = CH.element(k).toVar(), on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25));
+        const w = max(f.z, 1e-3), hb = f.w.mul(float(1).sub(min(f.z.div(dx), 1))).toVar();
+        const dFull = w.mul(hb).div(dx), h = select(dk.lessThanEqual(dFull), dk.mul(dx).div(w), hb.add(dk.sub(dFull)));
+        const bed = zk.sub(hb);
+        return { on, dir: floor(f.y.mul(0.5)), w, bed: select(on, bed, zk), eta: select(on, bed.add(h), zk.add(dk)) };
+      };
+      const ci = chan(i, d, z);
+      eta.assign(ci.eta);
+      const out = PIPES.map((p, pk) => {
         const { ix, iy, inside } = pipeInside(p, x, y, N);
         const back = pipeInside(PIPES[p.opp], x, y, N).inside;
         const own = F.element(slot(i, p))[p.c].toVar();
@@ -113,7 +133,8 @@ export class Water {
         const passable = xs && ys ? xs.and(ys) : (xs ?? ys);
         const j = idx(x.add(p.ox), y.add(p.oy));
         const zn = select(inside, t._ground(j), z).toVar();
-        const etan = select(inside, zn.add(D.element(j)), z).toVar();   // outside an open edge: dry ground at the same height
+        const cj = chan(j, D.element(j), zn);
+        const etan = select(inside, cj.eta, z).toVar();   // outside an open edge: dry ground at the same height
         const hflow = max(max(eta, etan).sub(max(z, zn)), 0).toVar();
         const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M).toVar();
         const b = p.width * dx;
@@ -125,7 +146,33 @@ export class Water {
         // Froude limit: no faster than froudeMax times the shallow-water wave speed (off when 0).
         const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(b), float(3.4e38));
         const ok = passable.and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
-        return select(ok, min(pushed.div(friction), fCap), float(0)).toVar();
+        const plain = select(ok, min(pushed.div(friction), fCap), float(0));
+        // A channel link: this cell's channel runs along p into a channel cell (or out through an
+        // open edge), or the neighbour's channel runs along p back into this one. Its flow is the
+        // channel's (A2) through the smaller of the two channels' flow areas (A3, A4), rectangular
+        // (R = A / (w + 2 h)), with the channel's roughness (CHANNEL_N); the floodplain beside it
+        // carries the rest over b (1 - w / dx) at the floodplain's depth (A7, A8). One flow is kept
+        // a pipe, so the old flow is split between the two by their conveyance (decision 113).
+        const linkIn = cj.on.and(cj.dir.equal(p.opp));
+        const link = ci.on.and(select(inside, cj.on.and(ci.dir.equal(pk).or(linkIn)), ci.dir.equal(pk)));
+        const bedn = select(inside, cj.bed, ci.bed), wn = select(inside.and(cj.on), cj.w, ci.w);
+        const etac = select(inside, etan, ci.bed);   // outside an open edge: a dry channel bed at the same height
+        const hc = max(max(eta, etac).sub(max(ci.bed, bedn)), 0).toVar();
+        const wmin = min(ci.w, wn).toVar(), A = hc.mul(wmin).toVar(), R = A.div(wmin.add(hc.mul(2))).toVar();
+        const L = (p.diag ? Math.SQRT2 : 1) * dx;
+        const bf = float(b).mul(float(1).sub(min(wmin.div(dx), 1))).toVar();
+        const nc = float(C.CHANNEL_N_S_PER_M_1_3);
+        const kc = A.mul(pow(max(R, 1e-6), 2 / 3)).div(nc), kf = bf.mul(pow(hf, 5 / 3)).div(n).mul(select(ok, float(1), float(0)));
+        const qcOld = fOld.mul(kc.div(max(kc.add(kf), 1e-12))).toVar(), qfOld = fOld.sub(qcOld);
+        const pushedC = max(qcOld.add(A.mul(eta.sub(etac)).mul(dt * g / L)), 0);
+        const frictionC = float(1).add(qcOld.mul(nc.mul(nc)).mul(dt * g).div(max(pow(max(R, 1e-6), 4 / 3).mul(A), 1e-12)));
+        const capC = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hc.mul(g).sqrt()).mul(A), float(3.4e38));
+        const okC = passable.and(hc.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
+        const qc = select(okC, min(pushedC.div(frictionC), capC), float(0));
+        const pushedF = max(qfOld.add(hflow.mul(eta.sub(etan)).mul(dt * g).mul(bf.div(L))), 0);
+        const frictionF = float(1).add(qfOld.mul(n.mul(n)).mul(dt * g).div(max(bf, 1e-6)).div(hf.mul(hf).mul(cbrt(hf))));
+        const qf = select(ok.and(bf.greaterThan(1e-6)), min(pushedF.div(frictionF), fCap.mul(bf.div(b))), float(0));
+        return select(link, qc.add(qf), plain).toVar();
       });
       const sum = out.reduce((a, q) => a.add(q)).toVar();
       // Never send out more water than the cell holds (Mei et al. 2007).
@@ -419,6 +466,6 @@ export class Water {
   }
 
   dispose() {
-    for (const b of [this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.ledgerHi, this.ledgerLo, this.sources, this._springStage, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
+    for (const b of [this.channel, this.depth, this.flux, this.flux2, this.velocity, this.surface, this.ledger, this.ledgerHi, this.ledgerLo, this.sources, this._springStage, this.gauge, this.sumDepth, this.sumLedger]) b.value.dispose?.();
   }
 }

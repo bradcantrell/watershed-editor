@@ -396,18 +396,18 @@ export class Beaver {
     const d = { id, x, y, kind, height: h, crest: p.ground + h, half: C.BEAVER_MAX_LENGTH_M / 2, fx: pipe.ox / len, fz: pipe.oy / len, slope: p.slope, omega2: p.omega2, leak, standing: true, breached: false };
     this.dams = this.dams.filter((o) => o.id !== id);
     this.dams.push(d);
-    this._uniformsFor(d, 1); this.renderer.compute(this.k.dam);
+    this._uniformsFor(d, 1); this.renderer.compute(this.k.dam); this.channel?.damsChanged();
     this._writeSlots();
     return { dam: d, probe: p };
   }
   // Bring a breached dam back to its crest (a colony's repairs).
-  repairDam(d) { if (!d.standing) return; this._uniformsFor(d, 1); this.renderer.compute(this.k.dam); d.breached = false; d.heightLeft = undefined; }
+  repairDam(d) { if (!d.standing) return; this._uniformsFor(d, 1); this.renderer.compute(this.k.dam); this.channel?.damsChanged(); d.breached = false; d.heightLeft = undefined; }
   // A breach: a notch BEAVER_NOTCH_M either side of the site, BEAVER_BREACH_SHARE of the height.
-  breachDam(d) { if (!d.standing) return; this._uniformsFor(d, 3); this.u.half.value = C.BEAVER_NOTCH_M; this.u.share.value = C.BEAVER_BREACH_SHARE; this.renderer.compute(this.k.dam); d.breached = true; }
+  breachDam(d) { if (!d.standing) return; this._uniformsFor(d, 3); this.u.half.value = C.BEAVER_NOTCH_M; this.u.share.value = C.BEAVER_BREACH_SHARE; this.renderer.compute(this.k.dam); this.channel?.damsChanged(); d.breached = true; }
   // A blowout: the whole dam goes.
   removeDam(d) { if (!d.standing) return; this._uniformsFor(d, 2); this.renderer.compute(this.k.dam); d.standing = false; this._writeSlots(); }
   // The ground was changed from outside (an undo, a brush or line stroke): the dams' records follow it.
-  afterGroundEdit() { if (this.dams.some((d) => d.standing)) this.renderer.compute(this.k.damReconcile); }
+  afterGroundEdit() { if (this.dams.some((d) => d.standing)) { this.renderer.compute(this.k.damReconcile); this.channel?.damsChanged(); } }
   // Everything gone (a new landscape or a reset).
   resetDams() { this.renderer.compute([this.k.damClear, this.k.damSlotsClear, this.k.agesClear]); this.stats = { pondCells: 0, meadowCells: 0 }; this.dams = []; this.colonies = []; this.sites = null; this.sitesYear = -Infinity; this.nextColony = 0; this.cycleEvents = []; this.yearAcc = 0; this.years = 0; }
   setFloodsBreach(on) { this.floodsBreach = !!on; this.u.floods.value = on ? 1 : 0; }
@@ -565,7 +565,7 @@ export class Beaver {
       const before = d.heightLeft ?? d.height;
       d.heightLeft = before - C.BEAVER_DECAY_PER_YR * d.height;
       if (d.heightLeft < C.BEAVER_DECAY_GONE_M) { this.removeDam(d); events.push({ year: this.years, id: d.id, what: 'gone' }); continue; }
-      this._uniformsFor(d, 3); this.u.share.value = 1 - d.heightLeft / before; this.renderer.compute(this.k.dam);
+      this._uniformsFor(d, 3); this.u.share.value = 1 - d.heightLeft / before; this.renderer.compute(this.k.dam); this.channel?.damsChanged();
       events.push({ year: this.years, id: d.id, what: 'decayed', heightLeft: +d.heightLeft.toFixed(2) });
     }
     // Food.

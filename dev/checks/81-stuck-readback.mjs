@@ -4,7 +4,9 @@
 // once (promises that never resolve); within READBACK_TIMEOUT_MS and a little more, both are
 // counted in watershed.readbackTimeouts, the readout is fresh again, and the page rests. The
 // page runs its own loop, with the ground stilled (a deep deficit) so it settles as 'dry' or
-// 'still'.
+// 'still'. Once the hung readbacks are counted the water is drained, so the page can settle 'dry':
+// since the channel inside the cell (decision 113) a storm's water drains through the channels for
+// hours, at more than the 'still' speed, where before it lay as films that crawled.
 export const name = 'a readback that never comes back is skipped and the page recovers';
 
 const TIMEOUT_MS = 8000;     // READBACK_TIMEOUT_MS in main.js
@@ -29,11 +31,12 @@ export async function run(page) {
     // The readout hangs first; once it is given up the next readouts settle the water, and the speed
     // test (if the page gets that far) hangs once too.
     const t0 = Date.now();
-    let s;
+    let s, drained = false;
     while (Date.now() - t0 < 2 * TIMEOUT_MS + 3 * MARGIN_MS) {
       await page.waitForTimeout(500);
       s = await page.evaluate(() => { const w = window.watershed; return { to: { ...w.readbackTimeouts }, asleep: w.state.sim.asleep, by: w.state.sim.restedBy, busy: w.state.readoutBusy, testing: w.state.sim.testing, age: performance.now() - (w.state.readout?.startedAt ?? 0) }; });
       if (s.asleep && s.to.readout >= 1) break;
+      if (!drained && s.to.readout >= 1 && (s.to.speed >= 1 || Date.now() - t0 > 2 * TIMEOUT_MS)) { drained = true; await page.evaluate(() => window.watershed.water.reset()); }
     }
     if (!(s.to.readout >= 1)) throw new Error(`the hung readout was not counted (${JSON.stringify(s.to)})`);
     if (!s.asleep) throw new Error(`the page did not rest after the hung readbacks (${JSON.stringify(s)})`);

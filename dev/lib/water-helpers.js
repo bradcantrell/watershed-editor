@@ -13,6 +13,8 @@ export function quiet(water) {
   const e = window.watershed?.erosion, eco = window.watershed?.ecology;
   if (e && e.water === water) { e.setEnabled(false); e.reset(); }
   if (eco && eco.water === water) eco.setFeedbacks(false);   // the bare stage 1 physics: plants do not act on the water
+  const ch = window.watershed?.channel;
+  if (ch && ch.water === water) { ch.clear(); ch.frozen = true; }   // and no channels inside the cells (decision 113): checks that set their own ground would keep the last ground's
   water.reset();
   water.clearSprings();
   water.setRain({ on: false, mmPerH: 0 });

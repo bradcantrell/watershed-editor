@@ -1716,3 +1716,35 @@ while building inside an approved step and reported afterwards.
   - Doyles River at 1024 against NHD: the seeded field has 25,420 channel cells against NHD's 21,515 line cells, finds 83.9 % of NHD's line cells within 3 cells (it must find 80 %, chosen), and its mean channel width is 7.4 % of the cell.
   - After a day of water from the spun-up start there are 22,703 channel cells, finding 79.4 % of NHD's, and 89 % of the seeded cells are still channel cells. That is partly the one-day smoothing, while the base flow is still the film of open item 13.
 - **Revisit:** `CHANNEL_*` in `model/constants.js`; `model/channel.js`; the overlay in `view/terrainView.js`.
+
+### 113. The channel inside the cell, part 2: its conveyance (decision 110)
+- **The scheme.** Neal, Schumann and Bates 2012 (Water Resources Research 48, W11506), LISFLOOD-FP's sub-grid channel. Its full text is paywalled; the equations were read in Neal et al. 2015 (Journal of Hydrology 529, 169-183, appendix A), which restates them. In the water's flux kernel (`model/water.js`):
+  - **Depth from volume.** A channel cell's water fills its channel of width w first. Its depth above the channel's bed is h = d dx / w up to bankfull (A10), then bankfull plus the rest over the whole cell (A13). The stored depth d (volume over the cell's area) is unchanged, so the continuity, the ledgers and the balance are as before.
+  - **The bed.** It lies hb (1 - w / dx) below the cell's ground, hb the bankfull depth (chosen). Neal et al. put the bed a channel depth below the floodplain's height. Here a channel as wide as the cell has its bed at the elevation model's ground, which on wide rivers is the water's surface where the survey saw it; there is no trench cut into it.
+  - **The water's surface.** On a channel cell it is the bed plus h, elsewhere the ground plus d. Every pipe's slope uses these surfaces, so a hillslope's water runs down into a channel cell whose water stands below the cell's ground.
+  - **Channel links.** A pipe is a channel link when this cell's channel runs along it (the channel's direction, `model/channel.js`) into another channel cell, or out through an open edge onto a dry bed at the same height, or when the neighbour's channel runs along it into this one. One link a direction keeps parallel channel cells from adding up channels.
+  - **Channel flow (A2-A4).** Through the smaller of the two channels' flow areas: A = h_flow min(w_i, w_j), with h_flow the higher surface above the higher bed. The channel is rectangular, with R = A / (w + 2 h), and has the channel's roughness, `CHANNEL_N_S_PER_M_1_3` (0.035: Chow's main channel as before; the top of Lotspeich 2009's Piedmont bankfull roughness, 0.012-0.034).
+  - **Floodplain flow beside it (A7, A8).** At the floodplain's depth, over the pipe's width times 1 - w / dx, with the cell's plant roughness.
+  - **One flow a pipe.** The model keeps one flow a pipe, so the old flow is split between the channel and the floodplain by their conveyance (A R^(2/3) / n and b h^(5/3) / n). At uniform flow that is exactly how the two share it.
+  - **Other pipes** see the floodplain's depth only, which is 0 below bankfull: the channel does not spill sideways until it is full.
+- **The channel's direction.** The pipe that sent out the most water, at each update of the field; kept while the cell sends out none. A new landscape starts from the steepest way down, with the slope going on beyond an open edge.
+- **Beaver dams.** A dam's material is part of the ground's height. Under it, the channel's bed is not lowered, or the channel would cut a notch of bankfull depth through every dam's crest. Check 71 found it: the pond passed 0.416 of the spring's 0.5 m³/s. The beavers refresh the field after each dam is built, repaired or breached (`damsChanged`). A removed dam's cells get their channel back at the field's next update.
+- **What stays for parts 3-4.** The soaking in is still over the whole cell. The speed the cell reports (and the leaf, the card and erosion use) is still the cell's mean. The view still draws the cell's mean depth.
+- **Bare-physics checks** set their own ground on whatever landscape is open. They now clear the channel field and freeze it (`quiet` in `dev/lib/water-helpers.js`), as they turn off the plants' effects; a new landscape unfreezes it and seeds it again. Before that, the still lake (checks 10 and 21) kept the last ground's channels and moved its shore.
+- **Check 81** waited for the page to rest within 14 s after a short rain. With the channel, that rain drains through the channels for hours at 0.03-0.9 m/s (probe: the stored water halves about every 3000 s of water), where before it lay as films that crawled under the 'still' speed. Once the hung readbacks are counted the check now drains the water, and the page rests 'dry' (17.7 s after the rain). The readbacks it tests are counted as before.
+- **Regenerated:** the six spun-up states, since `CHANNEL_` is now in their key (`SPUN_KEY_PREFIXES`). At day 14 the water leaving the map (spin-scenes, at 1024):
+  - Doyles River 0.101 m³/s, was 0.061;
+  - Moormans River 0.50, was 0.26;
+  - the overview 1.17, was 0.37.
+  - The water on the land on Doyles fell from 16,195 to 8,359 m³, as the channels carry it off.
+  - The bed's soaking in (part 3) and the gauges (part 5) come next.
+- **Check 93 (new).** A trough one cell wide down a 0.5 % plane, its channel 3 m wide and 1 m deep at bankfull (0.7 m below the ground), at steady flow:
+  - 0.5 m³/s at a channel depth of 0.237 m: Manning gives 0.5000 m³/s;
+  - 8 m³/s at 1.231 m, 28 % of it over the floodplain: Manning gives 7.9999 m³/s;
+  - the water balance closes to 5e-6 %;
+  - the same 0.5 m³/s with no channel runs 174 mm deep over the cell.
+- **Cost.** A water step at 1024 takes 0.185 ms against 0.179 ms with the field cleared (probe). Check 59 at 2048 kept 12 of 16 steps at 15.2 ms a frame, alone. In the full suite it read 16.1 ms with 13 steps against its 16 ms.
+- **Suite:** 91 passed, 2 failed, 2 inconclusive (GPU shared).
+  - 59 failed by 0.1 ms in the suite and passed alone twice.
+  - 87 failed at 1 week/s and at 1 day/s, for want of steps. It fails the same way on 698c4b4, before this part, so it is not this change (open item 40, the governor).
+- **Revisit:** the flux kernel in `model/water.js`; `model/channel.js`; `setDams` and `damsChanged`; open item 40.

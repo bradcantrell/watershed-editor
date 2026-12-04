@@ -364,6 +364,7 @@ async function start() {
       section.attachEcology(ecology);
       beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
       beaver.setFloodsBreach(state.damStorms);
+      channel.setDams(beaver.damCell); beaver.channel = channel;   // no channel cut through a dam (decision 113)
       reading = new Reading(renderer, terrain, water, ecology);
       channel.overlayTarget = ecology.overlayData;
       view.beaver = beaver; view.reading = reading; view.channel = channel;
@@ -404,7 +405,7 @@ async function start() {
     ecology.reset();
     await ecology.refreshWetness();
     subsurface.startSteady(ecology.env);   // water under the ground at its steady state (decision 81)
-    channel.seed();   // the channel cells from the steady start's base flow (decision 112)
+    channel.frozen = false; channel.seed();   // the channel cells from the steady start's base flow (decision 112); a check's frozen field ends with its landscape
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
     state.names = loaded?.names ?? null;
@@ -437,7 +438,7 @@ async function start() {
   // SPUN_DEFICIT_MAX_M and SPUN_BUCKET_MAX_M), n x n each. Null if the scene has none for this grid.
   // The key of the constants a spun-up state depends on (the water, the ground's water, the plants'
   // effects on them): FNV-1a over their names and values. A file made under other values is stale.
-  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_'];
+  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_', 'CHANNEL_'];
   function spunKey() {
     const text = JSON.stringify(Object.keys(C).filter((k) => SPUN_KEY_PREFIXES.some((p) => k.startsWith(p))).sort().map((k) => [k, C[k]]));
     let h = 0x811c9dc5;
