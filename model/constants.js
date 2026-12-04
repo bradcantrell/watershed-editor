@@ -259,6 +259,7 @@ export const ECO_NICHE_OVERLAP = [0.7, 0.7, 1, 0.7, 1];   // cove, oak-pine, mea
 export const ECO_SEED_NEIGHBOUR = 0.5;           // seed from the four neighbours' mean cover; chosen
 export const ECO_SEED_BACKGROUND = 0.01;         // seed from afar and the soil's seed bank, everywhere; chosen
 export const ECO_DISTURB_M = 0.05;               // m of ground cut or buried since the last disturbance that disturbs plants again; chosen
+export const ECO_BED_COVER_MAX = 0;              // share of a stream's bankfull channel that perennial plants (trees, meadow, wetland) may cover: "On surfaces lower than the floodplain, vegetation is either absent or annual" (Harrelson, Rawlins and Potyondy 1994, Stream Channel Reference Sites, USFS GTR RM-245, p. 34). A cell's cover is held to 1 - (1 - this) W_bf / dx, W_bf its bankfull width (CHANNEL_BF_WIDTH; decision 111)
 export const ECO_FLOOD_M = 0.5;                  // m of water that counts as a damaging flood; chosen
 export const ECO_LOSS = [0.9, 0.9, 0.8, 0.4, 0.1];   // fraction of cover lost when the ground is cut or buried by more than ECO_DISTURB_M: forests, meadow, riparian (tolerant), wetland (very); chosen
 export const ECO_FLOOD_LOSS_PER_YR = [10, 10, 10, 1, 0];   // 1/yr of cover lost under water deeper than ECO_FLOOD_M: upland forest and meadow die in weeks of flooding, riparian trees bear it for seasons, wetland plants live in it (after the flood-tolerance classes in Kozlowski 1997, Tree Physiology Monograph 1); chosen
@@ -351,6 +352,10 @@ export const SUB_TD_MIN_DEFICIT_M = 1e-4;          // m, the deficit below which
 export const SUB_RELAX_DAYS = 30;                  // days of the layer's own steps under the start's recharge after the steady formula (open item 32): the formula uses the long-term mode's D8 wetness index, the layer routes through eight neighbours, so the formula's state lets out 2.7 times the recharge on Doyles (2.4 on Moormans) on its first day; after 30 days what leaves is within 0.6 % of the recharge on both (2026-12-03); 0.3 s of GPU at 1024, 1 s at 2048; chosen
 export const SUB_STEP_S = 60;                      // s of water time between the layer's steps on the page; chosen (it moves metres a day: at the default 4 s of water a frame, one step every 15 frames keeps its cost off most frames)
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)
+
+// Streams' bankfull channels (decision 111; the channel inside the cell, docs/PLAN-SUBGRID-CHANNEL.md).
+export const CHANNEL_HEAD_AREA_M2 = 1.2e5;          // m^2, the drainage area where streams begin: NHDPlus HR's channel heads on Doyles River, measured (the median of 141 first-order heads, as the largest drainage area within 3 cells of each line's first cell on the model's D8 network: 0.118 km^2; NF Moormans, held out, 732 heads, 0.121 km^2; probe of 2026-12-03, decision 111). Near decision 101's 0.09 km^2, the area that matches NHD's line density
+export const CHANNEL_BF_WIDTH = [12.964, 0.4294];   // W_bf = a DA^b (ft, mi^2): Lotspeich 2009, USGS SIR 2009-5206, Table 4, p. 10, the Piedmont of Virginia (R^2 0.913, n 17, DA 0.29-111 mi^2; extrapolated below 0.29). Stands in for the Blue Ridge, which has no Virginia curve (decision 110)
 
 // Beavers (stage 3, docs/STAGE-3-PLAN-BEAVER.md; decision 87). Part 1: where a dam could be built.
 // Units for the USGS equations: Q in ft^3/s, drainage area DA in mi^2.

@@ -2,7 +2,8 @@
 // cover is compared with the same equations solved finely on the CPU (fourth-order Runge-Kutta,
 // 0.01-year steps): dC/dt = r (C + seed)(S - al C_total - (1 - al) C), al the community's
 // niche overlap (decision 77; at al = 1, S - C_total), with each cell's suitability read from the
-// GPU and the seed from neighbours with the same cover (the regions are uniform slopes). Both the
+// GPU and the seed from neighbours with the same cover (the regions are uniform slopes), and each
+// cell's cover held to what a stream's bed leaves it (decision 111). Both the
 // storm mode's plant step (ECO_MAX_STEP_YR, at every time) and the long-term mode's (ECO_LT_STEP_YR,
 // at 100 and 200 years: that mode moves 200 years a frame, so only the settled cover shows) are checked.
 // Also reports when meadow reaches half its suitability and when forest overtakes it
@@ -20,6 +21,7 @@ export async function run(page) {
     await E.load(w);
     const e = w.ecology;   // after the load: a new grid size makes a new plant model
     const [S, env] = await e.readSuitability();
+    const caps = await E.coverCaps(w);   // nothing perennial on a stream's bed (decision 111)
     const r = C.ECO_RATE_PER_YR, half = C.ECO_SEED_NEIGHBOUR, bg = C.ECO_SEED_BACKGROUND;
     // CPU: each sampled cell from bare ground.
     const TIMES = [1, 2, 3, 5, 10, 20, 30, 50, 75, 100, 200];
@@ -32,12 +34,14 @@ export async function run(page) {
         const al = C.ECO_NICHE_OVERLAP;
         const f = (c) => { const tot = c[0] + c[1] + c[2] + c[3] + c[4]; return c.map((v, q) => { const cs = v + half * v + bg; return r[q] * cs * (s[q] - al[q] * tot - (1 - al[q]) * v - (al[q] < 1 ? (1 - al[q]) * (c[2] + c[4]) : 0)); }); };
         let c = [0, 0, 0, 0, 0], t = 0;
+        const cap = caps[i];
         const h = 0.01;
         TIMES.forEach((T, n) => {
           while (t < T - 1e-9) {
             const k1 = f(c), k2 = f(c.map((v, q) => v + h / 2 * k1[q])), k3 = f(c.map((v, q) => v + h / 2 * k2[q])), k4 = f(c.map((v, q) => v + h * k3[q]));
             c = c.map((v, q) => v + h / 6 * (k1[q] + 2 * k2[q] + 2 * k3[q] + k4[q]));
             const sum = c.reduce((x, y) => x + y, 0); if (sum > 1) c = c.map((v) => v / sum);   // never more than the whole cell, as the model
+            const held = c.reduce((x, y) => x + y, 0); if (held > cap) c = c.map((v) => v * cap / held);   // nor than a stream's bed leaves (decision 111)
             t += h;
           }
           for (let q = 0; q < 5; q++) cpu[k][n][q] += c[q] / sample[k].length;

@@ -135,6 +135,7 @@ export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D 
 const STAND_M = 45;                     // m; the scale of clumps and gaps in the canopy; chosen
 const GAPS = [-0.85, -0.55];              // stand noise below the first: a gap; above the second: full density; chosen
 const CONIFER_H = [28, 19];    // m; white pine in coves (tall), pitch and Virginia pine on dry slopes
+export const TREE_STREAM_DEPTH_M = 0.005;   // m; on a stream's cell, no tree drawn where the water is deeper than this, where the water look starts to draw it (WATER_EDGE_M[0] in view/terrainView.js); chosen
 export const SLOT_M = 9;       // m between tree candidates (crowns overlap: a closed canopy); chosen
 export const SLOTS_ACROSS = 420;   // slots across the window round the target (3.8 km); chosen for frame time
 const FADE_FROM = 0.75;        // trees thin out from this fraction of the window's half-width; chosen
@@ -209,7 +210,11 @@ export class Plants {
         // Clumps and gaps: stand-scale noise thins the trees (cover fraction already thins them).
         const stand = mx_noise_float(vec3(wx.div(STAND_M), 1.7, wz.div(STAND_M)));
         const dense = smoothstep(GAPS[0], GAPS[1], stand);
-        const isTree = q.equal(0).or(q.equal(1)).or(q.equal(3)).and(hash(hx, hz, 6).lessThan(dense));
+        // No tree in a stream: on a cell with a channel's bed in it (decision 111), none where water is
+        // drawn there (the water is drawn over the whole cell, the trees anywhere in it). Floods over
+        // the floodplain, off the channels, keep their trees.
+        const inStream = this.ecology.bedShare(k).greaterThan(0).and(this.ecology.water.depth.element(k).greaterThan(TREE_STREAM_DEPTH_M));
+        const isTree = q.equal(0).or(q.equal(1)).or(q.equal(3)).and(hash(hx, hz, 6).lessThan(dense)).and(inStream.not());
         const shareEv = select(q.equal(0), float(EVERGREEN_SHARE[0]), select(q.equal(1), float(EVERGREEN_SHARE[1]), float(0)));
         const ever = select(hash(hx, hz, 3).lessThan(shareEv), float(1), float(0));
         const hMean = select(q.equal(0), float(TREE[0].h), select(q.equal(1), float(TREE[1].h), float(TREE[3].h)));

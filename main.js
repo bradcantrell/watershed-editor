@@ -411,7 +411,7 @@ async function start() {
     state.spun = null;
     if (spun && loaded && !plants) {
       const s = await loadSpun(scene, loaded.meta, size);
-      if (s) { water.setDepth(s.depth); subsurface.setDeficit(s.deficit); ecology.setBucket(s.bucket); state.spun = s.info; }
+      if (s) { water.setDepth(s.depth); subsurface.setDeficit(s.deficit); ecology.setBucket(s.bucket); ecology.keepOffChannels(); state.spun = s.info; }
     }
     const tbl = document.getElementById('tb-landscape');
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;

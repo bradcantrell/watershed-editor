@@ -23,7 +23,7 @@
 //    disturbance (the ground moving, or deep flooding) removes cover.
 
 import { storage } from 'three/tsl';
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep, mix } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep, mix, pow } from 'three/tsl';
 import { Vector4 } from 'three';
 import * as C from './constants.js';
 
@@ -66,6 +66,19 @@ export class Ecology {
       return ca.x.add(ca.y).mul(C.ECO_KC_FOREST).add(ca.z.mul(C.ECO_KC_MEADOW)).add(ca.w.mul(C.ECO_KC_RIPARIAN)).add(cw.mul(C.ECO_KC_WETLAND))
         .add(max(float(1).sub(sum), 0).mul(C.ECO_KC_BARE));
     };
+    // The share of the cell's width a stream's bankfull channel takes (0..1), from the long-term
+    // routing's drainage area (Lotspeich 2009's Piedmont curve, CHANNEL_BF_WIDTH; none above the
+    // channel heads, CHANNEL_HEAD_AREA_M2), and the cover a
+    // cell may hold: none of the channel's bed (ECO_BED_COVER_MAX, Harrelson et al. 1994; decision 111).
+    const lt = this.longTerm;
+    const bedShare = (i) => {
+      const a = lt.qA.element(i).div(max(u.runoff, 1e-9)).toVar(), da = max(a, dx * dx).div(C.M2_PER_MI2);
+      const bed = select(a.greaterThanEqual(C.CHANNEL_HEAD_AREA_M2), min(pow(da, C.CHANNEL_BF_WIDTH[1]).mul(C.CHANNEL_BF_WIDTH[0] * 0.3048 / dx), 1), float(0));   // streams begin at CHANNEL_HEAD_AREA_M2
+      return bed;
+    };
+    const coverCap = (i) => float(1).sub(bedShare(i).mul(1 - C.ECO_BED_COVER_MAX));
+    this.bedShare = bedShare;   // for the trees' placing (view/plants.js)
+    const capped = (na, nw, cap) => { const tot = na.x.add(na.y).add(na.z).add(na.w).add(nw), f = select(tot.greaterThan(cap), cap.div(max(tot, 1e-9)), float(1)); return [na.mul(f), nw.mul(f)]; };
     this.k = {};
 
     // 1. Soil-moisture bucket over `seconds` of water time.
@@ -93,7 +106,6 @@ export class Ecology {
     }));
 
     // 2. Topographic wetness index from the long-term mode's routing (its discharge and slope).
-    const lt = this.longTerm;
     this.k.twi = perCell((i) => {
       const a = lt.qA.element(i).div(max(u.runoff, 1e-9)).div(dx);     // m^2 per m of contour
       const tanb = max(lt.slope.element(i), C.ECO_TWI_MIN_SLOPE);
@@ -213,6 +225,8 @@ export class Ecology {
       const lu = this.landuse.element(i).toVar(), managed = lu.greaterThan(0.5);
       na = select(managed, vec4(0, 0, lu.sub(1), 0), na);
       nw = select(managed, float(0), nw);
+      // Nothing perennial grows on a stream's bed (decision 111).
+      [na, nw] = capped(na, nw, coverCap(i));
       this.cover[1 - s].element(i).assign(na);
       this.coverW[1 - s].element(i).assign(nw);
       E.element(i).x.assign(max(since, 0));
@@ -300,6 +314,16 @@ export class Ecology {
       const l = this.undoLand.element(i);
       this.landuse.element(i).assign(l.x); E.element(i).x.assign(l.y);
     });
+    // At a start (from land cover, suitability or a spun-up state): nothing perennial on a stream's
+    // bed, and no trees or meadow where water stands deeper than ECO_FLOOD_M (wetland plants live in
+    // it). A spun-up start's water has stood through its dry weeks: a pool, not a passing flood
+    // (decision 111).
+    this.k.offChannels = perCell((i) => {
+      const a = this.cover[0].element(i).toVar(), cw = this.coverW[0].element(i).toVar();
+      const pool = D.element(i).greaterThan(C.ECO_FLOOD_M);
+      const [na, nw] = capped(select(pool, vec4(0), a), cw, coverCap(i));
+      this.cover[0].element(i).assign(na); this.coverW[0].element(i).assign(nw);
+    });
     this.k.clearLanduse = perCell((i) => { this.landuse.element(i).assign(0); });
     this.k.touchLanduse = Fn(() => { this.suit.element(0).x.assign(this.landuse.element(0)); })().compute(1);
     this.k.touchState = Fn(() => { this.suit.element(0).assign(this.cover[0].element(0).add(vec4(this.coverW[0].element(0), this.landuse.element(0), B.element(0).x, E.element(0).x))); })().compute(1);
@@ -353,7 +377,7 @@ export class Ecology {
     const A = this.cover[0].value, W = this.coverW[0].value;
     A.array.set(a); A.needsUpdate = true; W.array.set(w); W.needsUpdate = true;
     // The suitability buffer is scratch for the touch; recompute it after.
-    this.renderer.compute([this.k.touchCover, this.k.env, this.k.effects]);
+    this.renderer.compute([this.k.touchCover, this.k.offChannels, this.k.env, this.k.effects]);
     this.years = 0;
   }
 
@@ -391,6 +415,8 @@ export class Ecology {
     const [cover, wetland, landuse, bucket, env] = await Promise.all([this._read(this.cover[0]), this._read(this.coverW[0]), this._read(this.landuse), this._read(this.bucket), this._read(this.env)]);
     return { cover, wetland, landuse, bucket, env };
   }
+  // After the water is set at a start (a spun-up state): no plants on streams' beds or in pools (decision 111).
+  keepOffChannels() { if (this.side !== 0) throw new Error('Ecology.keepOffChannels: cover is not in buffer 0'); this.renderer.compute([this.k.offChannels, this.k.effects]); }
   // The soil buckets' water alone (m a cell; the spun-up start of a shipped scene, open item 13 item 3).
   setBucket(water) {
     const n = this.terrain.cellCount;
@@ -422,7 +448,7 @@ export class Ecology {
   start({ bare = false } = {}) {
     this.u.years.value = 0;
     this.renderer.compute([this.k.env, (bare ? this.k.bare : this.k.fromSuit)[this.side]]);
-    if (!bare) { this.grow(C.ECO_START_SINCE_YR, C.ECO_LT_STEP_YR); this.years = 0; }
+    if (!bare) { this.renderer.compute(this.k.offChannels); this.grow(C.ECO_START_SINCE_YR, C.ECO_LT_STEP_YR); this.years = 0; }
     else this.renderer.compute(this.k.effects);
   }
   // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.

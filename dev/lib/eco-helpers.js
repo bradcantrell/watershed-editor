@@ -36,3 +36,16 @@ export function means(a, b, cells, bStride = 1, bOffset = 0) {
 }
 export const NAMES = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
 export const fmt = (m) => m.map((v, k) => `${NAMES[k]} ${v.toFixed(2)}`).join(', ');
+
+// Each cell's largest plant cover: 1 - (1 - ECO_BED_COVER_MAX) W_bf / dx below the channel heads,
+// W_bf the bankfull width from the long-term routing's drainage area (decision 111; model/ecology.js
+// coverCap), as the GPU works it out.
+export async function coverCaps(w) {
+  const C = w.constants, dx = w.terrain.cellSize, q = await w.longTerm.readDischarge(), runoff = w.ecology.u.runoff.value, cap = new Float32Array(q.length);
+  for (let k = 0; k < q.length; k++) {
+    const A = q[k] / runoff;
+    const share = A >= C.CHANNEL_HEAD_AREA_M2 ? Math.min(1, C.CHANNEL_BF_WIDTH[0] * 0.3048 * (Math.max(A, dx * dx) / C.M2_PER_MI2) ** C.CHANNEL_BF_WIDTH[1] / dx) : 0;
+    cap[k] = 1 - share * (1 - C.ECO_BED_COVER_MAX);
+  }
+  return cap;
+}

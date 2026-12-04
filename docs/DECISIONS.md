@@ -1666,3 +1666,30 @@ while building inside an approved step and reported afterwards.
   8. Return flow ((a) of decision 107) stays on the local branch proto/item13-base-flow.
 - The parts' decisions follow as their own entries.
 
+
+### 111. No trees in the streams
+- **What Brad saw.** Trees stood in the rivers, in the promotional videos and in the editor alike.
+- **The cause (measured on Doyles River at 1024, at the spun-up start).**
+  - NLCD's 30 m forest classes cover the streams, which are narrower than its pixels. `startFromLandcover` gave each forest cell full tree cover.
+  - Nothing in the model takes trees off a stream's bed afterwards. The flood loss (`ECO_FLOOD_LOSS_PER_YR`) acts only under more than `ECO_FLOOD_M` (0.5 m) of water. The model's base flow is a film millimetres deep (open item 13), so it never reached that.
+  - The riparian community suits the wettest ground best, so it would grow back on a bed that had been cleared.
+  - The trees' placing pass (`view/plants.js`) drew a tree wherever the cell's cover had trees, whatever the water.
+  - Measured: cells whose bankfull channel is as wide as the cell had 0.58 tree cover, all of it NLCD forest. Cells half to fully covered by their channel had 0.75, and cells under more than 5 cm of water 0.80.
+- **The rule.** Below bankfull, "vegetation is either absent or annual" (Harrelson, Rawlins and Potyondy 1994, Stream Channel Reference Sites, USFS GTR RM-245, p. 34).
+  - Each cell's perennial cover (all five communities) is held to 1 - W_bf / dx (`ECO_BED_COVER_MAX` 0).
+  - W_bf is the bankfull width from Lotspeich 2009's Piedmont curve (`CHANNEL_BF_WIDTH`, as in decision 110), over the long-term routing's drainage area.
+  - There is no channel above the channel heads (`CHANNEL_HEAD_AREA_M2`, 0.12 km²). That area was measured from NHDPlus HR: the median of 141 first-order heads on Doyles River (0.118 km²), and of 732 heads on NF Moormans, held out (0.121 km²).
+- **Where the rule applies.**
+  - At every start: from land cover, from suitability, and after a spun-up state's water is set. At a spun-up start, trees and meadow are also cleared where water stands deeper than `ECO_FLOOD_M`. That water has stood through two dry weeks, so it is a pool, not a passing flood. Wetland plants stay.
+  - In every step of growth (`grow`), after managed land is set, so nothing grows back on a bed.
+  - Floods over the floodplain still remove cover only through the existing flood-duration losses (Kozlowski 1997's tolerance classes).
+- **The drawn trees.** On a cell with a channel's bed in it, the trees' placing pass draws no tree where water deeper than `TREE_STREAM_DEPTH_M` (5 mm, where the water look starts) stands. The water is drawn over the whole cell, so a tree anywhere in that cell would stand in it. Floods off the channels keep their trees.
+  - The channel inside the cell (decision 110, part 4) will draw streams at their width. This rule can then follow the drawn channel.
+- **Fast water.** Scour by fast water is taken as the bankfull channel's work: the bed is where the flow strips plants. No separate speed threshold was set.
+- **Regenerated.** The spun-up states for Doyles River, Moormans River and the overview at 512 and 1024, as the cover on channel cells changes what the water soaks into.
+- **Check:** 90 (new). On Doyles River at 1024, from its spun-up start and after 5000 years of the long-term mode, it checks the cover and the trees the placing pass draws over eight stretches of the main stem and its branches:
+  - no cover on a cell whose bankfull channel fills it;
+  - no cell holding more cover than its channel leaves room for;
+  - at the spun-up start, no trees under more than the flood depth;
+  - no drawn tree on a bed, in drawn stream water or in a pool.
+- **Revisit:** `coverCap`, `offChannels` and `keepOffChannels` in `model/ecology.js`; `TREE_STREAM_DEPTH_M` in `view/plants.js`.
