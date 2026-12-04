@@ -14,7 +14,10 @@ let last = null;   // { N, ground, filled, area, rec, order }
 const same = (a, b) => { if (a.length !== b.length) return false; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false; return true; };
 
 self.onmessage = (e) => {
-  const { id, N, dx, open, ground, times, card, profile, change, names, depth, vel, coverA, coverW, use, lc } = e.data, ms = {};
+  const { id, N, dx, open, ground, times, card, profile, change, names, depth, velRaw, coverA, coverW, use, lc } = e.data, ms = {};
+  // The velocity as read back, four floats a cell: x and z taken out here, off the page's thread (open item 36).
+  let vel = e.data.vel;
+  if (velRaw) { vel = new Float32Array(2 * N * N); for (let k = 0; k < N * N; k++) { vel[2 * k] = velRaw[4 * k]; vel[2 * k + 1] = velRaw[4 * k + 1]; } }
   try {
     let t = performance.now();
     const openKey = JSON.stringify(open);

@@ -373,6 +373,8 @@ export class Water {
   setSurfaceNeutral() { this.renderer.compute(this.k.surfaceNeutral); }
   // Speeds as (x, y) pairs per cell.
   async readVelocity() { const v = await this._read(this.velocity), out = new Float32Array(v.length / 2); for (let k = 0; k < out.length / 2; k++) { out[2 * k] = v[4 * k]; out[2 * k + 1] = v[4 * k + 1]; } return out; }
+  // The velocity buffer as it is on the GPU, four floats a cell (x, z speed, then two others): for the reading worker, which takes out x and z itself (open item 36).
+  readVelocityRaw() { return this._read(this.velocity); }
   readSurface() { return this._read(this.surface); }
   // The ledger since the last reset, per cell (x in, y infiltrated, z evaporated, w out; m), in double precision.
   async readLedger() {

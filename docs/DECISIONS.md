@@ -1642,3 +1642,14 @@ while building inside an approved step and reported afterwards.
   - up to 0.5: "less than half of normal".
 - The bands are chosen (`CARD_LOW_BANDS` in `main.js`), and the words passed Claude (hub)'s prose check. From half of normal up nothing changes.
 - **Check:** 86 reads the card's words at eight ratios from 0.03 to 150 times normal.
+
+### 109. The time to the edge's readbacks, one a frame (open item 36)
+- **The problem.** While the time to the edge was worked out on Moormans River at 2048, a frame waited 246-289 ms (probe `out/probe`, not tracked).
+  - The readbacks alone cost little: the ground 22 ms, the depth 17, the cover 25 and the velocity 79-110 ms, the last with its repacking on the page's thread.
+  - Read together (`Promise.all`), their copies on the page's thread landed in one frame.
+- **The fix (`updateReading` in `main.js`).**
+  - The five readbacks run one at a time, with a frame between them.
+  - The velocity goes to the worker as it is on the GPU, four floats a cell (`Water.readVelocityRaw`), and the worker takes out x and z itself.
+  - A frame is also let go after the upload, before the readout's sums.
+- **Result.** In the same probe the longest frame went from 246-289 ms to 122-219 ms; frames at 2048 with the water running take up to about 100 ms anyway. Check 85 read 165 and 204 ms against its 250. The stream card, the leaf and the long profile keep their own readbacks, which run once on a click.
+- **Checks:** 85 (unchanged).

@@ -680,16 +680,22 @@ async function start() {
   async function updateReading({ times = true } = {}) {
     const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize;
     R.edits = state.groundEdits; R.open = JSON.stringify(terrain.openEdges); R.groundAt = performance.now();
-    const [ground, depth, vel, cov, use] = await guarded('reading', times
-      ? Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()])
-      : Promise.all([terrain.readGround()]));
+    // One readback at a time, a frame between them: read back together, their copies on the page's
+    // thread landed in one frame (276 ms at 2048 on Moormans, open item 36). The velocity goes to the
+    // worker as it is on the GPU, which takes out x and z itself.
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    const reads = times ? [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse()] : [() => terrain.readGround()];
+    const got = [];
+    for (const f of reads) { got.push(await guarded('reading', f())); if (gen !== R.gen) return null; await nextFrame(); }
+    const [ground, depth, velRaw, cov, use] = got;
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, vel, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times },
-      times ? [ground, depth, vel, cov.a, cov.w, use] : [ground]);
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, velRaw, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times },
+      times ? [ground, depth, velRaw, cov.a, cov.w, use] : [ground]);
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
+    await nextFrame();   // the upload's frame, then the readout's sums
     const maxOrder = out.order.reduce((a, b) => Math.max(a, b), 0);
     if (!times) return { ms: out.ms, maxOrder };
     // For the readout: half the map's cells and the farthest, from a sample, and the share with no way out.
