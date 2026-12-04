@@ -1814,3 +1814,18 @@ while building inside an approved step and reported afterwards.
 - **Check 79** judged the gross rate seeping up after 10 s, at least 0.5 m³/s. That rate counts the hillslope loop too, and with the bed closed less water goes round it: 0.34 m³/s, while more water reached the streams and the map's edge. The check now judges the net, the water come up from the ground less the water soaked back in, over the first watch: 0.142 m³/s at 512, against a chosen 0.05. A page that rests before the ground's first hand-off has 0.
 - **Suite** (before check 79 changed): 92 passed, 2 failed, 1 inconclusive. 79 failed on the gross rate and passes alone on the net. 87 failed for want of steps (open item 40, the governor, fixed next).
 - **Revisit:** `soak` in `model/channel.js`; the depth kernel in `model/water.js`; `CHANNEL_BED_K_M_PER_S`; open items 37 and 38.
+
+### 115. Full power's governor gives steps back by the GPU's work (open item 40)
+- **The trouble.** At 1 week/s on the opening landscape, the first frames asked 512 water steps and took 60-70 ms. The slow-frame cut brought the count to 21, then 15. The governor gave a step back only while the mean interval stayed under 17.5 ms, one at a time, every 3 s. Headless, the display paced the frames at 17.4-17.8 ms whatever the steps, so it stayed at 15 steps (about 215 s of water a second). Check 87 failed: at 1 day/s the date did not pass midnight in 60 s.
+- **Tried first.**
+  - The GPU's timestamps (`state.gpuMs`) read 0.1-0.2 ms a frame at 15 steps, where the steps alone take about 3 ms (0.2 ms each at 1024, probe). So they are no guide.
+  - Trying 1.5 times the count and undoing it if frames were missed climbed fine at 1024. But each try costs about 2 s of slow frames, and check 59 at 2048 read 46-54 frames/s in the middle of one (it failed 5 runs in 6).
+- **Now.** Each readout, the governor times the GPU's work for a frame: from the end of the frame's submissions to the queue's `onSubmittedWorkDone` (`state.workMs`). At 2048 with 11 steps it reads 17.8 ms, and the page runs at 56-58 frames/s, so it reads the frame's own GPU time.
+  - While frames are not being missed and that work is under `FULL_WORK_ROOM_MS` (16 ms, chosen, just under a 60 Hz frame), full power gives steps back after `FULL_CLIMB_READOUTS` (2) readouts. It gives them back in proportion to the room, at most `FULL_CLIMB` (1.5) times at once. A count that then misses frames is undone as before, back to the count before, and capped below for `FULL_CEILING_MS`.
+  - A change of clock speed keeps the cap: what the graphics card can do does not change with the speed asked.
+- **Measured** (probe, Doyles River at 1024, 1 week/s): from 15 steps to 22, 33, 49, 54, 60, 65 and 72 in about 8 s, the work 12-15 ms. At 2048 (check 59's run) it holds 11-12 steps with no tries.
+- **Checks.**
+  - Check 87 at 1 week/s ran 69 steps a frame, its meter within 0.4 % of the water clock. At 1 day/s it passed midnight in 46.1 s (18.1 h of water). It now waits 12 s at 1 week/s before measuring, for the climb (was 2 s).
+  - Check 59 passed 3 runs in 3 (two alone and the suite): 57-58 frames/s at 2048.
+- `FULL_OK_MS` and `FULL_RESTORE_READOUTS` are gone.
+- **Revisit:** `governor`, `setClockSpeed` and the readout's work timing in `main.js`.

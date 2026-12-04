@@ -150,8 +150,9 @@ const TREES_COST_FRAMES = 10;            // frames drawn with and without trees 
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
 const FULL_WINDOW_MS = 2000;             // ms of frames full power's governor averages over (decision 84); chosen: a stray slow frame, about one a second, adds 0.2 ms to the mean, a grid over budget 1 ms or more
 const FULL_SLOW_MS = 18;                 // ms, the mean interval between frames over FULL_WINDOW_MS above which full power cuts water steps (under 55 frames/s: a grid too big for the frame budget); chosen (decisions 69, 84)
-const FULL_OK_MS = 17.5;                 // ms, the mean interval under which full power gives a water step back, after FULL_RESTORE_READOUTS readouts in a row; chosen (60 frames/s with jitter)
-const FULL_RESTORE_READOUTS = 6;         // readouts (3 s) at the display's rate before a step is given back; chosen, so it does not hunt between two step counts
+const FULL_WORK_ROOM_MS = 16;            // ms: while a frame's GPU work (submit to done, state.workMs) takes less, full power gives steps back, in proportion to the room, at most FULL_CLIMB times at once (open item 40: one step at a time, and only under a 17.5 ms mean interval, it stuck at 15 steps for minutes with the display pacing the frames at 17.4-17.8 ms); chosen (just under a 60 Hz frame: at 2048 with 11 steps it reads 17.8 ms and the page runs at 56-58 frames/s, so it reads the frame's own GPU time)
+const FULL_CLIMB = 1.5;                  // at most this times the steps at one give-back; chosen
+const FULL_CLIMB_READOUTS = 2;           // readouts in a row (1 s) with room before a give-back; chosen
 const FULL_CEILING_MS = 30000;           // ms a step count that ran slow just after it was given back is not tried again; chosen (decision 84)
 const GOVERNOR_FPS = 30;                 // frames/s the balanced and saver modes hold by cutting water steps; chosen (the hub's phone target)
 const SLOW_FRAME_FACTOR = 4;             // a frame this many times its budget (about 133 ms in balanced, 72 in full) cuts the water steps at once; chosen (frames this slow make the page look frozen)
@@ -1364,15 +1365,26 @@ async function start() {
     if (!win.length || now - win[0][0] < FULL_WINDOW_MS * 0.75) return;   // too little since the last change to judge
     const mean = win.reduce((a, f) => a + f[1], 0) / win.length;
     if (mean > FULL_SLOW_MS && cur > 1) {
-      // Missing frames just after a step was given back: back one, and leave that count alone a while.
-      if (state.restoredTo === cur) { state.stepsCap = cur - 1; state.ceiling = cur; state.ceilingUntil = now + FULL_CEILING_MS; }
+      // Missing frames just after steps were given back: back to the count before, and leave the new one alone a while.
+      if (state.restoredTo === cur) { state.stepsCap = state.restoredFrom ?? cur - 1; state.ceiling = cur; state.ceilingUntil = now + FULL_CEILING_MS; }
       else state.stepsCap = Math.max(1, Math.floor(cur * 0.75));
       state.fullOk = 0; state.restoredTo = null; state.window = [];   // the next reading at the new step count
-    } else if (state.stepsCap !== null && mean < FULL_OK_MS && ++state.fullOk >= FULL_RESTORE_READOUTS) {
+    } else if (state.stepsCap !== null) {
+      // Steps back while frames are not being missed (the mean interval within FULL_SLOW_MS):
+      // FULL_CLIMB times at once, tried, and undone if the new count misses frames (above). The
+      // display paces the frames, so their interval cannot tell room from none; trying can. The
+      // GPU's timestamps (state.gpuMs) read 0.1-0.2 ms a frame at 15 steps, where the steps alone
+      // take about 3 ms (0.2 ms each at 1024), so they are no guide.
+      // By the GPU's work a frame: the display paces the frames, so their interval cannot tell room
+      // from none, and trying counts to see (tried first) costs a stretch of slow frames each time
+      // (check 59 at 2048 read 46-54 frames/s mid-try).
+      const work = state.workMs, room = Number.isFinite(work) && work > 0 && work < FULL_WORK_ROOM_MS;
+      if (!room) { state.fullOk = 0; return; }
+      if (++state.fullOk < FULL_CLIMB_READOUTS) return;
       state.fullOk = 0;
-      const next = state.stepsCap + 1;
-      if (state.ceiling !== null && now < state.ceilingUntil && next >= state.ceiling) return;
-      state.stepsCap = next >= want ? null : next; state.restoredTo = next; state.window = [];
+      let next = Math.max(state.stepsCap + 1, Math.floor(state.stepsCap * Math.min(FULL_CLIMB, FULL_WORK_ROOM_MS / work)));
+      if (state.ceiling !== null && now < state.ceilingUntil) { next = Math.min(next, state.ceiling - 1); if (next <= state.stepsCap) return; }
+      state.restoredFrom = state.stepsCap; state.stepsCap = next >= want ? null : next; state.restoredTo = next; state.window = [];
     }
   }
   // A frame far over its budget cuts the water steps at once, in proportion, without waiting for
@@ -1402,7 +1414,8 @@ async function start() {
     state.clockSpeed = key; state.clock ??= new StepClock(C.WATER_DT_S); state.clock.reset(); state.meter = null;
     if (key) sidebar.show('clockSpeed', key);
     else for (const b of document.querySelectorAll('[data-group="clockSpeed"] button')) b.classList.remove('tg-on');
-    state.stepsCap = null;
+    // The governor's cap is kept: what the graphics card can do does not change with the speed asked
+    // (open item 40: let go, 1 week/s asked 512 steps a frame, ran 60-70 ms frames, and was cut to 15).
     showSpeed();
   }
   function stepsNow() { const P = POWER_MODES[state.power]; return Math.max(1, Math.min(stepsWanted(), state.stepsCap ?? Infinity, P.steps ?? Infinity)); }
@@ -1614,6 +1627,10 @@ async function start() {
           if (!u.stale) state.underReadout = u;
           r.startedAt = startedAt; state.readout = r; settleTest(r); governor();
         }).catch(skipTimeout).finally(() => { state.readoutBusy = false; });
+        // The GPU's work a frame, for the governor: from the end of this frame's submissions to the
+        // queue's done (the queries below read a fraction of it: 0.1-0.2 ms at 15 steps, where the
+        // steps alone take about 3 ms, decision 115).
+        if (!state.workBusy) { state.workBusy = true; const t = performance.now(); renderer.backend.device.queue.onSubmittedWorkDone().then(() => { state.workMs = performance.now() - t; }).finally(() => { state.workBusy = false; }); }
         // GPU time: the queries hold the total since the last resolve, so divide by the frames since.
         if (!state.gpuBusy) {
           const frames = state.gpuFrames; state.gpuFrames = 0; state.gpuBusy = true;

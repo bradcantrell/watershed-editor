@@ -15,7 +15,7 @@ export const name = 'the clock: speed steps, the date, the season following';
 
 const DT_STEP = 0.25;            // s of water a step (WATER_DT_S)
 const DAY_LIMIT_MS = 60000;      // ms allowed for 1 day/s to pass midnight; chosen
-const WEEK_SETTLE_MS = 2000;     // ms at 1 week/s before measuring, for the governor to settle; chosen
+const WEEK_SETTLE_MS = 12000;    // ms at 1 week/s before measuring, for the governor to settle; chosen (open item 40: it gives steps back 1.5 times every 2 s or so, 15 to 109 in 10 s at 1024)
 const WEEK_SPAN_MS = 4000;       // ms the meter and the water clock are compared over; chosen
 const POLL_MS = 100;             // ms between the check's own samples of the water clock; chosen
 
