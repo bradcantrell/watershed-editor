@@ -1,8 +1,9 @@
 # Plan: a channel inside the cell (open item 13)
 
-Proposed 2026-12-03, not approved: nothing here is built. It follows the diagnosis of decision 107.
+Proposed 2026-12-03 and approved the same day with Claude (hub)'s recommendation on each decision
+("Brad's answers" below, decision 110). It follows the diagnosis of decision 107.
 The model's streams lose their base flow because the water spreads as a film over the whole cell.
-Brad decides the points under "Decisions for Brad" before any part starts. The prototype the
+Brad decided the points under "Decisions for Brad" before any part started. The prototype the
 diagnosis used is on the local branch proto/item13-base-flow. Every number below is either from a
 source (named, with the page) or marked **chosen**. Where a source has not been read in full, it
 says so.
@@ -180,3 +181,22 @@ routing calls a channel (decision 107: 0.53 of 0.78 m³/s soaked in on such cell
 7. **The targets:** the base-flow and gauge thresholds above.
 8. **Return flow to the channel ((a) of decision 107):** leave it on the branch (proposed), or
    test it again once the channel is in.
+
+## Brad's answers (2026-12-03, through Claude (hub))
+
+1. **Build it.**
+2. **Channel cells by the water's own flow,** with hysteresis. Q_CHANNEL is set from a measurement,
+   and the measurement is recorded with it.
+3. **The width** from Lotspeich 2009's bankfull curve times Leopold and Maddock's (Q / Q_bf)^0.26.
+   The Piedmont curve stands in for the Blue Ridge, and the code and the decision say so.
+4. **The streambed K** is 1e-7 m/s, marked unsourced, to be replaced when Calver 2001 is read.
+5. **The view:** streams drawn as narrow water at their real width, on the map and in 3D, not
+   the whole cell tinted.
+6. **Erosion:** the shear from the channel's depth, the bed change spread over the cell.
+7. **The targets:** Doyles River's stem halfway down carries at least 0.5 R a after 3 days of
+   water; White Oak Run's dry-season level within about 30 % of the gauge's; NF Moormans held
+   out and reported, not a target.
+8. **Return flow (a)** stays on the local branch, not pushed.
+
+The gauge table goes to Claude (hub) before part 5's regenerated spun-up starts are committed, and
+the interface text goes through its prose check. The full suite runs after each part.

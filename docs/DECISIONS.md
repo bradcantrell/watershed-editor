@@ -1653,3 +1653,16 @@ while building inside an approved step and reported afterwards.
   - A frame is also let go after the upload, before the readout's sums.
 - **Result.** In the same probe the longest frame went from 246-289 ms to 122-219 ms; frames at 2048 with the water running take up to about 100 ms anyway. Check 85 read 165 and 204 ms against its 250. The stream card, the leaf and the long profile keep their own readbacks, which run once on a click.
 - **Checks:** 85 (unchanged).
+
+### 110. A channel inside the cell: Brad's answers (open item 13; docs/PLAN-SUBGRID-CHANNEL.md)
+- Brad approved the plan on 2026-12-03 with Claude (hub)'s recommendation on each of its eight decisions:
+  1. Build it, part by part, with the full suite after each part.
+  2. Channel cells by the water's own flow, with hysteresis; Q_CHANNEL set from a measurement, recorded.
+  3. The width from Lotspeich 2009 (USGS SIR 2009-5206, Table 4) times (Q / Q_bf)^0.26 (Leopold and Maddock 1953). The Piedmont curve stands in for the Blue Ridge, said where it is used.
+  4. The streambed K 1e-7 m/s, unsourced, until Calver 2001 is read (open item 38).
+  5. Streams drawn as narrow water at their width, on the map and in 3D.
+  6. Erosion's shear from the channel's depth; the bed change spread over the cell.
+  7. Targets: Doyles River's stem halfway down at least 0.5 R a after 3 days; White Oak Run's dry-season level within about 30 % of the gauge's; NF Moormans held out and reported.
+  8. Return flow ((a) of decision 107) stays on the local branch proto/item13-base-flow.
+- The parts' decisions follow as their own entries.
+
