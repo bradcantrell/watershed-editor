@@ -106,6 +106,14 @@ export async function run(page) {
   const b = await shown();
   if (!b.hidden) throw new Error(`a click off the streams showed a card (${b.text})`);
   out.click = `${a.text}; off the streams, none`;
+  // 4b. The words against normal follow the ratio (CARD_LOW_BANDS in main.js).
+  const words = await page.evaluate(() => {
+    const w = window.watershed, q2 = 100, normal = 1;
+    return [0.03, 0.11, 0.2, 0.3, 0.45, 1, 3, 150].map((r) => w.cardLines({ name: 'X', area: 1e6, discharge: r, normal, q2, speed: 0.1, order: 1, trip: { end: 'edge', seconds: 60 } })[2]);
+  });
+  const want = ['less than a twentieth of normal', 'about a tenth of normal', 'about a fifth of normal', 'about a third of normal', 'less than half of normal', 'about normal', '3 times normal', '150 times normal, a flood'];
+  words.forEach((l, i) => { if (!l.endsWith(want[i])) throw new Error(`the card reads "${l}", want it to end "${want[i]}"`); });
+  out.words = words.map((l) => l.replace(/^carrying [^,]*, /, '')).join(' / ');
 
   // 5. A phone: a long press over the same stream.
   const cdp = await openAsPhone(page);

@@ -131,7 +131,8 @@ const CLOCK_METER_MS = 1000;            // ms over which the speed reached is me
 const CLOCK_LINE = (date, since, paused) => `<span class="hv">${date}</span> &middot; ${since}${paused ? ' (paused)' : ''}`;
 const CLOCK_SHORT_LINE = (asked, running) => `asked <span class="hv">${asked}</span>, running <span class="hv">${running}</span>`;
 const CARD_DRY_M3_PER_S = 0.001;        // m^3/s; less is "dry now"; chosen
-const CARD_NORMAL_BANDS = [0.5, 1.5];   // flow over R a: under the first "less than half of normal", up to the second "about normal"; chosen
+const CARD_NORMAL_BANDS = [0.5, 1.5];   // flow over R a: under the first below normal (CARD_LOW_BANDS), up to the second "about normal"; chosen
+const CARD_LOW_BANDS = [[0.05, 'less than a twentieth of normal'], [0.15, 'about a tenth of normal'], [0.25, 'about a fifth of normal'], [0.4, 'about a third of normal'], [0.5, 'less than half of normal']];   // flow over R a under each bound; chosen (Claude (hub), 2026-12-03: at 0.11 "less than half" understated it)
 const CARD_NAME = (n) => n;
 const CARD_TRIBUTARY = (n) => `unnamed tributary of ${n}`;
 const CARD_UNNAMED = 'unnamed stream';
@@ -142,7 +143,7 @@ const CARD_SPEED = (v) => `flowing ${v} m/s where it is deepest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
 const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
 const CARD_NO_WAY = 'water from here has no way out';
-const AGAINST = { low: 'less than half of normal', normal: 'about normal', times: (n) => `${n} times normal`, flood: (n) => `${n} times normal, a flood` };
+const AGAINST = { low: (ratio) => CARD_LOW_BANDS.find(([b]) => ratio < b)[1], normal: 'about normal', times: (n) => `${n} times normal`, flood: (n) => `${n} times normal, a flood` };
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
 const GOVERNOR_WARMUP_MS = 2500;         // ms after a new landscape before the step governor acts: its first frames compile shaders and would read as slow; chosen (decision 76)
@@ -610,7 +611,7 @@ async function start() {
   function cardLines(c) {
     const fix = (v) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toFixed(3));
     const km2 = c.area / 1e6, ratio = c.discharge / c.normal, n = Math.round(ratio);
-    const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
+    const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low(ratio) : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
     const dry = c.discharge < CARD_DRY_M3_PER_S;
     return [
       c.name ? (c.tributary ? CARD_TRIBUTARY(c.name) : CARD_NAME(c.name)) : CARD_UNNAMED,
@@ -1638,7 +1639,7 @@ async function start() {
     get readbackTimeouts() { return state.readbackTimeouts; },
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
-    cardAt, cardAtScreen, hideCard, get card() { return state.card; }, get names() { return state.names; },
+    cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
     activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },

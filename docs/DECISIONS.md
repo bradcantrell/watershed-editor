@@ -1632,3 +1632,13 @@ while building inside an approved step and reported afterwards.
     - 50 still held saver to 6 water steps a frame, against its cap of 8 since decision 104. With frames running slow it took 7. It now reads saver's cap from `POWER_MODES`.
     - 87's 1 week/s test set an unweighted mean of the meter's readings against the water clock over 4 s, and was off by half in the suite: 925 against 602 s/s, with the meter's windows of differing length. Now each of the meter's windows is set against the water clock that the check samples itself every 100 ms over the same window (within 25 %). Alone: 3 windows, within 4.9 % and 6.8 %.
 - **Revisit:** `SUB_RELAX_DAYS`, `startSteady` in `model/subsurface.js`; `loadSpun`, `spunKey`, `SPUN_KEY_PREFIXES` in `main.js`; `setBucket` in `model/ecology.js`; `dev/analysis/spin-scenes.mjs`; `scenes/*/spun-*.bin.z`; branch proto/item13-base-flow; open items 13, 37, 38, 39.
+
+### 108. The stream card's words below normal follow the ratio (amends decision 102)
+- On the spun-up Doyles start the main stem runs at 0.11 of R a, and "less than half of normal" understated that (Claude (hub)). Below half of normal the card now says:
+  - under 0.05: "less than a twentieth of normal";
+  - up to 0.15: "about a tenth of normal";
+  - up to 0.25: "about a fifth of normal";
+  - up to 0.4: "about a third of normal";
+  - up to 0.5: "less than half of normal".
+- The bands are chosen (`CARD_LOW_BANDS` in `main.js`), and the words passed Claude (hub)'s prose check. From half of normal up nothing changes.
+- **Check:** 86 reads the card's words at eight ratios from 0.03 to 150 times normal.
