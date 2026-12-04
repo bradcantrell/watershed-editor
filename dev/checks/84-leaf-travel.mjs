@@ -105,6 +105,9 @@ export async function run(page) {
       ...[1, 2, 3, 4].map((s) => [`grown-${s}`, { kind: 'grown', seed: s }])];
     for (const [name, opts] of lands) {
       await w.newLandscape(opts);
+      // The water run past the leaf's not-yet-known time (a spun-up start's water is put down at rest).
+      const { LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js'), q = w.renderer.backend.device.queue;
+      for (let s = 0; s < LEAF_KNOWN_AFTER_S / w.water.dt; s += 200) { w.water.step(200); await q.onSubmittedWorkDone(); }
       const L = w.terrain.extent, r = rng(7), count = {}; let worst = 0, ms = 0;
       for (let k = 0; k < n; k++) {
         const t0 = performance.now();

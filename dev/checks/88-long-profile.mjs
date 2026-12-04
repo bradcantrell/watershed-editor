@@ -70,6 +70,8 @@ export async function run(page) {
     try {
       w.setRain(false); await w.fillStreams();
     } finally { w.pause(); }
+    // The water run past the leaf's not-yet-known time (a spun-up start's water is put down at rest).
+    { const q = w.renderer.backend.device.queue; for (let s = 0; s < L.LEAF_KNOWN_AFTER_S / w.water.dt; s += 200) { w.water.step(200); await q.onSubmittedWorkDone(); } }
     const T = w.terrain, N = T.size, dx = T.cellSize, nm = w.names, id = nm.table.indexOf('Doyles River') + 1;
     const ground = await T.readGround(), { area } = L.drainageArea(L.filledGround(ground, N, T.openEdges), N, dx);
     let best = -1; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && (best < 0 || area[k] > area[best])) best = k;

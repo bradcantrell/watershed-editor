@@ -29,7 +29,8 @@
 //   "warm": { "frames": 240, "stepsPerFrame": 256, "yearsPerFrame": 1000 },   // run before frame 0, not saved
 //   "season": 196 | [{ "frame": 0, "day": 196 }, { "frame": 119, "day": 300 }],   // day of the year (keys eased)
 //   "view": "3d" | "map", "overlay": "water", "exaggeration": 1.5, "trees": true,
-//                                            // overlays: water depth speed cutfill soil suits moisture heat landuse under beavers ponds
+//                                            // overlays: water depth speed cutfill soil suits moisture heat landuse under beavers ponds edgetime order channels
+//   "readingEvery": 30,                      // frames between workings-out of the time to the edge, the stream order and the map's streams (the page's loop does it there); default 30
 //   "lodges": false,                         // no lodge domes drawn (default true); dams are ground and still show
 //   "contours": true | 20,                   // contour lines: the page's interval for the relief, or every this many m
 //   "rain": { "on": true, "mmPerH": 40 },
@@ -193,7 +194,7 @@ async function renderShot({ spec, only }) {
   const { pickDown } = await import('/dev/lib/helpers.js');
   const { drawMapFurniture } = await import('/view/mapFurniture.js');
   const { clockDate } = await import('/interface/clock.js');
-  const { tripTime } = await import('/model/leaf.js');
+  const { tripTime, LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js');
   const { Vector3 } = await import('three');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
   const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
@@ -223,6 +224,10 @@ async function renderShot({ spec, only }) {
   if (spec.rain) setRain(spec.rain);
   for (const s of spec.springs ?? []) await spring(s);
   if (spec.longTerm) w.setGroundMode('longterm');
+  // A spun-up start's water is put down at rest: run it past the leaf's not-yet-known time, so a
+  // leaf, card or time to the edge at frame 0 reads the water's own flow (logged in the setup).
+  let settle = 0;
+  while (w.water.sinceDepthSet < LEAF_KNOWN_AFTER_S) { w.water.step(200); settle += 200 * w.water.dt; await q.onSubmittedWorkDone(); }
 
   function setRain(r) {
     if (r.mmPerH !== undefined) { w.water.setRain({ mmPerH: r.mmPerH }); w.water.settings.rainMmPerH = r.mmPerH; }
@@ -362,6 +367,21 @@ async function renderShot({ spec, only }) {
     cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
   }
   let leafAnim = null, card = null, profile = null;
+  view.setLeafLineScale(W / 1600);   // the leaf's line as wide as on a 1600-pixel-wide screen
+  // The reading overlays (the time to the edge, the stream order, streams on the map) are worked out
+  // by the page's loop, which is paused here: so they are worked out here, before the first frame
+  // that draws one and every readingEvery frames after (the water moves under them).
+  let readingAt = null, readingFor = null;
+  async function freshReading(frame) {
+    const ov = view.overlayName, times = ov === 'edgetime', net = ov === 'order' || (state.streams && view.mode === 'plan');
+    if (!times && !net) return;
+    if (times && w.water.sinceDepthSet < LEAF_KNOWN_AFTER_S) return;   // the water just put down is at rest: its times are not known yet
+    const kind = times ? 'times' : 'network';
+    if (readingFor === kind && readingAt !== null && frame - readingAt < (spec.readingEvery ?? 30)) return;
+    const r = await w.updateReading({ times });
+    if (!r) fail(`the ${times ? 'time to the edge' : 'stream network'} could not be worked out at frame ${frame}`);
+    readingAt = frame; readingFor = kind;
+  }
   // Where each anchor falls on the output (pixels from the top left), or null behind the camera.
   function anchorsAt() {
     const out = {};
@@ -427,11 +447,12 @@ async function renderShot({ spec, only }) {
     await advance(inWarm ? (warm.stepsPerFrame ?? spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME) : (spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME),
       inWarm ? (warm.yearsPerFrame ?? spec.longTerm?.yearsPerFrame ?? 0) : (spec.longTerm?.yearsPerFrame ?? 0));
     if (!inWarm && (!only || only.includes(f))) {
+      await freshReading(f);
       written.push(await writeFrame(f));
       log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: clockDate(state.clockStart, w.water.time).text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt() });
     }
   }
   const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions
   const end = { families: w.beaver.colonies.filter((c) => c.active).length, dams: w.beaver.dams.filter((d) => d.standing).length, pondCells: w.beaver.stats.pondCells, meadowCells: w.beaver.stats.meadowCells, lodges, lodgesDrawn: spec.lodges !== false };
-  return { written, notes, log, end, setup: { fill, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
+  return { written, notes, log, end, setup: { fill, settleS: settle, size: T().size, cellSize: T().cellSize, waterTime: w.water.time, groundYears: w.erosion.years, longTermYears: w.longTerm.years } };
 }

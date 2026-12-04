@@ -5,7 +5,7 @@
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
   PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, SphereGeometry, LinearSRGBColorSpace,
-  Line, LineBasicNodeMaterial,
+  Line2NodeMaterial, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Float32BufferAttribute,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -105,8 +105,28 @@ const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT
 // draws unconverted, decision 56).
 const displayColour = (hex) => new Color().setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255, LinearSRGBColorSpace);
 const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x66e0ff) });
-const LEAF_MATERIAL = new LineBasicNodeMaterial({ color: displayColour(0xffd166) });
-const LEAF_GHOST_MATERIAL = new LineBasicNodeMaterial({ color: displayColour(0xffd166), transparent: true, opacity: 0.35 });
+// The leaf's line, LEAF_LINE_PX wide on a screen 1600 px wide (a plain line is 1 px at any size,
+// which is lost at 4K): three.js's wide line, a quad a segment set out across the line on screen.
+const LEAF_LINE_PX = 3;                  // px; chosen
+const LEAF_MATERIAL = new Line2NodeMaterial({ color: displayColour(0xffd166), linewidth: LEAF_LINE_PX });
+const LEAF_GHOST_MATERIAL = new Line2NodeMaterial({ color: displayColour(0xffd166), linewidth: LEAF_LINE_PX, transparent: true, opacity: 0.35 });
+const SEG_POSITION = [-1, 2, 0, 1, 2, 0, -1, 1, 0, 1, 1, 0, -1, 0, 0, 1, 0, 0, -1, -1, 0, 1, -1, 0];   // as three.js's LineSegmentsGeometry
+const SEG_UV = [-1, 2, 1, 2, -1, 1, 1, 1, -1, -1, 1, -1, -1, -2, 1, -2];
+const SEG_INDEX = [0, 2, 1, 2, 3, 1, 2, 4, 3, 4, 5, 3, 4, 6, 5, 6, 7, 5];
+// A wide line through n points: n - 1 segments, each an instance with its two ends.
+function wideLine(n, material) {
+  const g = new InstancedBufferGeometry();
+  g.setIndex(SEG_INDEX);
+  g.setAttribute('position', new Float32BufferAttribute(SEG_POSITION, 3));
+  g.setAttribute('uv', new Float32BufferAttribute(SEG_UV, 2));
+  const ends = new InstancedInterleavedBuffer(new Float32Array(6 * Math.max(1, n - 1)), 6, 1);
+  g.setAttribute('instanceStart', new InterleavedBufferAttribute(ends, 3, 0));
+  g.setAttribute('instanceEnd', new InterleavedBufferAttribute(ends, 3, 3));
+  g.instanceCount = Math.max(0, n - 1);
+  g.userData.ends = ends;
+  const m = new Mesh(g, material); m.frustumCulled = false;
+  return m;
+}
 const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
 const LODGE_GEOMETRY = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);   // a dome, scaled to LODGE_RADIUS_M and LODGE_HEIGHT_M
 const LODGE_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x6b4a2b) });
@@ -311,7 +331,8 @@ export class TerrainView {
     this.leafLine = this.leafGhost = this.leafMarker = null;
     this._leaf = path ? { path, ghost } : null;
     if (!path) return;
-    const line = (pts, mat) => { const g = new BufferGeometry(); g.setAttribute('position', new BufferAttribute(new Float32Array(3 * pts.length), 3)); const l = new Line(g, mat); l.frustumCulled = false; return l; };
+    const line = (pts, mat) => wideLine(pts.length, mat);
+    this.setLeafLineScale(this.leafLineScale ?? this.renderer.getPixelRatio?.() ?? 1);
     this.leafLine = line(path, LEAF_MATERIAL); this.scene.add(this.leafLine);
     if (ghost) { this.leafGhost = line(ghost, LEAF_GHOST_MATERIAL); this.scene.add(this.leafGhost); }
     this.leafMarker = new Mesh(LEAF_MARKER_GEOMETRY, LEAF_MARKER_MATERIAL); this.scene.add(this.leafMarker);
@@ -321,11 +342,17 @@ export class TerrainView {
     this._placeLeaf();
     this.setLeafProgress(0);
   }
+  // The leaf's line width: LEAF_LINE_PX times this, in the drawing's pixels (the page: its pixel
+  // ratio; a still: its width over 1600, as the map's furniture).
+  setLeafLineScale(k) {
+    this.leafLineScale = k > 0 ? k : 1;
+    LEAF_MATERIAL.linewidth = LEAF_LINE_PX * this.leafLineScale; LEAF_GHOST_MATERIAL.linewidth = LEAF_LINE_PX * this.leafLineScale;
+  }
   setLeafProgress(f) {
     if (!this._leaf) return;
     const { path, along } = this._leaf, total = along[along.length - 1], want = f * total;
     let k = 1; while (k < path.length - 1 && along[k] < want) k++;
-    this.leafLine.geometry.setDrawRange(0, f >= 1 ? path.length : k);
+    this.leafLine.geometry.instanceCount = (f >= 1 ? path.length : k) - 1;
     const a = path[k - 1], b = path[Math.min(k, path.length - 1)], seg = along[Math.min(k, path.length - 1)] - along[k - 1], u = seg > 0 ? Math.min(1, Math.max(0, (want - along[k - 1]) / seg)) : 1;
     const e = this.exaggeration.value, r = (this._extent ?? 10000) * LEAF_MARKER_SHARE;
     this.leafMarker.scale.setScalar(r);
@@ -334,7 +361,12 @@ export class TerrainView {
   _placeLeaf() {
     if (!this._leaf) return;
     const e = this.exaggeration.value;
-    const fill = (l, pts) => { if (!l) return; const a = l.geometry.attributes.position; for (let k = 0; k < pts.length; k++) a.setXYZ(k, pts[k].x, (pts[k].y + LEAF_LIFT_M) * e, pts[k].z); a.needsUpdate = true; };
+    const fill = (l, pts) => {
+      if (!l) return;
+      const ends = l.geometry.userData.ends, a = ends.array;
+      for (let k = 0; k + 1 < pts.length; k++) for (let h = 0; h < 2; h++) { const p = pts[k + h], o = 6 * k + 3 * h; a[o] = p.x; a[o + 1] = (p.y + LEAF_LIFT_M) * e; a[o + 2] = p.z; }
+      ends.needsUpdate = true;
+    };
     fill(this.leafLine, this._leaf.path); fill(this.leafGhost, this._leaf.ghost);
   }
   _placeLodges() { const e = this.exaggeration.value; for (const m of this.lodgeGroup?.children ?? []) { const l = m.userData.lodge; m.position.set(l.x, l.y * e, l.z); m.scale.y = LODGE_HEIGHT_M * e; } }
@@ -694,9 +726,13 @@ export class TerrainView {
     if (k === 12) return { title: 'time to the edge', entries: [...TIME_LEGEND.map(([name, s]) => ({ name, rgb: rampRgb(Math.log10(s / TIME_RAMP_S[0]) / Math.log10(TIME_RAMP_S[1] / TIME_RAMP_S[0])) })), { name: 'no way out', rgb: NO_WAY_OUT }] };
     if (k === 14) return { title: 'stream channels', entries: [{ name: 'a narrow channel', rgb: CHANNEL_NARROW }, { name: 'a channel as wide as the cell', rgb: CHANNEL_FULL }] };
     if (k === 13) return { title: 'stream order', entries: ORDER_COLOURS.map((rgb, q) => ({ name: ORDER_NAMES[q], rgb })) };
+    if (k === 1) return { title: 'water depth', entries: [['1 mm', 1e-3], ['1 cm', 1e-2], ['10 cm', 0.1], ['1 m', 1], ['10 m or more', 10]].map(([name, d]) => ({ name, rgb: rampRgb((Math.log10(d) - DEPTH_RAMP_LOG10[0]) / (DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0])) })) };
+    if (k === 2) return { title: 'water speed', entries: [['still', 0], ['1 m/s', 1], ['2 m/s', 2], ['3 m/s or faster', 3]].map(([name, v]) => ({ name, rgb: rampRgb(v / SPEED_RAMP_MAX_M_PER_S) })) };
     if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
-    if (this.plantsOn.value < 0.5 || k > 2) return null;
-    return { title: 'plant cover', entries: legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS) };
+    // Streams by their flow on the map (with the water look, cut and fill or soil): their two ends.
+    const streams = this.streamsShown.value > 0.5 && (k === 0 || k === 3 || k === 4) ? [{ name: 'a small stream', rgb: STREAM_LOW }, { name: 'the largest flow on the map', rgb: STREAM_HIGH }] : [];
+    if (this.plantsOn.value < 0.5 || k > 2) return streams.length ? { title: 'streams', entries: streams } : null;
+    return { title: 'plant cover', entries: [...legendEntries(this.day.value, MAP_PAPER, MAP_PAPER_MIX_PLANTS), ...streams] };
   }
   setDayOfYear(d) { this.day.value = ((d % 365) + 365) % 365; }
   render() {

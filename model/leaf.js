@@ -26,9 +26,20 @@
 //   the channels it ends the trip: the water stays there until the hollow fills (Claude (hub),
 //   decision 101: erosion's cell-scale lumps make shallow hollows in channels the spin-up has not yet
 //   filled, and on a channel these fill and spill).
+// - In the channel inside the cell (model/channel.js, decisions 112-114; part 4): on a channel cell
+//   of the water's own field (g.chan) with water moving, one cell along the channel's direction at
+//   the cell's own speed, not the bilinear velocity, which drifts off a channel one cell wide into
+//   the dry cells beside it. The cell's speed is its flow over its water's cross-section, which is
+//   the channel's below bankfull (its depth h = d dx / w over its width w) and the channel's and
+//   the floodplain's together above. A channel cell is a pond only when its channel's depth, h, is
+//   over LEAF_POND_M and its water still.
+// - Just after the water's depth was set (a spun-up start, a saved file; g.velKnown false), the
+//   water is at rest until it has run LEAF_KNOWN_AFTER_S: the walk does not start (end 'unknown'),
+//   so still water just put down is not read as ponds with no way out.
 // TR-55: Urban Hydrology for Small Watersheds, Technical Release 55, 2nd ed., June 1986, chapter 3
 // (pp. 3-1 to 3-4) and Appendix F (p. F-1).
 import { fillDepressions } from './fill.js';
+import { PIPES } from './pipes.js';
 import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR } from './constants.js';
 
 export const FT = 0.3048;                       // m per foot
@@ -58,6 +69,8 @@ export const LEAF_HOLLOW_M = 0.01;        // m; a dry cell filled more than this
 export const LEAF_MIN_SLOPE = 0.001;      // m/m; dry steps on flatter ground use this (TR-55 gives no lower bound; filled flats are tilted by float32's smallest steps); chosen
 export const LEAF_MAX_STEPS = 200000;     // steps at most; chosen (a 2048 map's longest path is about 6,000 cells)
 export const LEAF_POND_MAX_CELLS = 4e6;   // cells a pond's flood fill may visit; chosen (a whole 2048 map)
+export const LEAF_KNOWN_AFTER_S = 600;     // s of water after the depth was set before its velocities are the water's own; chosen (2026-12-04, Doyles River's spun-up start at 1024: the main stem's card at 60 s still read no way out, at 600 s it reached the edge in 15 h 43 min)
+export const LEAF_LOOP_VISITS = 6;        // steps the walk may take from one cell before it is caught in a loop (an eddy in a flood, a backwater against a dam, water carrying it back up to where the ground took it down): from then on that cell's way on is down the filled ground, which never comes back; chosen (half-cell steps along the water take 2 or 3 from a cell)
 export const LEAF_NO_OUTFLOW_M3_PER_S = 1e-6;   // m^3/s; a pond with less outflow keeps the leaf; chosen
 
 // Manning's n for sheet flow at cell k (TR-55 Table 3-1) from what grows there: coverA the plant
@@ -141,8 +154,10 @@ export function drainageArea(filled, N, dx) {
 // pairs, m/s), open: { north, south, west, east }, sheetN(k) -> Manning's n at cell k, paved(k) -> bool }.
 // start: [x, z] in metres. Returns { points: [[x, z, t]], seconds, metres, end, parts }, end one of
 // 'edge' (left the map), 'pond' (a pond with no way out), 'hollow' (a dry hollow off the channels),
-// 'cap' (too long). g.hollows (dryHollows(g)) is worked out if not given.
+// 'cap' (too long), 'unknown' (g.velKnown false). g.hollows (dryHollows(g)) is worked out if not
+// given. g.chan (optional): the channel field, as Channel.readField gives it.
 export function walkLeaf(g, start) {
+  if (g.velKnown === false) return { points: [[start[0], start[1], 0]], seconds: 0, metres: 0, end: 'unknown', parts: { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0 } };
   const H = g.hollows ?? dryHollows(g), waited = new Uint8Array(H.list.length);
   const { N, dx } = g, L = N * dx;
   const cellOf = (x, z) => [Math.min(N - 1, Math.max(0, Math.floor(x / dx))), Math.min(N - 1, Math.max(0, Math.floor(z / dx)))];
@@ -160,33 +175,61 @@ export function walkLeaf(g, start) {
     return [vx, vz];
   };
   const speedAt = (k) => Math.hypot(g.vel[2 * k], g.vel[2 * k + 1]);
-  const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2;
+  const ch = g.chan, inChan = (k) => !!ch && ch.on[k] > 0 && ch.width[k] > 0;
+  const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2 || inChan(k);
+  // The water's depth where it stands: in a channel cell, the channel's (model/water.js, A10, A13).
+  const standing = (k) => {
+    if (!inChan(k)) return g.depth[k];
+    const w = ch.width[k], hb = ch.bedDepth[k], d = g.depth[k], full = w * hb / dx;
+    return d <= full ? d * dx / w : hb + d - full;
+  };
   const wet = (k) => channel(k) && g.depth[k] > LEAF_WET_M && speedAt(k) > LEAF_STILL_M_PER_S;
-  const pondy = (k) => g.depth[k] > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
+  const pondy = (k) => standing(k) > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
 
   let [x, z] = start, t = 0, metres = 0, end = 'cap', sheetLeft = TR55_SHEET_MAX_FT * FT, sheet = null;
   const parts = { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0 };
   const points = [[x, z, 0]];
-  const seenPond = new Uint8Array(N * N);
+  const seenPond = new Uint8Array(N * N), visits = new Uint8Array(N * N), outletOf = new Map();
   for (let step = 0; step < LEAF_MAX_STEPS; step++) {
     if (offOpen(x, z)) { end = 'edge'; break; }
     const [i, j] = cellOf(x, z), k = idx(i, j);
-    if (wet(k)) {
+    // Caught in a loop: the water's own way is left for the filled ground's here (LEAF_LOOP_VISITS).
+    let stuck = visits[k] > LEAF_LOOP_VISITS;
+    if (visits[k] < 255) visits[k]++;
+    const [vx, vz] = wet(k) && !stuck ? velAt(x, z) : [0, 0], v = Math.hypot(vx, vz);
+    // Where the water's flows meet head on (a backwater against the current) the velocity between
+    // cells is nothing: down the filled ground from there too.
+    if (wet(k) && !stuck && !(v > 1e-6)) stuck = true;
+    if (wet(k) && !stuck && inChan(k)) {
+      // In the channel inside the cell: one cell along the channel, at the cell's own speed.
+      sheet = null; sheetLeft = 0;
+      const p = PIPES[ch.dir[k]], L = (p.ox && p.oy ? Math.SQRT2 : 1) * dx, dt = L / speedAt(k);
+      x = (i + p.ox + 0.5) * dx; z = (j + p.oy + 0.5) * dx; t += dt; metres += L; parts.water += dt;
+      points.push([x, z, t]);
+      continue;
+    }
+    if (wet(k) && !stuck) {
       // Carried by the water: half a cell along the live velocity.
       sheet = null; sheetLeft = 0;
-      const [vx, vz] = velAt(x, z), v = Math.hypot(vx, vz);
-      if (!(v > 1e-6)) { end = 'pond'; break; }
       const dt = 0.5 * dx / v;
       x += vx * dt; z += vz * dt; t += dt; metres += 0.5 * dx; parts.water += dt;
       points.push([x, z, t]);
       continue;
     }
-    if (pondy(k)) {
-      // A pond: its volume over its outflow, then on from the outlet.
-      if (seenPond[k]) { end = 'pond'; break; }
-      const p = pond(g, k, seenPond);
-      if (!(p.outflow > LEAF_NO_OUTFLOW_M3_PER_S) || p.outlet < 0) { end = 'pond'; break; }
-      const dt = p.volume / p.outflow;
+    if (pondy(k) && !stuck) {
+      // A pond: its volume over its outflow, then on from the outlet. Carried back into a pond it
+      // has crossed, the leaf goes on from the outlet again (its time there is counted once).
+      let dt = 0, outlet;
+      if (seenPond[k]) {
+        outlet = outletOf.get(k);
+        if (outlet === undefined) { end = 'pond'; break; }   // a pond with no way out
+      } else {
+        const p = pond(g, k, seenPond);
+        if (!(p.outflow > LEAF_NO_OUTFLOW_M3_PER_S) || p.outlet < 0) { end = 'pond'; break; }
+        for (const c of p.list) outletOf.set(c, p.outlet);
+        dt = p.volume / p.outflow; outlet = p.outlet;
+      }
+      const p = { outlet };
       const oi = p.outlet % N, oj = (p.outlet - oi) / N;
       const nx = (oi + 0.5) * dx, nz = (oj + 0.5) * dx;
       metres += Math.hypot(nx - x, nz - z); x = nx; z = nz; t += dt; parts.pond += dt;
@@ -224,7 +267,11 @@ export function walkLeaf(g, start) {
     const s = Math.max((g.ground[k] - g.ground[best]) / bestD, bestS, LEAF_MIN_SLOPE);
     let dt;
     if (channel(k)) sheetLeft = 0;   // sheet flow ends where the water reaches a channel
-    if (sheetLeft > 0) {
+    if (stuck && g.depth[k] > LEAF_WET_M) {
+      // Out of a loop through water: down the filled ground, at the water's speed here.
+      sheetLeft = 0; sheet = null;
+      dt = bestD / Math.max(speedAt(k), LEAF_STILL_M_PER_S); parts.water += dt;
+    } else if (sheetLeft > 0) {
       // Sheet flow: TR-55 eq. 3-3 over the stretch so far, its slope the stretch's mean.
       sheet ??= { L: 0, drop: 0, done: 0, n: g.sheetN(k) };
       const l = Math.min(bestD, sheetLeft);
@@ -388,8 +435,13 @@ function pond(g, k0, seen) {
 // its deepest cell, and the leaf's trip from it.
 export const CARD_SNAP_CELLS = 3;     // cells; a click this near a stream shows its card; chosen
 export const CARD_ACROSS_CELLS = 10;  // cells each side across the flow summed for the discharge; chosen
+// g.chan (optional, the channel field as Channel.readField gives it): the water's own channel cells. They count as
+// stream too, so a stream stays one while a flood lays sediment over its bed and the drainage on the
+// filled ground moves aside (the video stills, 2026-12-04: a card on Doyles River said there was no
+// stream there mid-flood). g.chanArea (optional, m^2 a cell): the drainage area the channel field is
+// scaled by (the long-term routing's), shown where the filled ground's is under the stream threshold.
 export function streamCard(g, k0, names = null) {
-  const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N, channel = (k) => g.area[k] >= LEAF_CHANNEL_M2;
+  const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N, channel = (k) => g.area[k] >= LEAF_CHANNEL_M2 || (g.chan ? g.chan.on[k] > 0 : false);
   let k = -1, bestD = Infinity;
   for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
     const i = i0 + di, j = j0 + dj;
@@ -398,12 +450,13 @@ export function streamCard(g, k0, names = null) {
     if (channel(m) && (d < bestD || (d === bestD && g.area[m] > g.area[k]))) { bestD = d; k = m; }
   }
   if (k < 0) return null;
+  const area = g.area[k] < LEAF_CHANNEL_M2 && g.chanArea ? Math.max(g.area[k], g.chanArea[k]) : g.area[k];
   // The name, or the first one downstream.
   let nameId = names ? names[k] : 0, tributary = false;
   if (names && !nameId) { for (let m = g.rec[k], s = 0; m >= 0 && s < N * N; m = g.rec[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
   const { discharge, speed } = flowAcross(g, k, CARD_SNAP_CELLS);
   const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
-  return { cell: k, area: g.area[k], order: g.order ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+  return { cell: k, area, order: g.order ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
 }
 
 // The flow across the stream at cell k: along the line across the flow through the deepest moving

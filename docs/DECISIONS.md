@@ -1829,3 +1829,31 @@ while building inside an approved step and reported afterwards.
   - Check 59 passed 3 runs in 3 (two alone and the suite): 57-58 frames/s at 2048.
 - `FULL_OK_MS` and `FULL_RESTORE_READOUTS` are gone.
 - **Revisit:** `governor`, `setClockSpeed` and the readout's work timing in `main.js`.
+
+### 116. The video stills' bugs, and the leaf and the card on the channel inside the cell (part 4's first piece)
+The video session's stills at 698c4b4 (2026-12-04), and the hub's list:
+- **(a) and (e): render_movie's reading overlays and the overview's streams.**
+  - render_movie pauses the page's loop, and that loop is what works out the time to the edge and the stream network. So the edgetime and order overlays never drew. The map's streams drew only cells off the network carrying over 0.05 m³/s, which is the few blue lines on the overview.
+  - render_movie now works them out itself, before the first frame that draws one and every `readingEvery` frames (30 by default).
+  - On the page, the map's streams now include the channel cells (model/channel.js), so they show before the order is worked out. The bottom of their scale is the smallest flow of a channel cell, `CHANNEL_Q x CHANNEL_OFF_SHARE` (3.4e-4 m³/s; was 1e-4).
+  - The map's legend now follows the overlay: "water depth" (1 mm to 10 m or more) and "water speed" (still to 3 m/s or faster) have their own. Streams on the map add "a small stream" and "the largest flow on the map", titled "streams" when plant cover is off.
+- **(b) The leaf's line** is three.js's wide line (`Line2NodeMaterial` on a hand-built segment geometry), `LEAF_LINE_PX` (3) wide on a screen 1600 px wide: the page's pixel ratio times that on the page, the still's width over 1600 in render_movie.
+- **(c) The leaf's walk ran away.** On a made-up flood (check 96), the old walk ended 'cap' after 1,333,270 m, as the stills' 1,333,110 m. The water carried the leaf back up into a still strip, and the ground took it down again.
+  - Now a cell the walk has left more than `LEAF_LOOP_VISITS` (6) times is left by the filled ground's way, which never comes back, at the water's speed there.
+  - Where the water's flows meet head on, the velocity is nothing: the filled ground's way from there too. It used to end 'pond'.
+  - Carried back into a pond it has crossed, the leaf goes on from its outlet again. It used to end 'pond'.
+- **(d) The card in a flood.** With no rule change, a card can only go off the streams if the ground changed. In a flood with erosion on, sediment can move the drainage on the filled ground aside. The water's own channel cells now count as stream on the card. Where the filled ground's drainage there is under the threshold, the card shows the area the channel field is scaled by (the long-term routing's).
+- **The leaf and the card on the channel inside the cell** (part 4's first piece, before the batch is pushed, the hub):
+  - On a channel cell with water moving, the leaf goes one cell along the channel's direction at the cell's own speed. That speed is the cell's flow over its water's cross-section. Below bankfull that is exactly the channel's, as d dx = w h. It used to follow the blended velocity, which drifts off a channel one cell wide into the dry cells beside it.
+  - A channel cell is a pond only when its channel's depth h, not the cell's mean, is over `LEAF_POND_M` and its water is still.
+  - The long profile's walk is given the same field, so it stays the leaf's.
+- **Not yet known.** A spun-up start's water is put down at rest. For `LEAF_KNOWN_AFTER_S` (600 s) of water after the depth is set (`Water.sinceDepthSet`), the leaf says "the water is only starting to move, so drop the leaf again in a moment". The card says "the water is only starting to move, so its time to the edge is not known yet". The time to the edge waits too.
+  - Measured on Doyles River's spun-up start at 1024: the main stem's card at 60 s still read "no way out", and at 600 s its water reached the edge in 15 h 43 min.
+  - render_movie runs the water past it before frame 0 (`settleS` in its setup). Checks 84 and 88 do too.
+- **(f) Doyles River's lower main stem** (26.3 km², at 1024, from the spun-up start). The card read at 600 s: "carrying 0.03 m³/s, about a fifth of normal, flowing 0.04 m/s where it is deepest, water from here reaches the edge in 15 h 43 min". At a day it read 0.03, a fifth. The stills had 0.01, a tenth.
+- **Check 96 (new, in Node):**
+  - a flooded valley with a swirl, and a chain of three ponds with backwaters: both reach the edge;
+  - the card on a channel cell whose drainage moved aside;
+  - a channel one cell wide followed cell by cell at the length over the speed, and a still channel as a pond by its channel's depth;
+  - 'unknown' just after the depth was set.
+- **Revisit:** `walkLeaf` and `streamCard` in `model/leaf.js`; `freshReading` in `dev/render_movie.mjs`; `mapLegend` and `wideLine` in `view/terrainView.js`. The time to the edge (`edgeTimes`) still follows the D8 receivers in channels, not the channel field.

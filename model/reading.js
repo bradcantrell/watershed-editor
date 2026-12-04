@@ -9,14 +9,15 @@
 // draw a few pixels wide), z the streams' flow (m^3/s; on the map widened by flow, below).
 //
 // The streams are the network above the stream threshold (the order's cells, from the routing on the
-// CPU) with whatever flows in them now, at least STREAM_FLOW_MIN_M3_PER_S, so they show at base flow
-// too, where the model's channels carry well under a litre a second a cell; and off the network, any
-// cell carrying more than STREAM_OFF_NETWORK_M3_PER_S, as runoff gathers in a storm.
-import { Fn, If, instancedArray, instanceIndex, uniform, int, float, vec4, max, clamp, log, select } from 'three/tsl';
+// CPU) and the channel cells (model/channel.js, on the GPU, so they show before the order is worked
+// out), with whatever flows in them now, at least STREAM_FLOW_MIN_M3_PER_S, so they show at base
+// flow too; and off them, any cell carrying more than STREAM_OFF_NETWORK_M3_PER_S, as runoff
+// gathers in a storm.
+import { Fn, If, instancedArray, instanceIndex, uniform, int, float, vec4, max, clamp, log, select, fract } from 'three/tsl';
 import * as C from './constants.js';
 
 export const READING_NO_WAY_OUT = 1e30;         // s, written where the water never reaches the edge
-export const STREAM_FLOW_MIN_M3_PER_S = 1e-4;    // m^3/s through a cell (depth x speed x cell width): the bottom of the streams' colours and widths; chosen (on Doyles River at base flow the channel cells' median is about 1e-4)
+export const STREAM_FLOW_MIN_M3_PER_S = C.CHANNEL_Q_M3_PER_S * C.CHANNEL_OFF_SHARE;   // m^3/s through a cell (depth x speed x cell width): the bottom of the streams' colours and widths, the smallest flow of a channel cell (3.4e-4)
 export const STREAM_FLOW_MAX_M3_PER_S = 20;      // m^3/s at which a stream draws at its widest and darkest; chosen
 export const STREAM_OFF_NETWORK_M3_PER_S = 0.05; // m^3/s; off the network, a cell carrying more is drawn as a stream; chosen (in a 30 mm/h storm on Doyles, 1 % of the hillside cells)
 export const STREAM_MAX_CELLS = 3;               // cells a stream may be widened by on each side (the kernel's window); chosen
@@ -35,13 +36,14 @@ export class Reading {
   _build() {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, idx = t._idx, u = this.u, D = this.data;
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, [C.WORKGROUP_SIZE]);
-    const depth = this.water.depth, vel = this.water.velocity, OD = this.ecology.overlayData;
+    const depth = this.water.depth, vel = this.water.velocity, OD = this.ecology.overlayData, CH = this.water.channel;
     this.k = {};
     // The flow through each cell, depth x speed x the cell's width (m^3/s), where it draws as a
     // stream: on the network (at least the bottom of the scale), or off it over STREAM_OFF_NETWORK.
     this.k.flow = perCell((i) => {
-      const d = D.element(i), q = max(depth.element(i), 0).mul(vel.element(i).xy.length()).mul(dx);
-      const z = select(d.y.greaterThan(0.5), max(q, STREAM_FLOW_MIN_M3_PER_S), select(q.greaterThan(STREAM_OFF_NETWORK_M3_PER_S), q, float(0)));
+      const d = D.element(i), q = max(depth.element(i), 0).mul(vel.element(i).xy.length()).mul(dx), c = CH.element(i).y;
+      const onNet = d.y.greaterThan(0.5).or(c.greaterThan(0.5).and(fract(c.mul(0.5)).greaterThan(0.25)));
+      const z = select(onNet, max(q, STREAM_FLOW_MIN_M3_PER_S), select(q.greaterThan(STREAM_OFF_NETWORK_M3_PER_S), q, float(0)));
       D.element(i).assign(vec4(d.x, d.y, z, d.w));
     });
     // A stream of flow q widens to widenMin + (widenMax - widenMin) x its share of the log range,

@@ -14,7 +14,7 @@ import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
-import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt } from './model/leaf.js';
+import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt, LEAF_KNOWN_AFTER_S } from './model/leaf.js';
 import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR, BEAVER_Q2_EQ, M2_PER_MI2, M3S_PER_CFS } from './model/constants.js';
 import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
@@ -106,6 +106,7 @@ const LEAF_EDGE = (t, d) => `the leaf reached the edge of the map after ${t}, ${
 const LEAF_POND = (t, d) => `the leaf came to rest in a pond with no way out after ${t}, ${d} downstream`;
 const LEAF_HOLLOW = (t, d) => `the leaf came to rest in a dry hollow after ${t}, ${d} downstream. Water stays here until the hollow fills`;
 const LEAF_CAP = (d) => `the leaf was still going after ${d}`;
+const LEAF_UNKNOWN = 'the water is only starting to move, so drop the leaf again in a moment';
 const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
 // Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
 // worked out off the page's thread (model/readingWorker.js) over one readback. The time to the edge
@@ -144,6 +145,7 @@ const CARD_SPEED = (v) => `flowing ${v} m/s where it is deepest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
 const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
 const CARD_NO_WAY = 'water from here has no way out';
+const CARD_UNKNOWN = 'the water is only starting to move, so its time to the edge is not known yet';
 const AGAINST = { low: (ratio) => CARD_LOW_BANDS.find(([b]) => ratio < b)[1], normal: 'about normal', times: (n) => `${n} times normal`, flood: (n) => `${n} times normal, a flood` };
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
 const TREES_COST_FRAMES = 10;            // frames drawn with and without trees to measure their cost; chosen
@@ -603,11 +605,12 @@ async function start() {
   // The stream card at (x, z) m (stage 4 part 3): null off the streams. One readback, then the worker.
   async function cardAt(x, z) {
     const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
-    const [ground, depth, vel, cov, use] = await guarded('card', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const [ground, depth, vel, cov, use, field, qa] = await guarded('card', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), longTerm.readDischarge()]));
+    const velKnown = water.sinceDepthSet >= LEAF_KNOWN_AFTER_S;
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx)));
     const names = state.names && state.names.grid.length === N * N ? state.names.grid : null;
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc }, [ground, depth, vel, cov.a, cov.w, use]);
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)) }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow]);
     if (gen !== state.reading.gen || !out.card) return null;
     const c = out.card;
     c.name = c.nameId ? state.names.table[c.nameId - 1] : null;
@@ -627,7 +630,7 @@ async function start() {
       dry ? CARD_DRY : CARD_FLOW(fix(c.discharge), against),
       ...(dry ? [] : [CARD_SPEED(c.speed.toFixed(2))]),
       CARD_ORDER(c.order),
-      c.trip.end === 'edge' ? CARD_EDGE(tripTime(c.trip.seconds)) : CARD_NO_WAY,
+      c.trip.end === 'edge' ? CARD_EDGE(tripTime(c.trip.seconds)) : c.trip.end === 'unknown' ? CARD_UNKNOWN : CARD_NO_WAY,
     ];
   }
   // Show it beside (px, py) on the screen, kept inside the view; stays until closed or replaced.
@@ -648,9 +651,10 @@ async function start() {
   // every cell. One readback, then the worker; drawn in the section panel while its card is open.
   async function profileAt(x, z) {
     const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
-    const [ground, change, depth, vel, cov, use] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const [ground, change, depth, vel, cov, use, chan] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField()]));
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc }, [ground, change, depth, vel, cov.a, cov.w, use]);
+    const velKnown = water.sinceDepthSet >= LEAF_KNOWN_AFTER_S;   // the leaf's walk as dropLeafAt's
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan, velKnown }, [ground, change, depth, vel, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow]);
     if (gen !== state.reading.gen) return null;
     return out.profile;
   }
@@ -1085,12 +1089,12 @@ async function start() {
   }
   async function dropLeafAt(x, z) {
     const N = terrain.size, dx = terrain.cellSize;
-    const [ground, depth, vel, cov, use] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse()]));
+    const [ground, depth, vel, cov, use, chan] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField()]));
     const open = terrain.openEdges;
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const sheetN = (k) => sheetNAt(cov.a, cov.w, use, lc, k), paved = (k) => pavedAt(lc, k);
     const filled = filledGround(ground, N, open), { area } = drainageArea(filled, N, dx);
-    const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved }, [x, z]);
+    const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved, chan, velKnown: water.sinceDepthSet >= LEAF_KNOWN_AFTER_S }, [x, z]);
     const at = (px, pz) => { const i = Math.min(N - 1, Math.max(0, Math.floor(px / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(pz / dx))), k = j * N + i; return ground[k] + Math.max(0, depth[k]); };
     const path = trip.points.map(([px, pz, t]) => ({ x: px, y: at(px, pz), z: pz, t }));
     // The last trip from (about) the same spot: kept as a ghost to compare.
@@ -1105,7 +1109,7 @@ async function start() {
     const L = state.leaf, tr = L.trip, km = tr.metres >= 1000 ? `${(tr.metres / 1000).toFixed(1)} km` : `${Math.round(tr.metres)} m`;
     const text = tr.end === 'edge' ? LEAF_EDGE(tripTime(tr.seconds), km)
       : tr.end === 'pond' ? LEAF_POND(tripTime(tr.seconds), km)
-      : tr.end === 'hollow' ? LEAF_HOLLOW(tripTime(tr.seconds), km) : LEAF_CAP(km);
+      : tr.end === 'hollow' ? LEAF_HOLLOW(tripTime(tr.seconds), km) : tr.end === 'unknown' ? LEAF_UNKNOWN : LEAF_CAP(km);
     const b = L.before, before = b && b.end === 'edge' && tr.end === 'edge' && Math.abs(b.seconds - tr.seconds) > 0.02 * tr.seconds ? LEAF_BEFORE(tripTime(b.seconds)) : '';
     showNotice(text + before, LEAF_NOTICE_MS);
     state.leafText = text + before;
@@ -1606,7 +1610,7 @@ async function start() {
         const wantTimes = view.overlayName === 'edgetime', wantNetwork = view.overlayName === 'order' || (state.streams && view.mode === 'plan');
         const groundChanged = R.edits !== state.groundEdits || R.open !== JSON.stringify(terrain.openEdges)
           || (awake && (erosionSettings.on || state.groundMode === 'longterm') && now - R.groundAt > READING_GROUND_REFRESH_MS);
-        const times = wantTimes && (R.force || ((awake || !reading.hasTimes) && now - R.at > READING_REFRESH_MS));
+        const times = wantTimes && water.sinceDepthSet >= LEAF_KNOWN_AFTER_S && (R.force || ((awake || !reading.hasTimes) && now - R.at > READING_REFRESH_MS));
         if (times || (wantNetwork && (!reading.hasOrder || groundChanged))) {
           R.at = now; R.busy = true; R.force = false;
           updateReading({ times }).catch(skipTimeout).catch((e) => console.error(`watershed: the time to the edge failed: ${e.message || e}`)).finally(() => { R.busy = false; R.at = performance.now(); });

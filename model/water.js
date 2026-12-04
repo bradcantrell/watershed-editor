@@ -385,7 +385,10 @@ export class Water {
     this.time += n * this.dt;
     this.coupled?.afterBatch?.(n * this.dt);
   }
-  reset() { this.renderer.compute([this.k.reset, this.k.resetTotals]); this.time = 0; this.cur = 0; }
+  reset() { this.renderer.compute([this.k.reset, this.k.resetTotals]); this.time = 0; this.cur = 0; this.depthSetAt = null; }
+  // Water seconds since the depth was set (a spun-up start, a saved file): until the water has run a
+  // while, its velocities are those of water just put down, at rest (Infinity if never set).
+  get sinceDepthSet() { return this.depthSetAt === null || this.depthSetAt === undefined ? Infinity : this.time - this.depthSetAt; }
   // Rain-paint step of dt seconds with the terrain's brush at its last pick (strength sets the rate).
   paintRain(dt) {
     const t = this.terrain;
@@ -436,6 +439,7 @@ export class Water {
   // The open-sky share of evaporation per cell (plants set it).
   async readEvaporationShare() { const s = await this._read(this.sources), out = new Float32Array(s.length / 4); for (let k = 0; k < out.length; k++) out[k] = s[4 * k + 2]; return out; }
   setDepth(array) {
+    this.depthSetAt = this.time;
     if (array.length !== this.terrain.cellCount) throw new Error('Water.setDepth: wrong length');
     const a = this.depth.value; a.array.set(array); a.needsUpdate = true;
     this.renderer.compute([this.k.touch, this.k.clearLo]);   // upload now (see Terrain.setHeights); a set depth has no compensation
