@@ -1693,3 +1693,26 @@ while building inside an approved step and reported afterwards.
   - at the spun-up start, no trees under more than the flood depth;
   - no drawn tree on a bed, in drawn stream water or in a pool.
 - **Revisit:** `coverCap`, `offChannels` and `keepOffChannels` in `model/ecology.js`; `TREE_STREAM_DEPTH_M` in `view/plants.js`.
+
+### 112. The channel inside the cell, part 1: the channel cells and their width (decision 110)
+- **The field (`model/channel.js`).** One vec4 a cell: the smoothed flow, whether it is a channel cell, the channel's width and its bankfull depth. It is updated after each step of the water under the ground (every `SUB_STEP_S` of water on the page), and it does not act on the water yet (parts 2-3).
+- **Channel cells by the water's own flow.**
+  - A cell's flow is the larger of what its eight pipes send out and what arrives through its neighbours' pipes.
+  - The flow is smoothed over `CHANNEL_HOLD_S` (1 day, chosen), so a storm of a few hours does not make a channel on a hillslope, and a channel keeps through a dry day.
+  - A cell becomes a channel cell at `CHANNEL_Q_M3_PER_S`, and stops being one below `CHANNEL_OFF_SHARE` (0.5, chosen) of it.
+- **Q_CHANNEL from a measurement (Brad's answer 2).**
+  - It is the base flow R a at the channel heads: `CHANNEL_HEAD_AREA_M2` × the steady start's recharge (180 mm/yr) = 6.8e-4 m³/s.
+  - The head area was measured from NHDPlus HR, as the largest D8 drainage area within 3 cells of each first-order line's first cell (probe, not tracked): the median of 141 heads on Doyles River is 0.118 km², and of 732 on NF Moormans, held out, 0.121 km². The own-cell medians are about 0.003 km² because the lines run beside the model's network, so the snap is needed.
+  - Decision 101's density match, 0.09 km², is near it.
+- **A new landscape.** The field is seeded from the steady start's base flow, R a from the long-term routing's drainage area. It then follows the water.
+- **The width.**
+  - The bankfull width, depth and discharge come from Lotspeich 2009's Piedmont curves (USGS SIR 2009-5206, Table 4), standing in for the Blue Ridge (Brad's answer 3).
+  - Below bankfull, w = W_bf (Q / Q_bf)^0.26 (Leopold and Maddock 1953), with Q the flow now, held between the channel's smallest flow and Q_bf, and at most the cell's width.
+  - The curves are fitted on 0.29-111 mi² and are extrapolated below that.
+- **The overlay.** 'channels', overlay 14, draws each channel cell by its channel's share of the cell's width. For now it is opened through the API only (`view.setOverlay('channels')`). Its legend passed Claude (hub)'s prose check.
+- **Check 92 (new).**
+  - The field's arithmetic with set flows: the flow out against the flow in, the smoothing over a step of known length, the width, the bankfull depth and the hysteresis both ways.
+  - The overlay against the field.
+  - Doyles River at 1024 against NHD: the seeded field has 25,420 channel cells against NHD's 21,515 line cells, finds 83.9 % of NHD's line cells within 3 cells (it must find 80 %, chosen), and its mean channel width is 7.4 % of the cell.
+  - After a day of water from the spun-up start there are 22,703 channel cells, finding 79.4 % of NHD's, and 89 % of the seeded cells are still channel cells. That is partly the one-day smoothing, while the base flow is still the film of open item 13.
+- **Revisit:** `CHANNEL_*` in `model/constants.js`; `model/channel.js`; the overlay in `view/terrainView.js`.

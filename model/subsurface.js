@@ -207,17 +207,18 @@ export class Subsurface {
     this.waiting = (this.waiting ?? 0) + seconds;
     if (this.waiting < C.SUB_STEP_S) return;
     if (spread && this.waiting <= this.maxStep) {
-      this.u.dt.value = this.waiting; this.time += this.waiting; this.waiting = 0;
+      this.u.dt.value = this.waiting; this.time += this.waiting; this._stepS = this.waiting; this.waiting = 0;
       this.renderer.compute(this.k.te); this.phase = 1;
       return;
     }
-    this.step(this.waiting); this.waiting = 0;
+    this._stepS = this.waiting; this.step(this.waiting); this.waiting = 0;
     this._finishStep();
   }
   _finishStep() {
     this.renderer.compute(this.k.toSurface);
     this.phase = 0; this.handed++;
     this.afterStep?.();   // the plants' effects on the water follow the new deficits (model/ecology.js)
+    this.channel?.afterLayerStep(this._stepS);   // the channel cells follow the water's flow (model/channel.js)
   }
   // TOPMODEL's steady state under a recharge rate R everywhere (Beven and Kirkby 1979): a cell's
   // flow is R a, so T0 exp(-d / m) tan(b) = R a and d = -m (ln(R / T0) + ln(a / tan b)), from the

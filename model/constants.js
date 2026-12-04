@@ -353,9 +353,17 @@ export const SUB_RELAX_DAYS = 30;                  // days of the layer's own st
 export const SUB_STEP_S = 60;                      // s of water time between the layer's steps on the page; chosen (it moves metres a day: at the default 4 s of water a frame, one step every 15 frames keeps its cost off most frames)
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)
 
-// Streams' bankfull channels (decision 111; the channel inside the cell, docs/PLAN-SUBGRID-CHANNEL.md).
+// Streams' channels: their bankfull size (decision 111: no plants on their beds) and the channel inside the cell
+// (open item 13; docs/PLAN-SUBGRID-CHANNEL.md; decisions 110, 112). Part 1: the field.
+// Lotspeich's units: width and depth in ft, discharge in ft^3/s, drainage area DA in mi^2.
 export const CHANNEL_HEAD_AREA_M2 = 1.2e5;          // m^2, the drainage area where streams begin: NHDPlus HR's channel heads on Doyles River, measured (the median of 141 first-order heads, as the largest drainage area within 3 cells of each line's first cell on the model's D8 network: 0.118 km^2; NF Moormans, held out, 732 heads, 0.121 km^2; probe of 2026-12-03, decision 111). Near decision 101's 0.09 km^2, the area that matches NHD's line density
+export const CHANNEL_Q_M3_PER_S = CHANNEL_HEAD_AREA_M2 * SUB_START_RECHARGE_MM_PER_YR * 1e-3 / SECONDS_PER_YEAR;   // m^3/s (6.8e-4), the smallest flow of a channel cell: the base flow R a at the channel heads, R the steady start's recharge (SUB_START_RECHARGE_MM_PER_YR, 180 mm/yr)
+export const CHANNEL_OFF_SHARE = 0.5;               // a channel cell stops being one when its smoothed flow falls below this share of CHANNEL_Q (hysteresis); chosen
+export const CHANNEL_HOLD_S = 86400;                // s, the time scale the flow is smoothed over before it is set against CHANNEL_Q: a storm of a few hours does not make a channel on a hillslope, and a channel keeps through a dry day; chosen
 export const CHANNEL_BF_WIDTH = [12.964, 0.4294];   // W_bf = a DA^b (ft, mi^2): Lotspeich 2009, USGS SIR 2009-5206, Table 4, p. 10, the Piedmont of Virginia (R^2 0.913, n 17, DA 0.29-111 mi^2; extrapolated below 0.29). Stands in for the Blue Ridge, which has no Virginia curve (decision 110)
+export const CHANNEL_BF_DEPTH = [0.892, 0.3721];    // D_bf = a DA^b (ft, mi^2): the same table (mean bankfull depth)
+export const CHANNEL_BF_Q = [43.895, 0.9472];       // Q_bf = a DA^b (ft^3/s, mi^2): the same table (R^2 0.949)
+export const CHANNEL_WIDTH_EXPONENT = 0.26;         // b in w = W_bf (Q / Q_bf)^b at a station: Leopold and Maddock 1953, USGS PP 252, p. 9 ("b = 0.26, f = 0.40, m = 0.34", averages "biased toward semiarid conditions")
 
 // Beavers (stage 3, docs/STAGE-3-PLAN-BEAVER.md; decision 87). Part 1: where a dam could be built.
 // Units for the USGS equations: Q in ft^3/s, drainage area DA in mi^2.

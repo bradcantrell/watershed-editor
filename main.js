@@ -7,6 +7,7 @@ import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
 import { LongTerm } from './model/longterm.js';
+import { Channel } from './model/channel.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
 import { Beaver } from './model/beaver.js';
@@ -245,7 +246,7 @@ async function start() {
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
-  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, reading = null, sidebar = null;
+  let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, reading = null, channel = null, sidebar = null;
   const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
@@ -342,6 +343,7 @@ async function start() {
       const brush = terrain?.brush;
       section?.dispose();
       reading?.dispose();
+      channel?.dispose();
       beaver?.dispose();
       ecology?.dispose();
       subsurface?.dispose();
@@ -355,13 +357,16 @@ async function start() {
       subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
+      channel = new Channel(renderer, terrain, water, longTerm);
+      subsurface.channel = channel;
       section = new Section(renderer, terrain, water);
       ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);
       section.attachEcology(ecology);
       beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
       beaver.setFloodsBreach(state.damStorms);
       reading = new Reading(renderer, terrain, water, ecology);
-      view.beaver = beaver; view.reading = reading;
+      channel.overlayTarget = ecology.overlayData;
+      view.beaver = beaver; view.reading = reading; view.channel = channel;
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
@@ -399,6 +404,7 @@ async function start() {
     ecology.reset();
     await ecology.refreshWetness();
     subsurface.startSteady(ecology.env);   // water under the ground at its steady state (decision 81)
+    channel.seed();   // the channel cells from the steady start's base flow (decision 112)
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
     state.names = loaded?.names ?? null;
@@ -1639,6 +1645,7 @@ async function start() {
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
     get beaver() { return beaver; },
+    get channel() { return channel; },
     get state() { return state; },
     get sidebar() { return sidebar; },
     pointer, newLandscape, setTool, setView, setBrush, setRain, setWaterRunning, setWalls, setGroundMode, setSeasonDay, frame, undo,

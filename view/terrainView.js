@@ -75,13 +75,14 @@ const POND_NEW = [0.55, 0.80, 0.95], POND_OLD = [0.05, 0.30, 0.70];
 const MEADOW_AGES = [[0.62, 0.80, 0.30], [0.80, 0.78, 0.30], [0.80, 0.62, 0.30], [0.62, 0.45, 0.28]];   // drained under 10, 10-30, 30-70, over 70 years ago
 const POND_OLD_YR = 10, MEADOW_AGE_YR = [10, 30, 70];   // years; the legend's breaks; chosen
 const LODGE_RADIUS_M = 3, LODGE_HEIGHT_M = 1.5;          // m; a lodge of sticks and mud; chosen
+const CHANNEL_NARROW = [0.55, 0.75, 0.95], CHANNEL_FULL = [0.05, 0.25, 0.60];   // channel cells, a narrow channel to one filling the cell (decision 112); chosen
 const SITE_LINE_PX = 3;                                  // px, the width streams draw at in the "beaver sites" overlay on the map (cells take their neighbours' value up to 3 cells out); chosen (Claude (hub))
 
 const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.32], developed: [0.62, 0.60, 0.60] };
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
-export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds', 'edgetime', 'order'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82); 12-13: reading the watershed (stage 4 part 2)
+export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds', 'edgetime', 'order', 'channels'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82); 12-13: reading the watershed (stage 4 part 2); 14: the channel cells (decision 112)
 // Reading the watershed (stage 4 part 2; model/reading.js). The time to the edge on a log scale from
 // TIME_RAMP_S[0] to [1], with thin lines at TIME_MARKS_S; streams by Strahler order; and on the map,
 // streams by their flow, STREAM_PX[0] to [1] px wide. All chosen.
@@ -502,8 +503,10 @@ export class TerrainView {
       let orderCol = v3(ORDER_COLOURS[ORDER_COLOURS.length - 1]);
       for (let q = ORDER_COLOURS.length - 1; q >= 1; q--) orderCol = select(ord.equal(q), v3(ORDER_COLOURS[q - 1]), orderCol);
       orderCol = select(ord.lessThan(0.5), paleGround, orderCol);
-      const plantOverlay = select(this.overlay.equal(12), timeCol, select(this.overlay.equal(13), orderCol,
-        select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, select(this.overlay.equal(10), siteCol, pondsCol))))))));
+      // The channel cells (x, the channel's share of the cell's width; 0 where there is none).
+      const channelCol = select(ov.x.greaterThan(0), mix(v3(CHANNEL_NARROW), v3(CHANNEL_FULL), smoothstep(0, 1, ov.x)), paleGround);
+      const plantOverlay = select(this.overlay.equal(14), channelCol, select(this.overlay.equal(12), timeCol, select(this.overlay.equal(13), orderCol,
+        select(this.overlay.equal(5), suitsCol, select(this.overlay.equal(6), moistCol, select(this.overlay.equal(7), heatCol, select(this.overlay.equal(8), landCol, select(this.overlay.equal(9), underCol, select(this.overlay.equal(10), siteCol, pondsCol)))))))));
       const surface = select(this.overlay.greaterThan(4), plantOverlay, select(this.overlay.equal(3), cutFill, select(this.overlay.equal(4), soilCol, onPaper)));
       // Cut/fill keeps its colours clean: a softer light on it.
       const lit = surface.mul(select(this.overlay.equal(3).or(this.overlay.greaterThan(4)), light.mul(0.55).add(0.45), light)).toVar();
@@ -689,6 +692,7 @@ export class TerrainView {
     if (k === 10) return { title: 'where beavers could build', entries: [{ name: 'a good place for a dam', rgb: SITE_GOOD }, { name: 'a poor place', rgb: SITE_POOR }, { name: 'too steep', rgb: SITE_STEEP }, { name: 'no trees close by', rgb: SITE_NO_FOOD }, { name: 'floods would wash it away', rgb: SITE_FLOODS }, { name: 'too much water to dam', rgb: SITE_LOW_FLOW }] };
     if (k === 11) return { title: 'beaver ponds and meadows', entries: [{ name: 'pond, new', rgb: POND_NEW }, { name: `pond, ${POND_OLD_YR} years or more`, rgb: POND_OLD }, { name: `meadow, drained under ${MEADOW_AGE_YR[0]} years ago`, rgb: MEADOW_AGES[0] }, { name: `meadow, ${MEADOW_AGE_YR[0]} to ${MEADOW_AGE_YR[1]} years`, rgb: MEADOW_AGES[1] }, { name: `meadow, ${MEADOW_AGE_YR[1]} to ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[2] }, { name: `meadow, over ${MEADOW_AGE_YR[2]} years`, rgb: MEADOW_AGES[3] }] };
     if (k === 12) return { title: 'time to the edge', entries: [...TIME_LEGEND.map(([name, s]) => ({ name, rgb: rampRgb(Math.log10(s / TIME_RAMP_S[0]) / Math.log10(TIME_RAMP_S[1] / TIME_RAMP_S[0])) })), { name: 'no way out', rgb: NO_WAY_OUT }] };
+    if (k === 14) return { title: 'stream channels', entries: [{ name: 'a narrow channel', rgb: CHANNEL_NARROW }, { name: 'a channel as wide as the cell', rgb: CHANNEL_FULL }] };
     if (k === 13) return { title: 'stream order', entries: ORDER_COLOURS.map((rgb, q) => ({ name: ORDER_NAMES[q], rgb })) };
     if (k === 8) return { title: 'land use', entries: [{ name: 'natural', rgb: LANDUSE_COLOURS.natural }, { name: 'kept as meadow', rgb: LANDUSE_COLOURS.managed }, { name: 'built on', rgb: LANDUSE_COLOURS.developed }] };
     if (this.plantsOn.value < 0.5 || k > 2) return null;
@@ -709,8 +713,9 @@ export class TerrainView {
     }
     const ov = this.overlay.value;
     if (ov > 4 && ov < 12 && this.ecology) this.ecology.updateOverlay();
+    if (ov === 14 && this.channel) this.channel.updateOverlay();
     // Reading the watershed: on the map, one-cell streams draw a few pixels wide (as the beaver sites).
-    if (this.reading && (ov >= 12 || (this.streamsShown.value > 0.5 && (ov === 0 || ov === 3 || ov === 4)))) {
+    if (this.reading && (ov === 12 || ov === 13 || (this.streamsShown.value > 0.5 && (ov === 0 || ov === 3 || ov === 4)))) {
       const w = this.renderer.domElement.getBoundingClientRect().width || 1, pxPerCell = this.terrain.cellSize / this.mapMetresPerPixel(w), plan = this.mode === 'plan';
       const cells = (px) => Math.min(STREAM_MAX_CELLS, Math.max(0, (px / pxPerCell - 1) / 2));
       if (ov === 12) this.reading.update('edgetime');
