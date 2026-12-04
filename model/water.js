@@ -40,7 +40,9 @@ export class Water {
     // What the cell gains and loses besides its flows, in one buffer (the depth kernel is at WebGPU's
     // 8 storage buffers): x the rain map, 0..1 where rain falls; y springs, m^3/s added; z the share of
     // open-water evaporation the water here feels, the open sky above it (1 without plants; plants
-    // set it, decision 81); w spare.
+    // set it, decision 81); w the soaking-in multiplier of a channel cell (its bed and, over bankfull,
+    // the floodplain beside it; model/channel.js, decision 114), -1 elsewhere, where the surface's
+    // own (surface.x) applies.
     this.sources = instancedArray(n, 'vec4');
     // The channel inside the cell (model/channel.js writes it; decisions 112, 113): x the smoothed
     // flow (m^3/s), y 2 x the channel's direction (its pipe) + 1 in a channel cell (0 out), z the
@@ -218,7 +220,7 @@ export class Water {
       const src = u.rain.mul(so.x).mul(dt).add(so.y.mul(dt / area)).toVar();
       const d2 = d1.add(src);
       const sf = SF.element(i).toVar();
-      const inf = min(d2, u.infiltration.mul(sf.x).mul(dt)).toVar();
+      const inf = min(d2, u.infiltration.mul(select(so.w.lessThan(0), sf.x, so.w)).mul(dt)).toVar();   // a channel cell's own multiplier (decision 114)
       const d3 = d2.sub(inf);
       const ev = min(d3, u.evaporation.mul(so.z).mul(dt)).toVar();
       const xd = lo0.add(flow.add(src).sub(inf).sub(ev)).toVar();
@@ -244,7 +246,7 @@ export class Water {
     this.k.resetTotals = perCell((i) => { this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });
     this.k.clearLo = perCell((i) => { V.element(i).w.assign(0); });
     this.k.touch = Fn(() => { this.sumDepth.element(0).assign(D.element(0)); })().compute(1);
-    this.k.initSources = perCell((i) => { this.sources.element(i).assign(vec4(1, 0, 1, 0)); });
+    this.k.initSources = perCell((i) => { this.sources.element(i).assign(vec4(1, 0, 1, -1)); });
     this._springStage = instancedArray(total, 'float');   // springs uploaded from the CPU, then copied into sources.y
     this.k.springFromStage = perCell((i) => { this.sources.element(i).y.assign(this._springStage.element(i)); });
     this.k.clearLedger = perCell((i) => { Lg.element(i).assign(vec4(0)); this.ledgerHi.element(i).assign(vec4(0)); this.ledgerLo.element(i).assign(vec4(0)); });

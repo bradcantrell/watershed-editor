@@ -23,15 +23,15 @@
 // in model/pipes.js) + 1 in a channel cell (+ 0 out), z the channel's width w (m), w its bankfull
 // depth (m).
 
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, exp, pow, floor, fract, clamp } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, exp, pow, floor, fract, clamp, smoothstep } from 'three/tsl';
 import * as C from './constants.js';
 import { PIPES, pipeInside } from './pipes.js';
 
 const FT_M = 0.3048, FT3_M3 = 0.3048 ** 3, MI2_M2 = 1609.344 ** 2;
 
 export class Channel {
-  constructor(renderer, terrain, water, longTerm) {
-    this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm;
+  constructor(renderer, terrain, water, longTerm, subsurface) {
+    this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm; this.subsurface = subsurface;
     this.field = water.channel;
     this.u = { dt: uniform(C.SUB_STEP_S) };
     this.time = 0;
@@ -43,6 +43,7 @@ export class Channel {
   _build() {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, W = this.water, lt = this.longTerm, FD = this.field, u = this.u;
     const wg = [C.WORKGROUP_SIZE], ground = t._ground, open = W.openU;
+    const DF = this.subsurface.deficit;
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
     const idx = (x, y) => y.mul(N).add(x);
     const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
@@ -96,7 +97,22 @@ export class Channel {
       });
       FD.element(i).assign(vec4(q, pack(dir, q.greaterThanEqual(Qc)), width(q, bf), bf.dbf));
     });
-    this.k.clear = perCell((i) => { FD.element(i).assign(vec4(0)); });
+    // Part 3, soaking in (decision 114): a channel cell's water soaks in through the channel's bed,
+    // over its wetted share w / dx of the cell, at the streambed's conductivity (CHANNEL_BED_K),
+    // closing as the ground beneath fills to the surface (as the forest floor's, decision 81: a
+    // gaining reach, where the water under the ground stands at the bed, takes almost nothing).
+    // Over bankfull the floodplain beside it soaks in too, at the ground's own rate. As a
+    // multiplier of the water's soaking-in rate, in sources.w (its depth kernel has no room for
+    // the field); -1 off the channels. The bed's wetted perimeter is taken as its width (the banks
+    // are left out). Run after each update of the field, so a flood's overbank soaking starts at the next.
+    this.k.soak = perCell((i) => {
+      const f = FD.element(i).toVar(), on = fract(f.y.mul(0.5)).greaterThan(0.25);
+      const share = min(f.z.div(dx), 1).toVar(), sat = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, DF.element(i).x);
+      const over = W.depth.element(i).greaterThan(share.mul(f.w.mul(float(1).sub(share))));   // over the channel's volume at bankfull (as model/water.js)
+      const mult = share.mul(sat).mul(C.CHANNEL_BED_K_M_PER_S / (C.INFILTRATION_DEFAULT_MM_PER_H * 1e-3 / 3600)).add(select(over, float(1).sub(share).mul(W.surface.element(i).x), float(0)));
+      W.sources.element(i).w.assign(select(on, mult, float(-1)));
+    });
+    this.k.clear = perCell((i) => { FD.element(i).assign(vec4(0)); W.sources.element(i).w.assign(-1); });
     // The map overlay (the plant overlay's buffer, as the reading overlays): x the channel's share of
     // the cell's width (0 where there is no channel), y the smoothed flow.
     this._overlayKernel = () => {
@@ -118,13 +134,14 @@ export class Channel {
   }
   damsChanged() { if (this.k.underDams && !this.frozen) this.renderer.compute(this.k.underDams); }
   // A new landscape: the field from the steady start's base flow (the long-term routing must be current).
-  seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams] : this.k.seed); this.time = 0; }
+  seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams, this.k.soak] : [this.k.seed, this.k.soak]); this.time = 0; }
   // After a step of the water under the ground, `seconds` of water long.
   afterLayerStep(seconds) {
-    if (!(seconds > 0) || this.frozen) return;
+    if (!(seconds > 0)) return;
+    if (this.frozen) { this.renderer.compute(this.k.soak); return; }   // a field set by hand still soaks in as it says
     this.u.dt.value = seconds;
     const k = this.water.cur ? this.k.updateB : this.k.updateA;
-    this.renderer.compute(this.k.underDams ? [k, this.k.underDams] : k);
+    this.renderer.compute(this.k.underDams ? [k, this.k.underDams, this.k.soak] : [k, this.k.soak]);
     this.time += seconds;
   }
   // No channels: the water flows as before the channel (checks of the bare physics).
@@ -143,7 +160,7 @@ export class Channel {
     const a = this.field.value.array, n = this.terrain.cellCount;
     for (let k = 0; k < n; k++) { a[4 * k] = flow?.[k] ?? 0; a[4 * k + 1] = 2 * (dir?.[k] ?? 0) + (on?.[k] ? 1 : 0); a[4 * k + 2] = width?.[k] ?? 0; a[4 * k + 3] = bankfullDepth?.[k] ?? 0; }
     this.field.value.needsUpdate = true;
-    this.renderer.compute(this.k.touch ??= Fn(() => { this.field.element(0).x.assign(this.field.element(0).x); })().compute(1));
+    this.renderer.compute([this.k.touch ??= Fn(() => { this.field.element(0).x.assign(this.field.element(0).x); })().compute(1), this.k.soak]);
   }
   dispose() { /* the field belongs to the water */ }
 }

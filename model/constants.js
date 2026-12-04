@@ -365,6 +365,7 @@ export const CHANNEL_BF_DEPTH = [0.892, 0.3721];    // D_bf = a DA^b (ft, mi^2):
 export const CHANNEL_BF_Q = [43.895, 0.9472];       // Q_bf = a DA^b (ft^3/s, mi^2): the same table (R^2 0.949)
 export const CHANNEL_WIDTH_EXPONENT = 0.26;         // b in w = W_bf (Q / Q_bf)^b at a station: Leopold and Maddock 1953, USGS PP 252, p. 9 ("b = 0.26, f = 0.40, m = 0.34", averages "biased toward semiarid conditions")
 export const CHANNEL_N_S_PER_M_1_3 = MANNING_N_S_PER_M_1_3;   // s/m^(1/3), Manning's n in the channel inside the cell (part 2, decision 113): Chow's main channel, 0.035, as the water's deeper flow; the top of Lotspeich 2009's bankfull slope-area roughness on the Piedmont, 0.012-0.034, mostly 0.030-0.033 (USGS SIR 2009-5206, Table 3, p. 8)
+export const CHANNEL_BED_K_M_PER_S = 1e-7;          // m/s, the streambed's hydraulic conductivity, through which a channel's water soaks in (part 3, decision 114). Unsourced (Brad's answer 4, decision 110): the bottom of the band riverbed conductivities are "concentrated in", 1.0e-7 to 1.0e-3 m/s (Calver 2001, Ground Water 39(4) 546-553, abstract only; the full text is on Brad's fetch list, open item 38), and the best value of decision 107's sweep; to be replaced when Calver is read
 
 // Beavers (stage 3, docs/STAGE-3-PLAN-BEAVER.md; decision 87). Part 1: where a dam could be built.
 // Units for the USGS equations: Q in ft^3/s, drainage area DA in mi^2.

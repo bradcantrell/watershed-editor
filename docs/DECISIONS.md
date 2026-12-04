@@ -1748,3 +1748,27 @@ while building inside an approved step and reported afterwards.
   - 59 failed by 0.1 ms in the suite and passed alone twice.
   - 87 failed at 1 week/s and at 1 day/s, for want of steps. It fails the same way on 698c4b4, before this part, so it is not this change (open item 40, the governor).
 - **Revisit:** the flux kernel in `model/water.js`; `model/channel.js`; `setDams` and `damsChanged`; open item 40.
+
+### 114. The channel inside the cell, part 3: soaking in through the bed (decision 110)
+- **The rule (`soak` in `model/channel.js`).**
+  - A channel cell's water soaks in through the channel's bed over its wetted share, w / dx of the cell, at `CHANNEL_BED_K_M_PER_S`. The value is 1e-7 m/s and unsourced (Brad's answer 4). It is the bottom of the band that riverbed conductivities are "concentrated in", 1.0e-7 to 1.0e-3 m/s (Calver 2001, abstract only; open item 38).
+  - The bed closes as the ground beneath fills to the surface, with the forest floor's smoothstep over `ECO_SATURATION_SMOOTH_M` (decision 81). A gaining reach, where the water under the ground stands at the bed, takes nothing.
+  - Over bankfull, the floodplain beside the channel soaks in at the ground's own rate over 1 - w / dx.
+  - The bed's wetted perimeter is taken as its width; the banks are left out.
+- **How it runs.** The water's depth kernel is at WebGPU's 8 storage buffers, so the rule is carried as a multiplier of the water's soaking-in rate in `sources.w`, with -1 off the channels, where the surface's own multiplier applies. It is worked out after each update of the field, so a flood's overbank soaking starts at the next update (`SUB_STEP_S` of water on the page).
+- **Check 94 (new)**, on check 93's trough:
+  - over a deep water table the channel cell soaks in 3.000e-8 m/s over the cell, which is K w / dx, and 1.6 % of what the ground would take;
+  - in a gaining reach it soaks in 0 exactly;
+  - over bankfull 1.352e-6 m/s, the bed plus the floodplain beside it;
+  - a cell with no channel keeps its own rate.
+- **Doyles River's base flow** (the main stem at 26.3 km², R a = 0.150 m³/s; probe `out/probe/stem.mjs`, not tracked):
+  - From the spun-up start, after 1, 2 and 3 days of water, 0.40, 0.30 and 0.24 R a. The plan's target, 0.5 R a after 3 days (Brad's answer 7), is not met. It was 0.0002 before the channel and 0.11 with decision 107's prototype.
+  - From the relaxed start it is 0.46, 0.41 and 0.37.
+  - Over day 3 from the relaxed start, in m³/s over the map (its R a 0.60): 0.24 seeped up on channel cells and 0.44 off them; 0.019 soaked back in on channel cells and 0.38 off them.
+  - Of the soaking off them, 0.16 is 5 or more cells from any channel, on cells under 0.01 km² of drainage: hillslope seepage going back into the ground, where the soil buckets take it and evapotranspire part of it (decision 107's loop, open item 37).
+  - Without rain the layer is also in recession, so the stem falls day by day.
+- **Regenerated:** the six spun-up states. At day 14 the water leaving Doyles River at 1024 is 0.132 m³/s; it was 0.101 after part 2 and 0.061 before the channel.
+- **The target, reported, not asserted** (the hub, for Brad's answer 7). The bed no longer leaks: on day 3 it takes back 0.019 m³/s over the map against 0.24 seeping up on channel cells. What is left is the hillslope loop above (open item 37) and the real recession of a layer with no rain. The 0.5 R a target is judged at part 5, against the gauges, not by a check now.
+- **Check 79** judged the gross rate seeping up after 10 s, at least 0.5 m³/s. That rate counts the hillslope loop too, and with the bed closed less water goes round it: 0.34 m³/s, while more water reached the streams and the map's edge. The check now judges the net, the water come up from the ground less the water soaked back in, over the first watch: 0.142 m³/s at 512, against a chosen 0.05. A page that rests before the ground's first hand-off has 0.
+- **Suite** (before check 79 changed): 92 passed, 2 failed, 1 inconclusive. 79 failed on the gross rate and passes alone on the net. 87 failed for want of steps (open item 40, the governor, fixed next).
+- **Revisit:** `soak` in `model/channel.js`; the depth kernel in `model/water.js`; `CHANNEL_BED_K_M_PER_S`; open items 37 and 38.

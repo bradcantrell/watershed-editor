@@ -357,7 +357,7 @@ async function start() {
       subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
-      channel = new Channel(renderer, terrain, water, longTerm);
+      channel = new Channel(renderer, terrain, water, longTerm, subsurface);
       subsurface.channel = channel;
       section = new Section(renderer, terrain, water);
       ecology = new Ecology(renderer, terrain, water, longTerm, subsurface);

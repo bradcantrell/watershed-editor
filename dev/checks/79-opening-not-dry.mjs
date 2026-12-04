@@ -6,7 +6,13 @@
 export const name = 'opening without rain: the ground fills the streams before any rest';
 
 const WATCH_MS = 10000;        // ms of watching; chosen
-const MIN_SEEPING = 0.5;       // m^3/s seeping up from the ground at the end; chosen (1.5 at 512 from the steady start)
+// Judged on the net: the water come up from the ground less the water soaked back in, over the map,
+// across the first watch. Until part 3 of the channel (decision 114) the check judged the gross
+// rate seeping up, at least 0.5 m^3/s. That counted the hillslope loop too (water that seeps up,
+// soaks back in a few cells on and seeps up again), and with the channel's bed closed less water
+// goes round it, so the gross rate fell (0.34) while more water reached the streams and the edge.
+// What fills the streams is the water that comes up and stays up.
+const MIN_NET_M3_PER_S = 0.05; // m^3/s net up from the ground across the first watch; chosen (0.142 at 512 after part 3; 0 if the page rests before the first hand-off)
 const SLOW_STEPS = 4;          // water steps a frame for the slow case (0.25 s of water each, a quarter of balanced's 16); chosen
 const SLOW_WATER_S = 1500;     // s of water time watched in the slow case: past the 880 s where the suite's run rested; chosen
 const SLOW_LIMIT_MS = 90000;   // ms allowed for it; chosen
@@ -30,10 +36,15 @@ export async function run(page) {
     }
     return page.evaluate(() => { const w = window.watershed, r = w.state.readout; return { t: w.water.time, stored: r?.stored, seeping: r?.seeping }; });
   };
+  const ledgers = () => page.evaluate(async () => { const w = window.watershed, [a, b] = await Promise.all([w.water.readout(), w.subsurface.readout()]); return { t: b.time, up: b.returned, down: a.infiltrated, start: b.start }; });
+  const L0 = await ledgers();
   const r = await watch('as opened', WATCH_MS);
-  if (!(r.seeping >= MIN_SEEPING)) throw new Error(`only ${r.seeping?.toFixed(2)} m3/s seeping up from the ground after ${WATCH_MS / 1000} s (at least ${MIN_SEEPING})`);
+  const L1 = await ledgers();
+  if (L1.start !== L0.start || !(L1.t > L0.t)) throw new Error(`the ground was reset or did not run during the watch (${L0.t} to ${L1.t} s): nothing judged`);
+  const net = (L1.up - L0.up - (L1.down - L0.down)) / (L1.t - L0.t);
+  if (!(net >= MIN_NET_M3_PER_S)) throw new Error(`only ${net.toFixed(3)} m3/s net up from the ground over ${(L1.t - L0.t).toFixed(0)} s of water (${((L1.up - L0.up) / (L1.t - L0.t)).toFixed(3)} up, ${((L1.down - L0.down) / (L1.t - L0.t)).toFixed(3)} soaked back in; at least ${MIN_NET_M3_PER_S})`);
   if (!(r.stored >= MIN_STORED_M3)) throw new Error(`only ${r.stored?.toFixed(0)} m3 on the land after ${WATCH_MS / 1000} s (at least ${MIN_STORED_M3})`);
-  const out = { after: `${WATCH_MS / 1000} s: ${r.t.toFixed(0)} s of water, ${r.seeping.toFixed(2)} m3/s seeping up, ${r.stored.toFixed(0)} m3 on the land, not resting` };
+  const out = { after: `${WATCH_MS / 1000} s: ${r.t.toFixed(0)} s of water, ${net.toFixed(3)} m3/s net up from the ground (${r.seeping?.toFixed(2)} seeping up gross), ${r.stored.toFixed(0)} m3 on the land, not resting` };
   // On to an hour of water time at the page's own steps: the stored water still rises as the streams
   // fill, but its trend lies near the receding threshold, and the rule judged readout by readout
   // rested here at 1,324 and 1,804 s in two runs (2026-12-03; the suite's run under a shared GPU at 880 s).
