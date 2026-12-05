@@ -20,7 +20,7 @@ export async function run(page) {
       const t = w.terrain, lt = w.longTerm, e = w.erosion, N = t.size, A = t.cellSize ** 2;
       W.quiet(water);
       t.setSoil(new Float32Array(N * N).fill(2));
-      lt.reset(); lt.setRouting(P.routing); lt.setStepYears(P.DT);
+      lt.reset(); lt.setRouting(P.routing); lt.setStepYears(P.DT); lt.setProduction(false);   // as the Landlab reference, which has no weatherer (decision 117)
       const t0 = performance.now();
       lt.step(1);
       await w.renderer.backend.device.queue.onSubmittedWorkDone();
@@ -40,6 +40,7 @@ export async function run(page) {
       }
       const u = new Uint8Array(lowering.buffer); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
       let qmax = 0; for (const v of q) qmax = Math.max(qmax, v);
+      lt.setProduction(true);
       W.restore(w);
       await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
       return { years: lt.years, rate: -low / (N * N) / P.YEARS, balance: (bal + out) / gross, nan, coldMs: cold, warmMsPerStep: warm, qmaxKm2: qmax / (C.ANNUAL_RAINFALL_DEFAULT_MM * 1e-3) / 1e6, low: btoa(s) };

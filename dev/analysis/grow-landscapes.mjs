@@ -69,6 +69,7 @@ export async function run(page) {
         // trunk cells became pits that kept a river's sediment and grew spikes (first single-outlet run).
         lt.fillSweeps = single ? 4 * size : undefined; lt.warmSweeps = single ? 2 * size : undefined;
         lt.reset(); lt.setStepYears(st.dt); lt.setUplift(P.uplift); lt.setErodibility({ kBr: P.kBr, kSed: P.kBr });
+        lt.setProduction?.(false);   // the shipped scenes were grown without soil production (decision 117); their soil is set from its steady state when loaded
         const chunk = 500, steps = Math.round(st.years / st.dt);
         let prev = null, done = 0, steady = false;
         for (let s = 0; s < steps && !steady; s += chunk) {
@@ -123,7 +124,7 @@ export async function run(page) {
         const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
         c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), 1280, 720), 0, 0);
         shots[`stage${si + 1}`] = c.toDataURL('image/png');
-        lt.reset(); lt.setUplift(0); lt.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); e.setCreepDiffusivity(C.CREEP_DIFFUSIVITY_M2_PER_YR);
+        lt.reset(); lt.setUplift(0); lt.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); e.setCreepDiffusivity(C.CREEP_DIFFUSIVITY_M2_PER_YR); lt.setProduction?.(true);
       }
       if (single) {
         // The rim settles to just above its inland neighbours: a ridge, not a wall.

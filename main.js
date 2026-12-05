@@ -315,14 +315,14 @@ async function start() {
   // Age generated hills with the long-term mode, erosion sped up, then bake the result into the heights.
   async function ageTerrain(years, speedup = C.GEN_AGE_SPEEDUP) {
     if (!(years > 0)) return;
-    longTerm.reset(); longTerm.setStepYears(C.GEN_AGE_STEP_YEARS);
+    longTerm.reset(); longTerm.setStepYears(C.GEN_AGE_STEP_YEARS); longTerm.setProduction(false);   // soil production at nature's rate does not belong with erosion sped up (decision 117); the hills age as before
     longTerm.setErodibility({ kBr: C.LT_K_BR * speedup, kSed: C.LT_K_SED * speedup });
     const steps = Math.ceil(years / C.GEN_AGE_STEP_YEARS);
     for (let s = 0; s < steps; s += 10) { longTerm.step(Math.min(10, steps - s)); await renderer.backend.device.queue.onSubmittedWorkDone(); }
     const g = await terrain.readGround();
     conditionDem(g, terrain.size, terrain.openEdges, { maxDepth: C.BREACH_MAX_DEPTH_M, maxLength: C.BREACH_MAX_LENGTH_CELLS });
     terrain.setHeights(g);
-    longTerm.reset(); longTerm.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); longTerm.setStepYears(C.LT_DT_YEARS);
+    longTerm.reset(); longTerm.setErodibility({ kBr: C.LT_K_BR, kSed: C.LT_K_SED }); longTerm.setStepYears(C.LT_DT_YEARS); longTerm.setProduction(true);
   }
 
   // kind: generated | flat | scene (a URL) | heights (from a saved file: { heights, size, cellSize }).

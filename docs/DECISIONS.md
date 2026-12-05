@@ -1857,3 +1857,38 @@ The video session's stills at 698c4b4 (2026-12-04), and the hub's list:
   - a channel one cell wide followed cell by cell at the length over the speed, and a still channel as a pond by its channel's depth;
   - 'unknown' just after the depth was set.
 - **Revisit:** `walkLeaf` and `streamCard` in `model/leaf.js`; `freshReading` in `dev/render_movie.mjs`; `mapLegend` and `wideLine` in `view/terrainView.js`. The time to the edge (`edgeTimes`) still follows the D8 receivers in channels, not the channel field.
+
+### 117. The long-term mode makes soil: rock weathers at Heimsath's rate before SPACE
+The video's T2 still at 74082dd (grown hills seed 2, the long-term mode) went from green to solid orange by about 120,000 years. The video session asked whether that was the plants dying out or bare soil showing.
+- **What it was.** The plants died out because the soil ran out. Probe (untracked): grown 2 at 1024 in the long-term mode, stepped as the page and render_movie step it (each step of `LT_DT_YEARS`, 200 yr: `longTerm.step`, the wetness index, `ecology.grow` over the same years). Means over the map:
+
+  | years | soil (m) | best suitability | tree cover | share of cells under 0.1 cover |
+  |---|---|---|---|---|
+  | 0 | 1.02 | 0.99 | 0.99 | 0.002 |
+  | 10,000 | 0.82 | 0.99 | 0.99 | 0.003 |
+  | 30,000 | 0.50 | 0.98 | 0.98 | 0.014 |
+  | 60,000 | 0.15 | 0.32 | 0.31 | 0.67 |
+  | 90,000 | 0.03 | 0.05 | 0.05 | 0.95 |
+  | 120,000 | 0.007 | 0.01 | 0.009 | 0.99 |
+
+  The wetness index and the wetland's suitability hardly moved. The plants follow their suitability, which falls with the soil's depth, so the orange was `BARE_EARTH` (rock-tinted on steep ground) under a cover that had died.
+- **Why.** The long-term mode never made soil. SPACE (Shobe, Tucker and Barnhart 2017) and creep carried it away at about the Blue Ridge's rate, and nothing weathered rock into more. Heimsath et al. 1997's production law was in the constants (`SOIL_PRODUCTION_MAX_M_PER_YR` 77 m/Myr, `SOIL_PRODUCTION_DEPTH_M` 0.5 m, decision 66), but it only set the grown hills' starting soil. Landlab pairs SPACE with a weatherer for this reason (`ExponentialWeatherer`, P = P0 exp(-H / H*)). Ours left it out. A model bug: in a Blue Ridge climate the hills keep about a metre of soil and their forest.
+- **Now** (`model/longterm.js`, `k.produce`, before SPACE in each sub-step):
+  - Rock weathers into soil at P = P0 exp(-H / h*), integrated exactly over the step: H' = H + h* ln(1 + P0 dt / h* exp(-H / h*)). Written that way, deep valley fill does not overflow float32's exp (a first form, ln(exp(H / h*) + P0 dt / h*), gave a NaN in check 27 where the fill passed about 44 m).
+  - The weathering is in place, with no change in the ground's height: the bedrock surface lowers by what the soil gains. The steady thickness h* ln(P0 / E) of decision 66 assumes the same.
+  - The solid that the new soil's pores stand for (porosity `LT_PHI` of it) leaves in solution, as in isovolumetric weathering. `longTerm.weathered` counts the rock weathered (m a cell), and check 27's balance has it as its own term: (1 - phi) soil change + bedrock change + phi x weathered = - out / area.
+  - Open-edge cells hold their height and soil, as in the commit.
+  - Storm mode is unchanged (production there would be decades of ground time).
+- **Generated and grown hills load as before.**
+  - Generated hills are aged with the long-term mode at sped-up erodibility (`ageTerrain`, main.js). Production at nature's rate does not belong with that, so it is off while they age (`longTerm.setProduction(false)`).
+  - The stored grown scenes (scenes/grown-1 to 4) are heights. Their soil is set from the steady state when loaded, and loading runs no long-term step, so they load the same. `dev/analysis/grow-landscapes.mjs` grows with production off, so a regrowth reproduces them.
+- **Measured** (check 98, the same run with production): mean soil 1.018, 0.828, 0.764, 0.739 and 0.727 m, and tree cover 0.991, 0.989, 0.989, 0.989 and 0.989 at 0, 30, 60, 90 and 120 kyr.
+  - The soil settles where production meets the loss. 0.73 m stands for E about 18 m/Myr by h* ln(P0 / E), a little above Duxbury et al. 2015's 3.0-16 m/Myr.
+  - It is 29 % under the 1.02 m that 10 m/Myr gives, inside the check's 30 %, and still falling by about 1 % in 30 kyr.
+- **What else moved.** Check 45 (decision 51's cover-dependent erodibility, Doyles from NLCD, 10,000 years) has the same weathering term. With the plants acting, the forest now lowers 13.6 cm (decision 51: 11.1) and the pasture 13.6 cm (12.4), so the pasture over the forest is 1.00 (1.12). Production keeps soil on the forest's slopes, and soil erodes faster than rock. Without the plants acting: 0.33. The check (the pasture loses more against the forest when the plants act) still passes. `dev/analysis/doyles-longterm.mjs`, the comparison with Landlab's SPACE reference (no weatherer), runs with production off.
+- **Checks:**
+  - 27 gains the weathering term and fails if no rock weathered. Over 10,000 yr on the generated hills: 6.0 million m³ weathered, residual -1.4e-6.
+  - New 98: grown 2 over 120,000 years of the long-term mode. The mean soil stays within 30 % of `SOIL_STEADY_THICKNESS_M` and the mean tree cover above 0.8 at every 30 kyr.
+- **Who:** Claude (hub) asked (the video session's question; build the fix, not a render switch); Claude (build).
+- **Revisit:** `k.produce` in `model/longterm.js`; the soil's settling near 0.73 m (the long-term erosion rate on grown 2 is above the 10 m/Myr the steady soil assumes).
+

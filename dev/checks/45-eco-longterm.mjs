@@ -24,13 +24,13 @@ export async function run(page) {
       lt.reset(); lt.setStepYears(P.DT); lt.setUplift(0);
       for (let s = 0; s < P.STEPS; s += 5) { lt.step(5); await w.renderer.backend.device.queue.onSubmittedWorkDone(); }
       e.creep(0, { flushAll: true });
-      const [z, soil, lg] = await Promise.all([t.readChange(), t.readSoil(), lt.readLedger()]);
+      const [z, soil, lg, wd] = await Promise.all([t.readChange(), t.readSoil(), lt.readLedger(), lt.readWeathered()]);   // wd: rock weathered into soil, its solid in pores leaving in solution (decision 117, as check 27)
       let bal = 0, gross = 0, out = 0, bad = 0, negSoil = 0, spike = 0;
       for (let k = 0; k < N * N; k++) {
         if (!Number.isFinite(z[k]) || !Number.isFinite(soil[k])) bad++;
         if (soil[k] < 0) negSoil++;
         const dT = soil[k] - soil0[k], dBr = z[k] - dT;
-        bal += (1 - C.LT_PHI) * dT + dBr; gross += Math.abs(z[k]); out += lg[k] / A;
+        bal += (1 - C.LT_PHI) * dT + dBr + C.LT_PHI * wd[k]; gross += Math.abs(z[k]); out += lg[k] / A;
         const x = k % N, y = (k - x) / N;
         if (x > 0 && y > 0 && x < N - 1 && y < N - 1) spike = Math.max(spike, Math.abs(z[k] - (z[k - 1] + z[k + 1] + z[k - N] + z[k + N]) / 4));
       }

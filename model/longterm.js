@@ -21,6 +21,14 @@
 //      so what leaves a cell is exactly what arrives downstream (sediment is conserved exactly);
 //      cells on an open edge hold their height (base level) and what reaches them leaves the map.
 //   5. hillslope creep (model/erosion.js) over the same years; optional uplift.
+// Before step 3, soil production (decision 117): rock weathers into soil at
+//   P = P0 exp(-H / h*)  (Heimsath et al. 1997, Nature 388; decision 66's constants),
+// as Landlab pairs SPACE with its ExponentialWeatherer. Over dt, exactly, H' = h* ln(exp(H / h*) +
+// P0 dt / h*) = H + h* ln(1 + P0 dt / h* exp(-H / h*)). In place and with no change in the ground's height (isovolumetric weathering: the
+// bedrock surface lowers by what the soil gains, and the solid the new soil's pores stand for, the
+// porosity phi of it, leaves in solution); `weathered` counts it. Without it, SPACE and creep carry
+// the soil away and nothing makes more: on grown hills seed 2 the mean soil fell from 1.02 m to
+// 0.007 m in 120,000 years and the plants, which need soil, with it (decision 117).
 // Ground years are years of average climate: discharge uses the annual rainfall.
 
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, pow, exp, log, sqrt } from 'three/tsl';
@@ -39,6 +47,8 @@ export class LongTerm {
     this.ledger = instancedArray(n, 'float');        // m^3 of sediment that reached each open-edge cell (left the map)
     this.kMult = instancedArray(n, 'float');         // loose-soil erodibility multiplier from the plant cover (1 without plants' effects; model/ecology.js writes it)
     this.fillA = instancedArray(n, 'float'); this.fillB = instancedArray(n, 'float');   // filled surface for routing (m), ping-pong
+    this.weathered = instancedArray(n, 'float');     // m of rock weathered into soil in place since the last reset (soil production)
+    this.producing = true;                           // soil production on (off while generated hills are aged with sped-up erosion, main.js)
     this.u = {
       runoff: uniform(C.ANNUAL_RAINFALL_DEFAULT_MM * 1e-3), dt: uniform(C.LT_DT_YEARS), uplift: uniform(C.LT_UPLIFT_M_PER_YR),
       p: uniform(C.LT_MFD_EXPONENT), d8: uniform(0), kBr: uniform(C.LT_K_BR), kSed: uniform(C.LT_K_SED),
@@ -196,6 +206,18 @@ export class LongTerm {
       });
     });
 
+    // Soil production before SPACE (see the header; decision 117). Open-edge cells hold their
+    // height and soil, as in the commit.
+    const P0 = C.SOIL_PRODUCTION_MAX_M_PER_YR, hStar = C.SOIL_PRODUCTION_DEPTH_M, WL = this.weathered;
+    this.k.produce = perCell((i, x, y) => {
+      If(onOpenEdge(x, y).not(), () => {
+        const H = T.element(i).toVar();
+        const Hn = H.add(log(exp(H.div(-hStar)).mul(u.dt.mul(P0 / hStar)).add(1)).mul(hStar)).toVar();   // H' as below, written so deep soil (valley fill) does not overflow exp
+        WL.element(i).addAssign(Hn.sub(H));   // the ground (terrain.change) is not touched: soil + (H' - H), the bedrock under it - (H' - H)
+        T.element(i).assign(Hn);
+      });
+    });
+
     // Reset in two kernels (each stays within WebGPU's default of 8 storage buffers).
     this.k.reset = [
       perCell((i) => {
@@ -203,7 +225,7 @@ export class LongTerm {
         this.qA.element(i).assign(0); this.qB.element(i).assign(0); this.sA.element(i).assign(0); this.sB.element(i).assign(0);
       }),
       perCell((i) => {
-        ER.element(i).assign(vec4(0)); LG.element(i).assign(0); SL.element(i).assign(0);
+        ER.element(i).assign(vec4(0)); LG.element(i).assign(0); SL.element(i).assign(0); this.weathered.element(i).assign(0);
         this.fillA.element(i).assign(3.4e38); this.fillB.element(i).assign(3.4e38);
       }),
     ];
@@ -268,6 +290,7 @@ export class LongTerm {
     const b = [];
     for (let s = 0; s < n; s++) {
       const fillSweeps = Math.max(this.fillSweeps ?? C.LT_FILL_SWEEPS_PER_CELL * this.terrain.size, this.cold && s === 0 ? C.LT_COLD_FILL_SWEEPS_PER_CELL * this.terrain.size : 0);
+      if (this.producing) b.push(this.k.produce);
       b.push(this.k.fillInit, ...this._sweeps(this.k.fill, fillSweeps), this.k.weights, ...this._sweeps(this.k.accQ, s === 0 ? sweeps : warm), ...this._sweeps(this.k.accS, s === 0 ? sweeps : warm), this.k.commit);
     }
     this.renderer.compute(b);
@@ -280,6 +303,9 @@ export class LongTerm {
   readDischarge() { return this._read(this.qA); }
   readSedimentFlux() { return this._read(this.sA); }
   readLedger() { return this._read(this.ledger); }
+  readWeathered() { return this._read(this.weathered); }
+  // Soil production on or off (on by default; generated hills are aged with it off, as erosion is sped up there).
+  setProduction(on) { this.producing = !!on; }
 
-  dispose() { for (const b of [this.fillA, this.fillB, this.weights, this.slope, this.qA, this.qB, this.sA, this.sB, this.ero, this.ledger, this.kMult]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.fillA, this.fillB, this.weights, this.slope, this.qA, this.qB, this.sA, this.sB, this.ero, this.ledger, this.kMult, this.weathered]) b.value.dispose?.(); }
 }
