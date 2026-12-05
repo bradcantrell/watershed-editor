@@ -177,12 +177,7 @@ export function walkLeaf(g, start) {
   const speedAt = (k) => Math.hypot(g.vel[2 * k], g.vel[2 * k + 1]);
   const ch = g.chan, inChan = (k) => !!ch && ch.on[k] > 0 && ch.width[k] > 0;
   const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2 || inChan(k);
-  // The water's depth where it stands: in a channel cell, the channel's (model/water.js, A10, A13).
-  const standing = (k) => {
-    if (!inChan(k)) return g.depth[k];
-    const w = ch.width[k], hb = ch.bedDepth[k], d = g.depth[k], full = w * hb / dx;
-    return d <= full ? d * dx / w : hb + d - full;
-  };
+  const standing = (k) => standingDepth(g, k);
   const wet = (k) => channel(k) && g.depth[k] > LEAF_WET_M && speedAt(k) > LEAF_STILL_M_PER_S;
   const pondy = (k) => standing(k) > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
 
@@ -293,13 +288,23 @@ export function walkLeaf(g, start) {
 // receiver's time), then each cell adds its own sheet flow over its first TR55_SHEET_MAX_FT. On dry
 // ground this is the walk's time exactly (the walk's dry steps follow the same receivers); where
 // water moves in a channel the step is the D8 step at the cell's live speed, where the walk follows
-// the velocity itself, so the two differ a little there. Stage 4 part 2.
+// the velocity itself, so the two differ a little there. Stage 4 part 2. In the channel inside the
+// cell (g.chan, optional; the sub-grid channel's part 4) the step follows the channel's direction at
+// the cell's own speed, as the walk, so along a channel the two agree; and a channel cell is a pond
+// by its channel's depth.
 export function edgeTimes(g) {
   const { N, dx, rec } = g, n = N * N;
   const speedAt = (k) => Math.hypot(g.vel[2 * k], g.vel[2 * k + 1]);
-  const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2;
+  const ch = g.chan, inChan = (k) => !!ch && ch.on[k] > 0 && ch.width[k] > 0;
+  const channel = (k) => g.area[k] >= LEAF_CHANNEL_M2 || inChan(k);
   const wet = (k) => channel(k) && g.depth[k] > LEAF_WET_M && speedAt(k) > LEAF_STILL_M_PER_S;
-  const pondy = (k) => g.depth[k] > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
+  const pondy = (k) => standingDepth(g, k) > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
+  // In the channel inside the cell, as the walk: the next cell along the channel's direction (the
+  // D8 receiver where that leads off the map through a closed edge).
+  const chanNext = (k) => {
+    const p = PIPES[ch.dir[k]], i = k % N + p.ox, j = (k - k % N) / N + p.oy;
+    return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i;
+  };
   const onOpen = (k) => { const i = k % N, j = (k - i) / N; return (g.open.west && i === 0) || (g.open.east && i === N - 1) || (g.open.north && j === 0) || (g.open.south && j === N - 1); };
   const H = g.hollows ?? dryHollows(g), hOf = H.of;
   const diag = dx * Math.SQRT2, dist = (k, m) => { const o = m - k; return o === 1 || o === -1 || o === N || o === -N ? dx : diag; };   // m is one of k's 8 neighbours
@@ -319,6 +324,12 @@ export function edgeTimes(g) {
   const SHEET_STOP = 1, BLOCKED = 2;
   for (let k = 0; k < n; k++) {
     if (onOpen(k)) { next[k] = -1; how[k] = SHEET_STOP; continue; }
+    if (wet(k) && inChan(k)) {
+      how[k] = SHEET_STOP; let m = chanNext(k);
+      if (m < 0) m = rec[k];
+      if (m < 0) { next[k] = -2; continue; }
+      next[k] = m; step[k] = dist(k, m) / speedAt(k); continue;
+    }
     if (wet(k)) { how[k] = SHEET_STOP; const m = rec[k]; if (m < 0) { next[k] = -2; continue; } next[k] = m; step[k] = dist(k, m) / speedAt(k); continue; }
     if (pondOf[k] >= 0) { how[k] = SHEET_STOP; const p = ponds[pondOf[k]]; if (!p) { next[k] = -2; continue; } next[k] = p.outlet; step[k] = p.dt; continue; }
     if (channel(k)) how[k] = SHEET_STOP;
@@ -394,11 +405,21 @@ export function strahler(rec, area, N, threshold = LEAF_CHANNEL_M2) {
 // The pond around cell k: the still water deeper than LEAF_POND_M joined to it (4 neighbours), its
 // volume, and its outflow: the water moving out of it through the wet cells just outside, h (v . n) dx
 // summed where it leaves. The outlet is where most leaves.
+// The water's depth where it stands at cell k: in a channel cell of g.chan, the channel's
+// (model/water.js, A10, A13: the cell's water fills the channel, w wide and its bed hb deep, first);
+// elsewhere the cell's depth.
+function standingDepth(g, k) {
+  const ch = g.chan;
+  if (!ch || !(ch.on[k] > 0) || !(ch.width[k] > 0)) return g.depth[k];
+  const w = ch.width[k], hb = ch.bedDepth[k], d = g.depth[k], full = w * hb / g.dx;
+  return d <= full ? d * g.dx / w : hb + d - full;
+}
+
 function pond(g, k0, seen) {
   const { N, dx } = g, stack = [k0], cells = [];
   seen[k0] = 1;
   const speed = (k) => Math.hypot(g.vel[2 * k], g.vel[2 * k + 1]);
-  const inPond = (k) => g.depth[k] > LEAF_POND_M && speed(k) <= LEAF_STILL_M_PER_S;
+  const inPond = (k) => standingDepth(g, k) > LEAF_POND_M && speed(k) <= LEAF_STILL_M_PER_S;
   while (stack.length && cells.length < LEAF_POND_MAX_CELLS) {
     const k = stack.pop(); cells.push(k);
     const i = k % N, j = (k - i) / N;
@@ -435,22 +456,43 @@ function pond(g, k0, seen) {
 // its deepest cell, and the leaf's trip from it.
 export const CARD_SNAP_CELLS = 3;     // cells; a click this near a stream shows its card; chosen
 export const CARD_ACROSS_CELLS = 10;  // cells each side across the flow summed for the discharge; chosen
-// g.chan (optional, the channel field as Channel.readField gives it): the water's own channel cells. They count as
-// stream too, so a stream stays one while a flood lays sediment over its bed and the drainage on the
-// filled ground moves aside (the video stills, 2026-12-04: a card on Doyles River said there was no
-// stream there mid-flood). g.chanArea (optional, m^2 a cell): the drainage area the channel field is
-// scaled by (the long-term routing's), shown where the filled ground's is under the stream threshold.
+export const CARD_FLOODED_M = 0.05;   // m; water standing deeper than this off the streams is flooded ground (its own card); chosen (as check 96's moving flood sheet; thinner is the rain's film)
+// The snap, in order (the stills of 2026-12-05: a card on Doyles River's flooded floodplain read
+// "drains 0.00 km², 1188714 times normal, stream order 0"; a flood's own flow puts the floodplain's
+// cells in the channel field, and their drainage is a few cells'):
+// 1. the nearest cell of the D8 network within CARD_SNAP_CELLS (as before the channel inside the cell);
+// 2. else the nearest of the water's own channel cells (g.chan, optional, as Channel.readField gives
+//    it) whose drainage by the long-term routing (g.chanArea, m^2 a cell) is a stream's (at least
+//    LEAF_CHANNEL_M2): a stream whose bed a flood has laid sediment over, so the drainage on the
+//    filled ground has moved aside (the stills of 2026-12-04: a card mid-flood said there was no
+//    stream). Its order is 0 (it is off the D8 network), and that area is shown;
+// 3. else, where the water at k0 stands deeper than CARD_FLOODED_M: { flooded: true, cell, depth,
+//    speed, trip }, flooded ground, not a stream (no drainage area, so no flow against normal);
+// 4. else null.
+// So a stream's card never has a drainage area under LEAF_CHANNEL_M2.
 export function streamCard(g, k0, names = null) {
-  const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N, channel = (k) => g.area[k] >= LEAF_CHANNEL_M2 || (g.chan ? g.chan.on[k] > 0 : false);
-  let k = -1, bestD = Infinity;
-  for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
-    const i = i0 + di, j = j0 + dj;
-    if (i < 0 || j < 0 || i >= N || j >= N) continue;
-    const m = j * N + i, d = di * di + dj * dj;
-    if (channel(m) && (d < bestD || (d === bestD && g.area[m] > g.area[k]))) { bestD = d; k = m; }
+  const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N;
+  const nearest = (ok, size) => {
+    let k = -1, bestD = Infinity;
+    for (let dj = -CARD_SNAP_CELLS; dj <= CARD_SNAP_CELLS; dj++) for (let di = -CARD_SNAP_CELLS; di <= CARD_SNAP_CELLS; di++) {
+      const i = i0 + di, j = j0 + dj;
+      if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      const m = j * N + i, d = di * di + dj * dj;
+      if (ok(m) && (d < bestD || (d === bestD && size(m) > size(k)))) { bestD = d; k = m; }
+    }
+    return k;
+  };
+  let k = nearest((m) => g.area[m] >= LEAF_CHANNEL_M2, (m) => g.area[m]), area = k >= 0 ? g.area[k] : 0;
+  if (k < 0 && g.chan && g.chanArea) {
+    k = nearest((m) => g.chan.on[m] > 0 && g.chanArea[m] >= LEAF_CHANNEL_M2, (m) => g.chanArea[m]);
+    if (k >= 0) area = g.chanArea[k];
   }
-  if (k < 0) return null;
-  const area = g.area[k] < LEAF_CHANNEL_M2 && g.chanArea ? Math.max(g.area[k], g.chanArea[k]) : g.area[k];
+  if (k < 0) {
+    const depth = standingDepth(g, k0);
+    if (!(depth > CARD_FLOODED_M)) return null;
+    const trip = walkLeaf(g, [(i0 + 0.5) * dx, (j0 + 0.5) * dx]);
+    return { flooded: true, cell: k0, depth, speed: Math.hypot(g.vel[2 * k0], g.vel[2 * k0 + 1]), trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+  }
   // The name, or the first one downstream.
   let nameId = names ? names[k] : 0, tributary = false;
   if (names && !nameId) { for (let m = g.rec[k], s = 0; m >= 0 && s < N * N; m = g.rec[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }

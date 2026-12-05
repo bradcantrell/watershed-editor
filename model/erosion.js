@@ -4,6 +4,7 @@
 //   water flows (new pipe flows F2)
 //   1. transport: sediment moves with the water through the same eight pipes
 //   water depths
+//   1b. chanDepth: the depth the flow erodes with, in the channel inside the cell
 //   2. exchange:  below capacity the flow picks up soil (rock far more slowly), above it drops sediment
 //   3. apply:     the bed change of step 2 goes into terrain.change
 //   4. slumpOut:  where the ground is steeper than the angle of repose, soil slides to the lower neighbour
@@ -24,7 +25,7 @@
 // the bed changes M times the exchange (Roelvink 2006), so the sediment balance reads
 //   sum(bed change) = -M x (sum(suspended) + sum(out through edges)).
 
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, clamp, sqrt, log, exp } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, sqrt, log, exp, fract } from 'three/tsl';
 import * as C from './constants.js';
 import { cellOfThread } from './cells.js';
 import { PIPES, pipeInside } from './pipes.js';
@@ -37,7 +38,7 @@ export class Erosion {
     const n = terrain.cellCount;
     this.sed = instancedArray(n, 'float');      // m, suspended sediment
     this.sed2 = instancedArray(n, 'float');     // m, after transport, before exchange
-    this.step = instancedArray(n, 'float');     // m, this step's bed change from exchange
+    this.step = instancedArray(n, 'vec2');      // x: m, this step's bed change from exchange; before it, x the depth the flow erodes with and y the overbank depth (chanDepth, the channel inside the cell)
     this.slump = instancedArray(n, 'vec4');     // m, soil sliding to W, E, N, S this step
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
@@ -68,6 +69,23 @@ export class Erosion {
     const conc = (k) => { const d = D.element(k); return select(d.greaterThan(1e-6), S.element(k).div(d), float(0)); };
 
     this.k = {};
+
+    // 1b. The channel inside the cell (model/channel.js; docs/PLAN-SUBGRID-CHANNEL.md, part 4; Brad's
+    // answer 6: "the shear from the channel's depth, the bed change spread over the cell"). In a
+    // channel cell the water stands in the channel first, w wide with its bed hb deep (model/water.js,
+    // A10, A13): its depth there is h_c = d dx / w below bankfull, hb + (d - w hb / dx) above, and
+    // beside it the floodplain carries the overbank depth d - w hb / dx (0 below bankfull). The
+    // exchange has no room for the channel field (it reads 8 storage buffers, WebGPU's limit), so
+    // this kernel writes (h_c, overbank) into dZ, which the exchange reads before it writes the bed
+    // change there. Off the channels (or with no bed below the ground) both are the cell's depth.
+    const CH = w.channel;
+    this.k.chanDepth = perCell((i) => {
+      const f = CH.element(i).toVar(), d = D.element(i).toVar();
+      const on = fract(f.y.mul(0.5)).greaterThan(0.25).and(f.z.greaterThan(0)).and(f.w.greaterThan(0));
+      const wc = max(f.z, 1e-3), full = wc.mul(f.w).div(dx).toVar();
+      const hc = select(d.lessThanEqual(full), d.mul(dx).div(wc), f.w.add(d.sub(full)));
+      dZ.element(i).assign(select(on, vec2(hc, max(d.sub(full), 0)), vec2(d, d)));
+    });
 
     // 1. Transport with the water (reads the old depths; the depth kernel runs after this).
     // Built for either flow buffer holding the new flows (decision 76).
@@ -105,15 +123,25 @@ export class Erosion {
       // 1: excess shear stress. tau = rho g h S on the water-surface slope; sediment flux per unit
       //    width the flow can carry q_s = K_t (tau - tau_c)^1.5 (the Meyer-Peter and Mueller 1948
       //    form), held in the water as q_s / speed (m of sediment per cell area).
+      // In the channel inside the cell (1b): the shear on the channel's bed from its own depth h_c,
+      // on the floodplain beside it from the overbank depth; the capacity is each one's per unit width
+      // over its share of the cell's width (share = w / dx = (d - overbank) / (h_c - overbank)), so
+      // the bed change, per cell area as before, is spread over the cell (the channel's incision is
+      // not tracked on its own). The speed is the cell's, which in a channel cell below bankfull is the
+      // channel's (its flow over w h_c = d dx). The surface's slope is the cells' (ground + d): along a
+      // channel of one bed depth it is the channel surface's. Off the channels hc = ob = d and share
+      // 1, so the result is as before, bit for bit.
+      const hv = dZ.element(i).toVar(), hc = hv.x, ob = hv.y, inCh = hc.greaterThan(ob);
+      const share = select(inCh, d.sub(ob).div(max(hc.sub(ob), 1e-9)), float(1)).toVar();
       const cCap = min(speed.mul(sinA).mul(this.u.capCoeff), C.CAPACITY_MAX_CONCENTRATION);
-      const capMei = cCap.mul(min(d, C.CAPACITY_DEPTH_LIMIT_M));
-      const tau = d.mul(g).mul(C.WATER_DENSITY_KG_PER_M3 * C.GRAVITY_M_PER_S2);
-      const excess = max(tau.sub(this.u.tauC.mul(vv.z)), 0);   // tau_c raised or lowered by plants' roots (water.surface.w, passed on in the velocity buffer)
-      const qs = excess.mul(excess.sqrt()).mul(this.u.kT);
+      const capMei = cCap.mul(min(hc, C.CAPACITY_DEPTH_LIMIT_M).mul(share).add(min(ob, C.CAPACITY_DEPTH_LIMIT_M).mul(float(1).sub(share))));
+      const rhoG = C.WATER_DENSITY_KG_PER_M3 * C.GRAVITY_M_PER_S2;
+      const qsAt = (h) => { const excess = max(h.mul(g).mul(rhoG).sub(this.u.tauC.mul(vv.z)), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };   // tau_c raised or lowered by plants' roots (water.surface.w, passed on in the velocity buffer)
+      const qs = qsAt(hc).mul(share).add(qsAt(ob).mul(float(1).sub(share)));
       const capShear = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION));
       // "Faster than nature" multiplies the capacity (capped like the rest at CAPACITY_MAX_CONCENTRATION x depth).
       const capLaw = select(this.u.law.greaterThan(0.5), capShear, capMei).mul(this.u.speedup);
-      const cap = select(d.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
+      const cap = select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
       const s = S2.element(i), soil = T.element(i);
       const want = cap.sub(s).mul(C.EROSION_RATE_PER_S * dt);                       // > 0: pick up
       const eSoil = min(max(want, 0), soil.div(M));
@@ -126,12 +154,12 @@ export class Erosion {
         .or(y.equal(0).and(o.n.greaterThan(0.5))).or(y.equal(N - 1).and(o.s.greaterThan(0.5)));
       const e = select(outlet, float(0), select(want.greaterThan(0), eSoil.add(eRock), dep.negate()));
       S.element(i).assign(s.add(e));
-      dZ.element(i).assign(e.mul(M).negate());
+      dZ.element(i).assign(vec2(e.mul(M).negate(), 0));
       T.element(i).assign(select(outlet, soil, max(soil.sub(eSoil.mul(M)).add(select(want.greaterThan(0), float(0), dep.mul(M))), 0)));
     });
 
     // 3. Apply the exchange to the bed.
-    this.k.apply = perCell((i) => { Z.element(i).addAssign(dZ.element(i)); });
+    this.k.apply = perCell((i) => { Z.element(i).addAssign(dZ.element(i).x); });
 
     // 4-5. Slumping. Loose soil slides to any neighbour more than tan(repose) x dx lower; any
     // ground, rock included, fails where it is steeper than the rock failure angle, and what
@@ -143,7 +171,7 @@ export class Erosion {
     // the result is the same bit for bit (check 64) with one kernel fewer each step; without it
     // (slumping alone, with no water) dZ is not read.
     const makeSlump = (apply) => {
-      const gr = apply ? (k) => t.height.element(k).add(Z.element(k).add(dZ.element(k))) : ground;
+      const gr = apply ? (k) => t.height.element(k).add(Z.element(k).add(dZ.element(k).x)) : ground;
       const slumpOut = perCell((i, x, y) => {
         const g = gr(i), soil = T.element(i);
         const over = (nx, ny, inside, drop) => select(inside, max(g.sub(gr(idx(nx, ny))).sub(drop), 0).mul(0.5 * C.SLUMP_RATE), float(0));
@@ -162,7 +190,7 @@ export class Erosion {
         const inN = select(y.greaterThan(0), SL.element(idx(x, y.sub(1))).w, float(0));
         const inS = select(y.lessThan(N - 1), SL.element(idx(x, y.add(1))).z, float(0));
         const fin = inW.add(inE).add(inN).add(inS), fout = own.x.add(own.y).add(own.z).add(own.w);
-        const z = apply ? Z.element(i).add(dZ.element(i)) : Z.element(i);
+        const z = apply ? Z.element(i).add(dZ.element(i).x) : Z.element(i);
         Z.element(i).assign(z.add(fin.sub(fout)));
         T.element(i).assign(max(T.element(i).sub(fout), 0).add(fin));   // what leaves takes soil first; what arrives is loose
       });
@@ -235,7 +263,7 @@ export class Erosion {
 
     this.k.reset = perCell((i) => {
       CA.element(i).assign(0);
-      S.element(i).assign(0); S2.element(i).assign(0); dZ.element(i).assign(0); SL.element(i).assign(vec4(0)); LG.element(i).assign(0);
+      S.element(i).assign(0); S2.element(i).assign(0); dZ.element(i).assign(vec2(0)); SL.element(i).assign(vec4(0)); LG.element(i).assign(0);
     });
   }
 
@@ -244,7 +272,7 @@ export class Erosion {
     this.enabled = !!on;
     this.water.setCoupled(this.enabled ? {
       afterFlux: { B: [this.k.transport], A: [this.k.transportA] },
-      afterDepth: this.fusedApply ? [this.k.exchange, this.k.slumpOutApply, this.k.slumpInApply] : [this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
+      afterDepth: this.fusedApply ? [this.k.chanDepth, this.k.exchange, this.k.slumpOutApply, this.k.slumpInApply] : [this.k.chanDepth, this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
       afterBatch: (waterSeconds) => this._afterBatch(waterSeconds),
     } : null);
   }

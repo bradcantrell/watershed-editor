@@ -468,6 +468,7 @@ export class Water {
       depth: storage(this.depth.value, 'float', n).toReadOnly(),
       velocity: storage(this.velocity.value, 'vec4', n).toReadOnly(),
       sources: storage(this.sources.value, 'vec4', n).toReadOnly(),   // x: the rain map
+      channel: storage(this.channel.value, 'vec4', n).toReadOnly(),   // the channel inside the cell (model/channel.js), drawn at its width
     };
   }
 

@@ -9,8 +9,9 @@ import {
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
-  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float,
+  vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float, If,
 } from 'three/tsl';
+import { PIPES } from '../model/pipes.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { READING_NO_WAY_OUT, STREAM_FLOW_MIN_M3_PER_S, STREAM_FLOW_MAX_M3_PER_S, STREAM_MAX_CELLS } from '../model/reading.js';
 import { Grass } from './grass.js';
@@ -164,14 +165,29 @@ const STREAK_LANE_M = 8;                    // m; width of a streak lane; chosen
 const STREAK_SPEED = [0.15, 1.0];           // m/s; streaks fade in over these speeds; chosen
 const GLINT_POWER = 180;                    // chosen
 
+// The channel inside the cell (model/channel.js; Brad's answer 5: streams drawn as narrow water at
+// their real width, on the map and in 3D, not the whole cell tinted). Below bankfull a channel
+// cell's water stands in its channel, w wide: it is drawn as a strip w wide from the cell's centre
+// to the next cell's along the channel's direction, at the channel's depth h = d dx / w, and the
+// rest of the cell is dry. Each pixel looks at the strips of its own cell and the eight around it,
+// so they join into the network. Above bankfull the whole cell is water, as before. A strip is drawn
+// at least CHANNEL_DRAW_MIN_PX wide on the screen, so a stream a few metres wide does not vanish
+// from a map of the whole landscape.
+const CHANNEL_DRAW_MIN_PX = 1.5;   // px; chosen
+
 function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   const N = terrain.size, dx = terrain.cellSize;
   const H = terrain.heightReadOnly(), Z = terrain.changeReadOnly();
-  const { depth, velocity } = water.heightNodes();
+  const { depth, velocity, channel: CH } = water.heightNodes();
   const i = int(vertexIndex);
   const x = i.mod(N), y = i.div(N);
-  const d = depth.element(i);
   const at = (xx, yy) => clamp(yy, int(0), int(N - 1)).mul(N).add(clamp(xx, int(0), int(N - 1)));
+  // A cell whose water stands in its channel (below bankfull): its film is not drawn, its strip is.
+  const inChannel = (k) => {
+    const f = CH.element(k), on = fract(f.y.mul(0.5)).greaterThan(0.25).and(f.z.greaterThan(0)).and(f.w.greaterThan(0));
+    return on.and(depth.element(k).lessThanEqual(f.z.mul(f.w).div(dx)));
+  };
+  const d = select(inChannel(i), float(0), depth.element(i));
   const eta = (xx, yy) => { const k = at(xx, yy); return H.element(k).add(Z.element(k)).add(depth.element(k)); };
   const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
   const vDepth = varying(d, 'vWaterDepth');
@@ -180,7 +196,7 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   const vSpeed = varying(vel.length(), 'vWaterSpeed');
   const kx = ex.div(2 * dx);
   const vN = varying(vec3(eta(x.sub(1), y).sub(eta(x.add(1), y)).mul(kx), 1, eta(x, y.sub(1)).sub(eta(x, y.add(1))).mul(kx)), 'vWaterNormal');
-  const surface = H.element(i).add(Z.element(i)).add(d);
+  const surface = H.element(i).add(Z.element(i)).add(depth.element(i));
   const vDrawn = varying(vec3(px, surface.mul(ex), pz), 'vWaterDrawn');
   const mat = new MeshBasicNodeMaterial();
   mat.transparent = true;
@@ -191,29 +207,57 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   mat.positionNode = vec3(px, surface.mul(ex), pz);
   const v3 = (a) => vec3(a[0], a[1], a[2]);
   const hash = (q) => fract(sin(q.mul(12.9898)).mul(43758.5453));
-  mat.colorNode = Fn(() => {
-    vDepth.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
+  // The nearest channel strip covering this pixel: its depth, velocity, and whether there is one.
+  const strip = () => {
+    const p = vDrawn.xz, ci = int(floor(p.x.div(dx))), cj = int(floor(p.y.div(dx)));
+    const mPerPx = max(fwidth(p.x), fwidth(p.y)).toVar();
+    const bestD = float(1e9).toVar(), h = float(0).toVar(), v = vec2(0).toVar(), found = float(0).toVar();
+    for (let oj = -1; oj <= 1; oj++) for (let oi = -1; oi <= 1; oi++) {
+      const ki = clamp(ci.add(oi), int(0), int(N - 1)), kj = clamp(cj.add(oj), int(0), int(N - 1)), k = kj.mul(N).add(ki);
+      const f = CH.element(k).toVar(), dir = floor(f.y.mul(0.5));
+      let ox = float(0), oy = float(0);
+      PIPES.forEach((q, n) => { ox = select(dir.equal(n), float(q.ox), ox); oy = select(dir.equal(n), float(q.oy), oy); });
+      const a = vec2(float(ki).add(0.5), float(kj).add(0.5)).mul(dx), ab = vec2(ox, oy).mul(dx);
+      const t = clamp(dot(p.sub(a), ab).div(max(dot(ab, ab), 1e-6)), 0, 1), dist = p.sub(a.add(ab.mul(t))).length();
+      const half = max(f.z.mul(0.5), mPerPx.mul(CHANNEL_DRAW_MIN_PX * 0.5));
+      const ok = inChannel(k).and(depth.element(k).greaterThan(0)).and(dist.lessThan(half)).and(dist.lessThan(bestD));
+      If(ok, () => {
+        bestD.assign(dist); found.assign(1);
+        h.assign(depth.element(k).mul(dx).div(max(f.z, 1e-3)));
+        v.assign(velocity.element(k).xy);
+      });
+    }
+    return { found, h, v };
+  };
+  const look = Fn(() => {
+    const s = strip(), inStrip = s.found.greaterThan(0.5);
+    const dShow = select(inStrip, s.h, vDepth).toVar(), velShow = select(inStrip, s.v, vVel).toVar(), speedShow = velShow.length().toVar();
+    dShow.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
     const n = normalize(vN);
     const view = normalize(cameraPosition.sub(vDrawn));
     const sun = vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
-    const body = mix(v3(WATER_SHALLOW), v3(WATER_DEEP), smoothstep(0, WATER_DEEP_AT_M, vDepth));
+    const body = mix(v3(WATER_SHALLOW), v3(WATER_DEEP), smoothstep(0, WATER_DEEP_AT_M, dShow));
     const fres = pow(float(1).sub(max(dot(n, view), 0)), 5).mul(0.96).add(0.04);
     const glint = pow(max(dot(reflect(sun.negate(), n), view), 0), GLINT_POWER).mul(1.4);
     // Streaks: lanes across the flow, each with its own phase, drifting along it at the water's speed.
-    const dir = vVel.div(max(vSpeed, 1e-4));
+    const dir = velShow.div(max(speedShow, 1e-4));
     const along = dot(vDrawn.xz, dir), across = dot(vDrawn.xz, vec2(dir.y.negate(), dir.x));
     const lane = floor(across.div(STREAK_LANE_M));
-    const phase = fract(along.sub(time.mul(vSpeed)).div(STREAK_LENGTH_M).add(hash(lane)));
-    const streak = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase))).mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], vSpeed));
-    const foam = smoothstep(FOAM_SPEED[0], FOAM_SPEED[1], vSpeed);
+    const phase = fract(along.sub(time.mul(speedShow)).div(STREAK_LENGTH_M).add(hash(lane)));
+    const streak = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase))).mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], speedShow));
+    const foam = smoothstep(FOAM_SPEED[0], FOAM_SPEED[1], speedShow);
     let lookCol = mix(body, v3(WATER_SKY), fres);
     lookCol = mix(lookCol, v3(WATER_FOAM), max(foam.mul(0.55), streak.mul(0.35)));
     lookCol = lookCol.add(vec3(1.0, 0.95, 0.85).mul(glint));
-    const tDepth = log2(max(vDepth, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
-    const tSpeed = vSpeed.div(SPEED_RAMP_MAX_M_PER_S);
-    return select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    const tDepth = log2(max(dShow, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
+    const tSpeed = speedShow.div(SPEED_RAMP_MAX_M_PER_S);
+    const col = select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    const alpha = select(overlay.equal(0), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88), float(0.9));
+    return vec4(col, alpha);
   })();
-  mat.opacityNode = select(overlay.equal(0), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], vDepth).mul(0.88), float(0.9));
+  mat.colorNode = look.xyz;
+  mat.opacityNode = look.w;
+
   const mesh = new Mesh(geometry, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
@@ -418,14 +462,20 @@ export class TerrainView {
     const normalV = vec3(hAt(x.sub(1), y).sub(hAt(x.add(1), y)).mul(k), 1, hAt(x, y.sub(1)).sub(hAt(x, y.add(1))).mul(k));
     const vNormal = varying(normalV, 'vTerrainNormal');
     const vWorld = varying(vec3(px, h, pz), 'vTerrainWorld');   // metres, unexaggerated
-    const vRain = varying(this.water ? this.water.heightNodes().sources.element(i).x : float(0), 'vTerrainRain');
+    const hn = this.water ? this.water.heightNodes() : null;   // once: each call makes new storage bindings
+    const vRain = varying(hn ? hn.sources.element(i).x : float(0), 'vTerrainRain');
     // True slope (m/m) and curvature over AO_RADIUS_CELLS (1/m; positive in hollows), unexaggerated.
     const gx = hAt(x.add(1), y).sub(hAt(x.sub(1), y)).div(2 * dx), gz = hAt(x, y.add(1)).sub(hAt(x, y.sub(1))).div(2 * dx);
     const vSlope = varying(sqrt(gx.mul(gx).add(gz.mul(gz))), 'vTerrainSlope');
     const R = AO_RADIUS_CELLS, Rm = R * dx;
     const curv = hAt(x.add(R), y).add(hAt(x.sub(R), y)).add(hAt(x, y.add(R))).add(hAt(x, y.sub(R))).sub(h.mul(4)).div(Rm * Rm);
     const vCurv = varying(curv, 'vTerrainCurv');
-    const vWet = varying(this.water ? this.water.heightNodes().depth.element(i) : float(0), 'vTerrainWet');
+    // Damp ground darker, but not on a channel cell (sources.w, its soaking-in multiplier, is >= 0
+    // only there; model/channel.js): its water stands in the channel, drawn as a strip by the water's
+    // mesh, and over bankfull the mesh covers the cell. (This shader is at WebGPU's 8 storage buffers
+    // in the vertex stage, so it cannot read the channel field itself.)
+    const wetAt = () => { return select(hn.sources.element(i).w.greaterThanEqual(0), float(0), hn.depth.element(i)); };
+    const vWet = varying(hn ? wetAt() : float(0), 'vTerrainWet');
     const vDrawn = varying(vec3(px, h.mul(ex), pz), 'vTerrainDrawn');   // drawn position, for haze
     const eco = this.ecology?.drawNodes();
     let cA = vec4(0), cW = float(0);

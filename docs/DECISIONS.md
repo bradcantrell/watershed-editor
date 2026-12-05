@@ -1892,3 +1892,42 @@ The video's T2 still at 74082dd (grown hills seed 2, the long-term mode) went fr
 - **Who:** Claude (hub) asked (the video session's question; build the fix, not a render switch); Claude (build).
 - **Revisit:** `k.produce` in `model/longterm.js`; the soil's settling near 0.73 m (the long-term erosion rate on grown 2 is above the 10 m/Myr the steady soil assumes).
 
+### 118. The channel inside the cell, part 4: what it touches (erosion, the time to the edge, the view, the card in a flood)
+The rest of PLAN-SUBGRID-CHANNEL.md's part 4, after decision 116's leaf and card.
+- **Erosion on the channel's depth** (Brad's answer 6: the shear from the channel's depth, the bed change spread over the cell; `model/erosion.js`).
+  - In a channel cell the water stands in the channel first (model/water.js, A10, A13). Its depth there is h_c = d dx / w below bankfull, and hb + (d - w hb / dx) above. Beside it the floodplain carries the overbank depth d - w hb / dx (0 below bankfull).
+  - The shear on the channel's bed comes from h_c, and on the floodplain from the overbank depth, each rho g h S on the water surface's slope. The capacity is each part's transport per unit width over its share of the cell's width, w / dx and 1 - w / dx, over the cell's speed. In a channel cell below bankfull that is the channel's speed, as w h_c = d dx. The classic law takes the same split.
+  - The bed change stays per cell area, so it is spread over the cell. The channel's own incision is not tracked.
+  - The exchange kernel reads 8 storage buffers, WebGPU's default limit, so it cannot read the channel field. A new kernel just before it (`chanDepth`) writes (h_c, overbank) into the bed change's buffer (now a vec2). The exchange reads them before it writes the change there. Off the channels both are the cell's depth and the share is 1, so the result is as before, bit for bit.
+  - **Before and after** (the plan asks for the erosion checks compared): checks 18, 19, 20, 22, 24, 64, 72 and 75 gave the same numbers to the last digit. None of their made grounds has channel cells. Check 64 still finds ping-pong, copy and the fused apply equal.
+  - The cost is the extra kernel. Check 64's 16 steps with erosion at 2048 went from 15.9 to 17.5 ms (ping-pong), and at 1024 from 2.8 to 3.2 ms: about 0.1 ms a step at 2048.
+  - **New check 97:** on check 93's trough (a 3 m channel with its bed 0.7 m deep, in 10 m cells), one step with erosion on matches the formula worked out from the read-back depths, speeds and slopes.
+    - Below bankfull (the channel 0.237 m deep) to 0.004 %; above (1.231 m, 0.531 m over the floodplain) to 0.001 %. The dry wall beside it does not change.
+    - Below bankfull the channel picks up 4.9 times what the same water would as a film 0.071 m deep over the cell. Above, 1.1 times.
+- **The time to the edge on the channel field** (decision 116's open point; `edgeTimes` in `model/leaf.js`).
+  - On a channel cell with water moving, the step is to the next cell along the channel's direction at the cell's own speed, as the walk. If that leads off the map through a closed edge, it takes the D8 receiver.
+  - A channel cell is a pond by its channel's depth. The pond's own flood fill uses that depth too (`standingDepth`, shared by the walk, the overlay and the pond).
+  - The page reads the channel field back for it: one more readback, one a frame like the others.
+  - Check 96 now has the overlay's time from a channel cell equal to the walk's to the edge's cell, to 1e-6, on made ground that falls to the south-east, so its D8 receivers would leave the channel. A still channel has no way out on the overlay, as the walk ends in a pond.
+- **The card on a flooded floodplain** (the round-2 stills, the hub). At Doyles [0.63, 0.70] the card read "drains 0.98 km², …, stream order 0" at frame 30. At frame 390 it read "drains 0.00 km², carrying 4.7 m³/s, 1188714 times normal, a flood, stream order 0".
+  - A flood's own flow puts the floodplain's cells in the channel field, and decision 116 let any channel-field cell be the card's stream. Their drainage is a few cells'.
+  - Now `streamCard` snaps in order:
+    1. the nearest cell of the D8 network within `CARD_SNAP_CELLS`;
+    2. otherwise the nearest channel-field cell whose drainage by the long-term routing is a stream's, at least `LEAF_CHANNEL_M2` (a stream a flood has buried; its order, 0, is not shown);
+    3. otherwise, where the water stands deeper than `CARD_FLOODED_M` (0.05 m, chosen), a card for flooded ground;
+    4. otherwise none.
+  - A stream's card never has a drainage area under the threshold, so normal flow is never divided by one near zero.
+  - The flooded-ground card reads "flooded ground, not a stream", then "water 0.40 m deep here, flowing 0.50 m/s" (or "still water … m deep here"), then the time to the edge as on a stream's card. The three lines passed the hub's prose check.
+  - Check 96 tests it on a made flooded floodplain: within 3 cells of the stream, the stream's card; 8 cells out, flooded ground; on dry ground, no card; and no card anywhere on it with a drainage under the threshold.
+- **The view: narrow water at its width** (Brad's answer 5; `buildWaterMesh` in `view/terrainView.js`).
+  - Below bankfull a channel cell's water is drawn as a strip of the channel's width, from the cell's centre to the next cell's along its direction, at the channel's depth (colour, opacity, the depth overlay). The rest of the cell is dry.
+  - Each pixel looks at the strips of its own cell and the eight around it, so they join into the network. Above bankfull the whole cell is water, as before.
+  - A strip is at least `CHANNEL_DRAW_MIN_PX` (1.5, chosen) wide on the screen, so streams do not vanish from a map of the whole landscape. This departs from "real width" only where a pixel is wider than the stream.
+  - The ground beside a channel cell is not darkened as damp, since its water is in the channel. The ground's shader is at the vertex stage's limit of 8 storage buffers, so it reads that from `sources.w`, the channel cells' soaking multiplier, which is >= 0 only there.
+  - The ground's material now asks the water for its nodes once. Each `heightNodes()` call made new storage bindings, and a third call put the vertex stage at 9.
+  - The film on a channel cell had shown its 2-4 mm as a cell-wide wash in the depth overlay, and as dark steps of damp ground along the stream. Both are gone, and on Doyles River the stream reads as a thin line on the map and in 3D.
+  - **New check 99:** on check 93's trough seen from above with the depth overlay, the water drawn across it is 120 px at 40 px/m: 3.00 m for the 3 m channel.
+    - Above bankfull it is the whole cell and more (19.9 m: the water's surface runs between cell centres, as before).
+    - Zoomed out to four times the map's width, where the channel is 0.47 px at its width, it is still drawn 2 px across.
+- **Who:** Claude (hub) asked (part 4, and the card bug from the round-2 stills); Claude (build).
+- **Revisit:** `chanDepth` and the exchange in `model/erosion.js`; `edgeTimes` and `streamCard` in `model/leaf.js`; `buildWaterMesh` in `view/terrainView.js`. Above bankfull the channel's strip is not drawn deeper than the flood around it (the cell's water is one depth there).

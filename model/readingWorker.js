@@ -1,6 +1,7 @@
 // The time to the edge and the stream order for the map (stage 4 part 2), worked out off the page's
 // thread so the frames go on meanwhile. In: { id, N, dx, open, ground, and for the times (times:
-// true) depth, vel, coverA, coverW, use, lc } (arrays as read back). Out: { id, time (Float32Array, s;
+// true) depth, vel, coverA, coverW, use, lc, and chan, the channel field as Channel.readField gives
+// it, or none } (arrays as read back). Out: { id, time (Float32Array, s;
 // null without times), order (Uint8Array), ms }. With card: k (and names, the scene's u16 names or
 // null), it answers the stream card for cell k instead (streamCard in model/leaf.js; stage 4 part 3):
 // { id, card (null off the streams), ms }. With profile: [x, z] m (and change, the ground's change
@@ -39,7 +40,7 @@ self.onmessage = (e) => {
       self.postMessage({ id, card: c, ms });
       return;
     }
-    const time = times ? edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) }) : null;
+    const time = times ? edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, chan, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) }) : null;
     if (times) ms.times = performance.now() - t;
     self.postMessage({ id, time, order: order.slice(), ms }, time ? [time.buffer] : []);
   } catch (err) {

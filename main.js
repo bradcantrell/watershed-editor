@@ -14,7 +14,7 @@ import { Beaver } from './model/beaver.js';
 import { Subsurface } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
-import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt, LEAF_KNOWN_AFTER_S } from './model/leaf.js';
+import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt, LEAF_KNOWN_AFTER_S, LEAF_STILL_M_PER_S } from './model/leaf.js';
 import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR, BEAVER_Q2_EQ, M2_PER_MI2, M3S_PER_CFS } from './model/constants.js';
 import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
@@ -145,6 +145,9 @@ const CARD_SPEED = (v) => `flowing ${v} m/s where it is deepest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
 const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
 const CARD_NO_WAY = 'water from here has no way out';
+const CARD_FLOODED = 'flooded ground, not a stream';
+const CARD_FLOODED_FLOW = (d, v) => `water ${d} m deep here, flowing ${v} m/s`;
+const CARD_FLOODED_STILL = (d) => `still water ${d} m deep here`;
 const CARD_UNKNOWN = 'the water is only starting to move, so its time to the edge is not known yet';
 const AGAINST = { low: (ratio) => CARD_LOW_BANDS.find(([b]) => ratio < b)[1], normal: 'about normal', times: (n) => `${n} times normal`, flood: (n) => `${n} times normal, a flood` };
 const GPU_ERRORS_LOGGED = 20;            // errors written to the console at most (one bad pipeline can report every frame); chosen
@@ -613,6 +616,7 @@ async function start() {
     const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)) }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow]);
     if (gen !== state.reading.gen || !out.card) return null;
     const c = out.card;
+    if (c.flooded) { c.lines = floodedLines(c); return c; }   // off the streams, deep water: no drainage area, so no flow against normal
     c.name = c.nameId ? state.names.table[c.nameId - 1] : null;
     c.normal = SUB_START_RECHARGE_MM_PER_YR / 1000 / SECONDS_PER_YEAR * c.area;   // m^3/s, R a
     c.q2 = 10 ** (BEAVER_Q2_EQ[0] + BEAVER_Q2_EQ[1] * Math.log10(c.area / M2_PER_MI2)) * M3S_PER_CFS;   // m^3/s
@@ -629,9 +633,15 @@ async function start() {
       CARD_AREA(km2 >= 1 ? km2.toFixed(1) : km2.toFixed(2)),
       dry ? CARD_DRY : CARD_FLOW(fix(c.discharge), against),
       ...(dry ? [] : [CARD_SPEED(c.speed.toFixed(2))]),
-      CARD_ORDER(c.order),
-      c.trip.end === 'edge' ? CARD_EDGE(tripTime(c.trip.seconds)) : c.trip.end === 'unknown' ? CARD_UNKNOWN : CARD_NO_WAY,
+      ...(c.order > 0 ? [CARD_ORDER(c.order)] : []),   // 0: a stream a flood has buried, off the D8 network (model/leaf.js streamCard)
+      tripLine(c.trip),
     ];
+  }
+  const tripLine = (trip) => trip.end === 'edge' ? CARD_EDGE(tripTime(trip.seconds)) : trip.end === 'unknown' ? CARD_UNKNOWN : CARD_NO_WAY;
+  // Flooded ground off the streams (model/leaf.js streamCard, CARD_FLOODED_M).
+  function floodedLines(c) {
+    const d = c.depth >= 1 ? c.depth.toFixed(1) : c.depth.toFixed(2);
+    return [CARD_FLOODED, c.speed > LEAF_STILL_M_PER_S ? CARD_FLOODED_FLOW(d, c.speed.toFixed(2)) : CARD_FLOODED_STILL(d), tripLine(c.trip)];
   }
   // Show it beside (px, py) on the screen, kept inside the view; stays until closed or replaced.
   const cardEl = document.getElementById('stream-card'), cardLinesEl = document.getElementById('stream-card-lines');
@@ -696,14 +706,14 @@ async function start() {
     // thread landed in one frame (276 ms at 2048 on Moormans, open item 36). The velocity goes to the
     // worker as it is on the GPU, which takes out x and z itself.
     const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
-    const reads = times ? [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse()] : [() => terrain.readGround()];
+    const reads = times ? [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse(), () => channel.readField()] : [() => terrain.readGround()];
     const got = [];
     for (const f of reads) { got.push(await guarded('reading', f())); if (gen !== R.gen) return null; await nextFrame(); }
-    const [ground, depth, velRaw, cov, use] = got;
+    const [ground, depth, velRaw, cov, use, chan] = got;   // chan: the channel inside the cell, which the times follow (model/leaf.js)
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, velRaw, coverA: cov.a, coverW: cov.w, use, lc } : { N, dx, open: terrain.openEdges, ground, times },
-      times ? [ground, depth, velRaw, cov.a, cov.w, use] : [ground]);
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, velRaw, coverA: cov.a, coverW: cov.w, use, lc, chan } : { N, dx, open: terrain.openEdges, ground, times },
+      times ? [ground, depth, velRaw, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow] : [ground]);
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
