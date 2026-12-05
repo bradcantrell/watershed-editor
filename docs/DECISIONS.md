@@ -1931,3 +1931,62 @@ The rest of PLAN-SUBGRID-CHANNEL.md's part 4, after decision 116's leaf and card
     - Zoomed out to four times the map's width, where the channel is 0.47 px at its width, it is still drawn 2 px across.
 - **Who:** Claude (hub) asked (part 4, and the card bug from the round-2 stills); Claude (build).
 - **Revisit:** `chanDepth` and the exchange in `model/erosion.js`; `edgeTimes` and `streamCard` in `model/leaf.js`; `buildWaterMesh` in `view/terrainView.js`. Above bankfull the channel's strip is not drawn deeper than the flood around it (the cell's water is one depth there).
+
+### 119. The channel inside the cell, part 5: against the gauges; the base flow's targets met and missed
+PLAN-SUBGRID-CHANNEL.md's part 5: White Oak Run to choose by, then NF Moormans held out and scored once. Nothing was tuned: mp, T0 and K_bed are as before (Claude (hub)).
+- **The runs.** As decision 107's: on each gauge's cut scene (`dev/analysis/subsurface-gauges.mjs`):
+  - the relaxed start; the power law, mp 0.1; PET 1 mm/day;
+  - 12 days of spin-up and 24 days of design storms (18 mm every 6 days), then 14 dry days;
+  - White Oak Run at 512, NF Moormans at 1024, at 4b657a1.
+  - The model's dry level is its median daily flow on dry days 3-14. The gauges' is the median on dormant-season recession days (decision 107).
+- **A bug in the gauge script, found first.** It calls `W.quiet` (dev/lib/water-helpers.js), which clears and freezes the channel field for checks of the bare physics. So the first White Oak run had no channels: a probe found 1,104 channel cells in the basin at load and none a day later. That run matched decision 107's to the second digit (the "frozen" row below).
+  - The script now seeds the field again after `quiet`, as a new landscape does, and `channel: false` gives the old runs.
+  - It reports the basin's channel cells at the end: 605 of 50,920 on White Oak Run, 4,058 of 290,124 on NF Moormans.
+  - The wetted network is now counted by the channel's own depth in channel cells (d dx / w, as model/water.js). Counted by the cell's mean depth, a channel 0.7 m wide never shows 1 cm over a 10 m cell, and β read 1.89.
+  - The spun-up scenes (`spin-scenes.mjs`) do not call `quiet`, so they always had their channels.
+- **White Oak Run** (5.09 km², chosen by):
+
+  | | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) | β | mean in the storms (mm/day) |
+  |---|---|---|---|---|---|---|---|
+  | gauge | 0.853 | 1.32 | 5.9 | 0.73 / 0.47 | 0.78 | 0.04-0.08 (Jensen 2018, Coweeta) | |
+  | relaxed start (decision 107) | 0.856 | 1.32 | 2.65 | 0.84 / 0.88 | 0.41 | 0.48 (by the cell's mean depth) | 1.64 |
+  | the field frozen off (the bug) | 0.855 | 1.27 | 2.46 | 0.84 / 0.88 | 0.40 | 0.52 | 1.66 |
+  | **the channel inside the cell** | 0.862 | 1.13 | 2.97 | 0.84 / 0.88 | 0.49 | 0.41 | 1.84 |
+
+- **NF Moormans** (29.0 km², held out, scored once):
+
+  | | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) | β | mean in the storms (mm/day) |
+  |---|---|---|---|---|---|---|---|
+  | gauge | 0.867 | 1.44 | 10.4 | 0.74 / 0.55 | 1.27 | 0.04-0.08 | |
+  | relaxed start (decision 107) | 0.894 | 1.44 | 3.51 | 0.84 / 0.88 | 0.38 | 0.54 (by the cell's mean depth) | 1.16 |
+  | **the channel inside the cell** | 0.882 | 1.39 | 4.86 | 0.84 / 0.86 | 0.63 | 0.44 | 2.15 |
+
+- **The targets** (Brad's answer 7; the plan's checks):
+
+  | Target | Result | |
+  |---|---|---|
+  | Doyles River's stem halfway down carries at least 0.5 R a after 3 days of water | 0.21, 0.20 and 0.19 R a after 1, 2 and 3 days from the spun-up start at 1024 (R a 0.150 m³/s at 26.3 km²; probe, not tracked) | **missed** (0.0002 before the channel, 0.11 with decision 107's prototype) |
+  | White Oak Run's dry level within about 30 % of the gauge's (at least 0.55 mm/day) | 0.49, 37 % under (it was 0.41) | **missed** |
+  | the recession's shape kept, b within 0.1 of the gauge | White Oak Run 1.13 against 1.32 (0.19 off; it was 1.32); NF Moormans 1.39 against 1.44 | **missed** on White Oak Run, met on NF Moormans |
+  | m at least halfway from before to the gauge's | White Oak Run 2.97 (halfway is 4.28); NF Moormans 4.86 (halfway is 6.96) | **missed** on both, though it gains 12 % and 38 % |
+  | the dry level at least halfway from before to the gauge's | White Oak Run 0.49 (halfway is 0.60); NF Moormans 0.63 (halfway is 0.83) | **missed** on both, though it gains 21 % and 65 % |
+  | NF Moormans held out and reported, not a target | dry level 0.63 against 1.27 (51 % under) | reported |
+  | the wetted network's contraction against Jensen 2018 | β 0.41 and 0.44 against 0.04-0.08 | still at the top of the published range (Godsey and Kirchner 2014's 0.18-0.40) |
+
+- **The reading.**
+  - The channel fixed what it was built for: the stem's losses.
+    - Less of the seepage soaks back in: on White Oak Run 6.3 million m³ came back up from the ground over the 50 days, against 7.95 million. On NF Moormans it was 31.3 against 39.2 million.
+    - More of the storms reaches the gauge: the mean over the sequence is up 12 % and 86 %.
+    - The dry level rises by a fifth and by two thirds.
+  - What it cannot reach is the dry season's slow part. The dry level and m at the gauge come from the layer's own storage and how long it holds water. The TOPMODEL layer drains in days to weeks, and the gauges' recessions carry a slower store (decision 82's finding of a memory 2-3 times too short).
+  - The steeper recession on White Oak Run (b 1.13) fits water reaching the outlet sooner along the channels while the layer behind them runs down at the same pace.
+  - Open item 13 stays open on that basis. The storage question goes to Brad (Claude (hub)), with a note on a deeper store under the layer (fractured bedrock or saprolite).
+- **The spun-up scenes regenerated** (decision 107's command; the overview over 28 days, as decision 113). All six files came out byte for byte as at a323c93, so decisions 115-118 (part 4 among them) left the spin's water unchanged: the spin runs with erosion off, and the leaf, the card and the view do not touch the water. Only the commit in each `spun` line moved.
+  - At day 14 the water leaving the map at 1024 is 0.105 m³/s for Doyles and 0.466 for Moormans. At day 28 it is 1.33 for the overview.
+- **The card at the spun start** (Doyles River's main stem at [634, 738], 1024, paused, no rain):
+  - 0 s: "Doyles River / drains 26.3 km² / dry now / stream order 5 / the water is only starting to move, so its time to the edge is not known yet". The spun-up file holds the water's depth but not its flow, so the stem's discharge reads 0 until the first water step. Open.
+  - 60 s: "carrying 0.02 m³/s, about a tenth of normal / flowing 0.03 m/s where it is deepest".
+  - 10 min to 1 day: "carrying 0.03 m³/s, about a fifth of normal / flowing 0.04 m/s where it is deepest / … water from here reaches the edge in 15 h 43 min" (14 h 54 min at a day).
+- **Checks:** no new check: part 5 is a measurement. The full suite at this commit: 99 passed, 0 failed, 1 not run on a shared GPU (59, the 2048 frame budget, which passes alone).
+- **Who:** Claude (hub) (option 1: score NF Moormans as it stands, no tuning); Claude (build).
+- **Revisit:** open item 13 (the layer's storage); `dev/analysis/subsurface-gauges.mjs`; `scenes/*/spun-*.bin.z`.
