@@ -6,7 +6,7 @@
 // hydrograph, the final recession (daily k, the shape b of -dq/dt ~ q^b, TOPMODEL's m from 1/q
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
-// petMmPerDay, spinDays, seqDays, dryDays }, e.g.
+// petMmPerDay, spinDays, seqDays, dryDays, channel (default true) }, e.g.
 //   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
 // Writes out/gauge-runs/<site>-<label>.json (git-ignored).
 import fs from 'node:fs';
@@ -44,6 +44,11 @@ export async function run(page) {
     eco.u.td.value = C.SUB_TD_S_PER_M * P.tdScale;
     eco.reset(); await eco.refreshWetness();
     sub.startSteady(eco.env); water.reset();
+    // W.quiet clears and freezes the channel inside the cell (for checks of the bare physics); the
+    // gauge runs keep it, seeded from the steady start's base flow as a new landscape is (decision 112).
+    // `channel: false` runs without it, as before part 5 of docs/PLAN-SUBGRID-CHANNEL.md.
+    const live = P.channel !== false && !!w.channel;
+    if (live) { w.channel.frozen = false; w.channel.seed(); }
     // The gauge cell's eight outflows, copied each hour by a one-thread kernel (no full readback).
     const probe = instancedArray(2, 'vec4');
     const copy = [water.flux, water.flux2].map((F) => Fn(() => { probe.element(0).assign(F.element(g * 2)); probe.element(1).assign(F.element(g * 2 + 1)); })().compute(1));
@@ -61,16 +66,23 @@ export async function run(page) {
       for (let b = 0; b < stepsPerHour; b++) { water.step(P.BATCH); eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
       hourly.push(await readQ());
       if (hour % P.WET_EVERY_H === 0) {
-        const d = await water.readDepth(); let n = 0, n1 = 0;
-        for (let k = 0; k < d.length; k++) if (mask[k]) { if (d[k] > P.WET_DEPTH_M) n++; if (d[k] > 0.001) n1++; }
+        // In a channel cell the water stands in the channel first (model/water.js): its depth there is
+        // d dx / w below bankfull and the bed's depth plus the rest above, not the cell's mean d.
+        const d = await water.readDepth(), f = live ? await w.channel.readField() : null; let n = 0, n1 = 0;
+        for (let k = 0; k < d.length; k++) if (mask[k]) {
+          let h = d[k];
+          if (f && f.on[k] && f.width[k] > 0) { const full = f.width[k] * f.bedDepth[k] / dx; h = h <= full ? h * dx / f.width[k] : f.bedDepth[k] + h - full; }
+          if (h > P.WET_DEPTH_M) n++; if (h > 0.001) n1++;
+        }
         wetted.push({ hour, cells: n, cells1mm: n1 });
       }
       if (hour % 24 === 23) await dev.queue.onSubmittedWorkDone();
     }
     const u = await sub.readout();
+    let chanCells = 0; if (w.channel) { const f = await w.channel.readField(); for (let k = 0; k < mask.length; k++) if (mask[k] && f.on[k]) chanCells++; }
     W.restore(w);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N };
+    return { hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells };
   }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
@@ -101,7 +113,7 @@ export async function run(page) {
     meanMmPerDaySequence: +mmDay(an.slice(0, plan.seqDays).reduce((a, c) => a + c, 0) / plan.seqDays).toFixed(3),
     recession: { kMedian: +kMed.toFixed(3), kDays: ks.length, b: +b.toFixed(2), mFitMm: +(mFit * 1000).toFixed(2) },
     bfi: { alphaK: +bfi(an, kMed).toFixed(3), alpha098: +bfi(an, 0.98).toFixed(3) },
-    wettedNetwork: { beta: +beta.toFixed(2), cellsAtDryStart: wd[0]?.cells, cellsAtEnd: wd.at(-1)?.cells, basinCells: r.basinCells },
+    wettedNetwork: { beta: +beta.toFixed(2), cellsAtDryStart: wd[0]?.cells, cellsAtEnd: wd.at(-1)?.cells, basinCells: r.basinCells, channelCellsAtEnd: r.chanCells },
     under: r.under,
   };
   const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
