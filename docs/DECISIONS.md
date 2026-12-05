@@ -1990,3 +1990,11 @@ PLAN-SUBGRID-CHANNEL.md's part 5: White Oak Run to choose by, then NF Moormans h
 - **Checks:** no new check: part 5 is a measurement. The full suite at this commit: 99 passed, 0 failed, 1 not run on a shared GPU (59, the 2048 frame budget, which passes alone).
 - **Who:** Claude (hub) (option 1: score NF Moormans as it stands, no tuning); Claude (build).
 - **Revisit:** open item 13 (the layer's storage); `dev/analysis/subsurface-gauges.mjs`; `scenes/*/spun-*.bin.z`.
+
+### 120. The stream card before the first water step does not call the stream dry
+On Doyles River's spun-up start, paused, the main stem's card read "dry now" at 0 s (decision 119). The spun-up files (and saved files) hold the water's depth but not its flow, so the stem's discharge reads 0 until the first water step. The card said the stream was dry while its channel held water.
+- **Now** (`cardAt` and `cardLines` in `main.js`): until the first water step after the depth was set (`water.sinceDepthSet` 0), the flow row is the line already used for the time to the edge, "the water is only starting to move, so its time to the edge is not known yet", with no speed row. It is said once: the time-to-the-edge row, which would repeat it, is left out. After the first step the card reads the flow as before. From 60 s on Doyles River: "carrying 0.03 m³/s, about a fifth of normal".
+- No flux is saved in the spun-up files (Claude (hub): the wording fix, not a file change), and no new words.
+- **Check:** 86 gains 3b. On Doyles River's spun-up start, paused, before the first step: the card's flow row says the water is only starting to move, once, and nowhere "dry now". After 60 s of water it says what the stem carries.
+- **Who:** Claude (hub) asked (the wording fix); Claude (build).
+- **Revisit:** `flowUnknown` in `cardAt`, `main.js`. A flooded-ground card at 0 s would still read its speed as 0 ("still water"); spun-up starts are not flooded.

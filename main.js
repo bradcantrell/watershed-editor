@@ -620,6 +620,9 @@ async function start() {
     c.name = c.nameId ? state.names.table[c.nameId - 1] : null;
     c.normal = SUB_START_RECHARGE_MM_PER_YR / 1000 / SECONDS_PER_YEAR * c.area;   // m^3/s, R a
     c.q2 = 10 ** (BEAVER_Q2_EQ[0] + BEAVER_Q2_EQ[1] * Math.log10(c.area / M2_PER_MI2)) * M3S_PER_CFS;   // m^3/s
+    // Until the first water step after the depth was set (a spun-up start, a saved file) the flow is
+    // not known: the files hold the water's depth, not its flow, so the discharge reads 0 (decision 120).
+    c.flowUnknown = water.sinceDepthSet <= 0;
     c.lines = cardLines(c);
     return c;
   }
@@ -627,14 +630,14 @@ async function start() {
     const fix = (v) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toFixed(3));
     const km2 = c.area / 1e6, ratio = c.discharge / c.normal, n = Math.round(ratio);
     const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low(ratio) : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
-    const dry = c.discharge < CARD_DRY_M3_PER_S;
+    const dry = c.discharge < CARD_DRY_M3_PER_S, trip = tripLine(c.trip);
+    const flow = c.flowUnknown ? [CARD_UNKNOWN] : dry ? [CARD_DRY] : [CARD_FLOW(fix(c.discharge), against), CARD_SPEED(c.speed.toFixed(2))];
     return [
       c.name ? (c.tributary ? CARD_TRIBUTARY(c.name) : CARD_NAME(c.name)) : CARD_UNNAMED,
       CARD_AREA(km2 >= 1 ? km2.toFixed(1) : km2.toFixed(2)),
-      dry ? CARD_DRY : CARD_FLOW(fix(c.discharge), against),
-      ...(dry ? [] : [CARD_SPEED(c.speed.toFixed(2))]),
+      ...flow,
       ...(c.order > 0 ? [CARD_ORDER(c.order)] : []),   // 0: a stream a flood has buried, off the D8 network (model/leaf.js streamCard)
-      tripLine(c.trip),
+      ...(c.flowUnknown && trip === CARD_UNKNOWN ? [] : [trip]),   // said once
     ];
   }
   const tripLine = (trip) => trip.end === 'edge' ? CARD_EDGE(tripTime(trip.seconds)) : trip.end === 'unknown' ? CARD_UNKNOWN : CARD_NO_WAY;

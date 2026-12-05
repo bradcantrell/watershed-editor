@@ -10,6 +10,9 @@
 //    channels: each named cell is a channel cell.
 // 3. The steady start, the streams filled on base flow: the card on Doyles River's main stem says
 //    how its flow stands against normal (reported, with the ratio).
+// 3b. Doyles River's spun-up start, paused (decision 120): before the first water step the file's
+//    water has no flow yet, so the card on the main stem does not say "dry now" but that the water
+//    is only starting to move, once; after a minute of water it says what the stem carries.
 // 4. A click with the look tool on a stream shows the card; a click off the streams shows none.
 // 5. On a phone, a long press over a stream shows the card.
 import { filledGround, drainageArea, streamCard, LEAF_CHANNEL_M2 } from '../../model/leaf.js';
@@ -67,6 +70,21 @@ export async function run(page) {
       let mid = best; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && Math.abs(area[k] - area[best] / 2) < Math.abs(area[mid] - area[best] / 2)) mid = k;
       const c = await w.cardAt(...at(mid));
       res.steady = c ? { lines: c.lines, ratio: +(c.discharge / c.normal).toFixed(3), discharge: +c.discharge.toFixed(4), normal: +c.normal.toFixed(4), q2: +c.q2.toFixed(2), areaKm2: +(c.area / 1e6).toFixed(1) } : null;
+      // 3b. The spun-up start, before the first water step and after a minute of it (the page paused).
+      {
+        w.pause();
+        await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json', spun: true });
+        if (!w.spun) return { error: 'Doyles River opened without its spun-up start: nothing to test before the first step' };
+        const g2 = await T.readGround(), a2 = L.drainageArea(L.filledGround(g2, N, T.openEdges), N, dx).area;
+        let b2 = -1; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && (b2 < 0 || a2[k] > a2[b2])) b2 = k;
+        let m2 = b2; for (let k = 0; k < N * N; k++) if (nm.grid[k] === id && Math.abs(a2[k] - a2[b2] / 2) < Math.abs(a2[m2] - a2[b2] / 2)) m2 = k;
+        const before = await w.cardAt(...at(m2)), since0 = w.water.sinceDepthSet;
+        const per = Math.round(60 / w.water.dt); w.water.step(per); await w.renderer.backend.device.queue.onSubmittedWorkDone();
+        const after = await w.cardAt(...at(m2));
+        res.spun = { before: before?.lines, after: after?.lines, since0, afterQ: after?.discharge };
+        await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
+        w.resume(); w.setRain(false); await w.fillStreams();
+      }
       // 4. A click with the look tool, on the stream and off it, through the page's pointer.
       w.setTool('look'); w.setView('plan'); w.view.resetView();
       for (let q = 0; q < 3; q++) await new Promise((r) => requestAnimationFrame(r));
@@ -92,6 +110,15 @@ export async function run(page) {
   }
   if (!p.steady) throw new Error("no card on Doyles River's main stem");
   if (p.steady.lines[0] !== 'Doyles River') throw new Error(`the main stem's card is named "${p.steady.lines[0]}"`);
+  {
+    const s = p.spun, UNKNOWN = 'the water is only starting to move';
+    if (!s.before || !s.after) throw new Error(`no card on Doyles River's main stem at the spun-up start (before ${!!s.before}, after ${!!s.after})`);
+    if (s.since0 !== 0) throw new Error(`the spun-up start's water reads ${s.since0} s since its depth was set, not 0: nothing tested before the first step`);
+    if (s.before.includes('dry now')) throw new Error(`before the first water step the card calls the stem dry: ${s.before.join(' / ')}`);
+    if (s.before.filter((l) => l.startsWith(UNKNOWN)).length !== 1 || !s.before[2].startsWith(UNKNOWN)) throw new Error(`before the first water step the card's flow row does not say, once, that the water is only starting to move: ${s.before.join(' / ')}`);
+    if (!s.after.some((l) => l.startsWith('carrying'))) throw new Error(`after a minute of water the card does not say what the stem carries: ${s.after.join(' / ')} (${s.afterQ} m3/s)`);
+    out.spunStart = `before the first step: ${s.before.join(' / ')}; after 60 s: ${s.after.join(' / ')}`;
+  }
   out.steady = `${p.steady.lines.join(' / ')} (flow ${p.steady.discharge} m3/s against R a ${p.steady.normal}, ratio ${p.steady.ratio}; Q2 ${p.steady.q2} m3/s at ${p.steady.areaKm2} km2)`;
 
   // 4. The click, as a mouse.
