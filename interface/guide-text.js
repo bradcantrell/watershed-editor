@@ -34,13 +34,19 @@ export const GUIDE_STEPS = [
 <p>You can wall off an edge with the <b>walls on the map edges</b> buttons so water cannot leave there.</p>`,
   },
   {
+    id: 'channels', target: '[data-value="depth"]', title: 'streams in their channels',
+    text: `<p>The map is cut into square cells, 10 metres across on the real places, and most streams are narrower than that. So each stream cell has a channel of its own width and depth, worked out from measured Virginia streams. A small brook is under a metre wide, and Doyles River about 2 metres between storms.</p>
+<p>Between storms the water runs in that channel, a few centimetres deep, and is drawn at its own width. In a flood it fills the channel and spills over the banks onto the valley floor.</p>
+<p>A stream's bed lets water through far more slowly than the loose forest soil beside it, so a stream keeps its water as it runs downhill instead of losing it back into the ground.</p>`,
+  },
+  {
     id: 'shape', target: '[data-group="tool"]', title: 'shaping the ground',
     text: `<p><b>raise</b>, <b>lower</b>, <b>smooth</b> and <b>flatten</b> work like brushes. <b>wall</b> builds a bank or a dam with a level top along a line you drag, and water backs up behind it. <b>channel</b> digs a ditch along your line.</p>
 <p><b>spring</b> adds water at one spot, as a spring or a pipe would. <b>paint rain</b> paints where rain falls, when rain is set to fall only where <b>painted</b> and the rain is on.</p>`,
   },
   {
     id: 'erosion', target: ['[data-group="erosion"]', '[data-group="overlay"]'], title: 'wearing away and laying down',
-    text: `<p>Running water drags on the ground. Where it pushes hard enough, in streams and gullies, it picks up loose soil and carries it. Where it slows down, in pools and on flat ground, it drops it again.</p>
+    text: `<p>Running water drags on the ground. Where it pushes hard enough, in streams and gullies, it picks up loose soil and carries it. Where it slows down, in pools and on flat ground, it drops it again. In a stream the water stands deeper in its narrow channel than it would spread over the whole cell, so it pushes harder on the bed.</p>
 <p>A thin sheet of water running over a slope does not push hard enough to tear up ground held by roots and leaf litter, so hillslopes wear away far more slowly than stream beds. <b>cut / fill</b> shows where ground was worn away (pink) and where it was laid down (green).</p>`,
   },
   {
@@ -56,6 +62,7 @@ export const GUIDE_STEPS = [
   {
     id: 'longterm', target: '[data-group="groundMode"]', title: 'thousands of years',
     text: `<p><b>long term</b> skips the single storms and runs the landscape forward with average weather, 200 years a step. In a short time you see thousands of years. Rivers deepen their valleys, soil creeps off the ridges and fills the hollows, and lakes fill with sediment.</p>
+<p>Rock under the soil slowly breaks down into new soil, fastest where the soil is thin, a little under a tenth of a millimetre a year on bare rock. So the hills keep their soil and their forest as the valleys deepen.</p>
 <p>The rates were set to match how fast the Blue Ridge is really wearing down, measured from rare atoms that cosmic rays make in quartz.</p>`,
   },
   {
@@ -119,6 +126,7 @@ export const GUIDE_STEPS = [
   {
     id: 'card', target: '[data-value="look"]', title: 'reading a stream',
     text: `<p>With the <b>look</b> tool, click a stream, or press and hold on a phone. Its card says how much land drains to it, how much water it carries and how fast, its order, and how long its water takes to reach the edge. On the real places it also gives the stream's name, from the US Geological Survey's map of streams.</p>
+<p>Click flooded ground away from a stream and the card says how deep and how fast the water is there instead. When a place has just opened, the card says the water is only starting to move until it has run for a moment.</p>
 <p>The card also compares the flow with normal. Normal is what the stream would carry between storms, from the water seeping up from the ground. A flood is the high water of a typical year or two.</p>
 <p><b>follow downstream</b> draws the stream from there to the edge of the map. It shows the ground and the water along the way, the flow on the right, and the time the water takes marked along the top.</p>`,
   },

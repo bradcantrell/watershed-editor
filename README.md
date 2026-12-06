@@ -32,6 +32,12 @@ It runs in the browser on the GPU (three.js with WebGPU) as a single page with a
 
 The plans are in [stage 1](docs/STAGE-1-PLAN.md) and [stage 2](docs/STAGE-2-PLAN.md). Every choice, with its alternatives and sources, is in [DECISIONS](docs/DECISIONS.md), known gaps in [OPEN-ITEMS](docs/OPEN-ITEMS.md), and a status summary in [STATUS](docs/STATUS-2026-11-29.md). The models and data used (SPACE, TOPMODEL, Landlab, 10Be rates, NLCD and others) are cited there and in the code where they are used.
 
+## What the model gets wrong
+
+- **Streams run too low in long dry spells.** Compared with two USGS stream gauges in the Blue Ridge, White Oak Run and the North Fork of the Moormans River, the model's streams shrink faster after rain stops. After two weeks without rain they carry roughly half to two thirds of what the real streams do. The water under the ground drains away in days to weeks, where the real hills hold some of it for months to years in weathered rock deeper down. A deeper store is proposed in [PLAN-GROUNDWATER-ZONE](docs/PLAN-GROUNDWATER-ZONE.md) and tracked as open item 13 in [OPEN-ITEMS](docs/OPEN-ITEMS.md).
+- **How fast water soaks through a stream's bed is a guess.** The rate (1e-7 m/s) is the low end of a published range, and it has not yet been checked against the source paper (open item 38).
+- **Streams in steep notches can look broken from far off.** Seen from a distance, a stream at the bottom of a narrow, steep-sided notch can draw as a dashed line, because the near bank hides part of it. The water itself is continuous.
+
 ## Running it
 
 Serve this folder with any static server and open `index.html` in a browser with WebGPU (recent Chrome or Edge). There is no build step. The page loads ES modules through an import map, with three.js vendored in `vendor/`.

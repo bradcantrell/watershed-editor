@@ -2019,3 +2019,17 @@ The video stills at 0d98221 showed nothing of Doyles River from 1 km in 3D (W1, 
 - **Cost:** check 07 at 1024, alone: drawing median 6.9 ms a frame, GPU draw 1.22 ms. The full suite: 99 passed, 0 failed, 1 not run on a shared GPU (07, which passes alone).
 - **Who:** Claude (hub) asked (a display floor, the model unchanged); Claude (build).
 - **Revisit:** `CHANNEL_DRAW_MIN_PX`, `WATER_STREAM`, `CANOPY_LIFT_M` and the second pass in `view/terrainView.js`; `TREE_STRIP_CLEAR` in `view/plants.js`; the notch case.
+
+### 122. The channel inside the cell, part 6: the guide, and what the model gets wrong
+PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose check; the README's points also passed its cite check.
+- **The guide** (`interface/guide-text.js`):
+  - A new step, "streams in their channels" (after "where the water goes", pointing at the depth view): streams narrower than the cells, each with its own channel worked out from measured Virginia streams (Lotspeich 2009's Piedmont curve standing in for the Blue Ridge, decision 112); base flow in the channel and floods over the banks; the bed letting water through far more slowly than the forest soil (no number: the streambed rate is unsourced, open item 38).
+  - "wearing away and laying down": a stream's water stands deeper in its narrow channel, so it pushes harder on the bed (decision 118).
+  - "thousands of years": rock breaks down into new soil, a little under a tenth of a millimetre a year on bare rock (Heimsath et al. 1997's 77 m/Myr, decision 117), so the hills keep their soil and forest.
+  - "reading a stream": the card on flooded ground, and "only starting to move" when a place has just opened (decisions 118, 120).
+- **The README** gains "What the model gets wrong" (the gauge finding stays out of the guide, Claude (hub)):
+  - streams run too low in long dry spells (decision 119; open item 13; docs/PLAN-GROUNDWATER-ZONE.md);
+  - the streambed rate is a guess (open item 38);
+  - streams in steep notches can draw as dashes from far off (decision 121).
+- **Checks:** 33 and 55 (the guide's steps and their targets, on a phone) pass. The full suite is run after the video session's renders, which hold the GPU (Claude (hub): the video session takes the tree first).
+- **Who:** Claude (hub) (prose and cite checks, the README section); Claude (build).
