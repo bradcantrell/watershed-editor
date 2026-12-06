@@ -1998,3 +1998,24 @@ On Doyles River's spun-up start, paused, the main stem's card read "dry now" at 
 - **Check:** 86 gains 3b. On Doyles River's spun-up start, paused, before the first step: the card's flow row says the water is only starting to move, once, and nowhere "dry now". After 60 s of water it says what the stem carries.
 - **Who:** Claude (hub) asked (the wording fix); Claude (build).
 - **Revisit:** `flowUnknown` in `cardAt`, `main.js`. A flooded-ground card at 0 s would still read its speed as 0 ("still water"); spun-up starts are not flooded.
+
+### 121. Base-flow streams legible in 3D: a 3 px floor, their own colour, and through the canopy (display floors; amends decision 118)
+The video stills at 0d98221 showed nothing of Doyles River from 1 km in 3D (W1, W4). Its strip was there, but too faint and too narrow, and under the trees. Students should see where the streams are between storms (Claude (hub)). All of this is display; the model's channel, its width, its water and the plants are unchanged.
+- **Why it vanished.**
+  - The strip's floor was 1.5 px.
+  - Its colour was the water's look, which fades out below 5 cm of depth (`WATER_EDGE_M`). A base-flow channel 3 cm deep was drawn at about half opacity, grey-green on the olive ground.
+  - Trees stood in it. They are kept off a stream's cell only where the cell's mean depth passes `TREE_STREAM_DEPTH_M` (5 mm). At base flow that mean is 3-6 mm on Doyles River's main stem (its water is in a channel about 2 m wide), and less upstream.
+  - At 40 degrees, crowns 25 m tall in the cells beside the stream hide the ground some 30 m behind them.
+- **Now** (`view/terrainView.js`, `view/plants.js`):
+  - `CHANNEL_DRAW_MIN_PX` is 3 (was 1.5).
+  - Below bankfull a channel's strip has its own colour, `WATER_STREAM` (a clear saturated blue), at `WATER_STREAM_ALPHA` 0.92 whatever its depth. The water's look elsewhere is as before.
+  - No tree is drawn whose crown would come within `TREE_STRIP_CLEAR` (0.7) of its radius of a wet channel strip's edge. The place kernel reads the channel field and looks at the strips of the tree's cell and the eight around it.
+  - A second pass of the water's mesh draws the strips alone, at 0.45 of their opacity (`CANOPY_STRIP_ALPHA`). It is moved toward the camera along the line of sight by `CANOPY_LIFT_M` (40 m), so it covers the same pixels. Crowns no longer hide the stream, which shows faint through the canopy. A hill more than 40 m in front still hides it.
+- **Before and after:** Doyles River at 1024 from 1 km, 40 degrees up, as W4 (day 196, the same warm-up). Before, a grey thread in the open and nothing under the trees. After, blue lines in the open that join into the network, and the main stem traced faintly through the riparian forest.
+- **A notch hides a strip's near half.** On check 93's trough (a channel in a notch one cell wide between 5 m walls), from 40 degrees only one pixel row of the strip showed: the notch's near face, seen edge-on, hides the rest. A 1 m depth bias and the polygon offset (either sign) changed nothing, so it is not z-fighting. With banks 0.5 m high all three rows show. Streams in steep DEM notches may show in dashes from far off. Open.
+- **Check 99** gains case 4. On the same channel with banks 0.5 m high, with the water's look, seen as W4 sees Doyles River (40 degrees up, fov 40, looking across it): the strip in the stream's colour is at least 3 px across, at 1 km and 2 km.
+  - Measured: 3 px at both. At its width the 3 m channel is 3.7 px and 1.9 px.
+  - Cases 1-3 are unchanged: 3.00 m below bankfull, 19.9 m above. Zoomed out, the strip is now 3 px.
+- **Cost:** check 49 at 1024, alone: drawing median 6.9 ms a frame, GPU draw 1.22 ms. The full suite: 99 passed, 0 failed, 1 not run on a shared GPU (49, which passes alone).
+- **Who:** Claude (hub) asked (a display floor, the model unchanged); Claude (build).
+- **Revisit:** `CHANNEL_DRAW_MIN_PX`, `WATER_STREAM`, `CANOPY_LIFT_M` and the second pass in `view/terrainView.js`; `TREE_STRIP_CLEAR` in `view/plants.js`; the notch case.

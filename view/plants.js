@@ -12,6 +12,7 @@
 // conifers) at true size (decision 36); beyond the window the ground's cover colour carries the
 // forest. Hidden in the map view, which stays cartographic.
 
+import { PIPES } from '../model/pipes.js';
 import { InstancedBufferGeometry, BufferAttribute, Mesh, MeshBasicNodeMaterial, IcosahedronGeometry, CylinderGeometry, ConeGeometry, Group, Vector2, Vector3 } from 'three';
 import {
   Fn, If, instancedArray, instanceIndex, int, float, vec2, vec3, vec4, uniform, varying, attribute, max, min, mix, smoothstep,
@@ -135,6 +136,7 @@ export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D 
 const STAND_M = 45;                     // m; the scale of clumps and gaps in the canopy; chosen
 const GAPS = [-0.85, -0.55];              // stand noise below the first: a gap; above the second: full density; chosen
 const CONIFER_H = [28, 19];    // m; white pine in coves (tall), pitch and Virginia pine on dry slopes
+export const TREE_STRIP_CLEAR = 0.7;   // share of a crown's radius kept clear of a channel strip's edge (no tree closer); chosen, so the strip shows between the crowns from 1 km (decision 121)
 export const TREE_STREAM_DEPTH_M = 0.005;   // m; on a stream's cell, no tree drawn where the water is deeper than this, where the water look starts to draw it (WATER_EDGE_M[0] in view/terrainView.js); chosen
 export const SLOT_M = 9;       // m between tree candidates (crowns overlap: a closed canopy); chosen
 export const SLOTS_ACROSS = 420;   // slots across the window round the target (3.8 km); chosen for frame time
@@ -235,7 +237,23 @@ export class Plants {
         // turns to the canopy's colour at the same rate (terrainView).
         const f = fade.mul(near);
         const shown = hash(hx, hz, 11).lessThan(f);
-        const size = select(isTree.and(inside).and(shown), f, float(0));
+        // Nor one whose crown would hang over a channel's water below bankfull (model/channel.js): the
+        // strip is drawn w wide along the channel (view/terrainView.js), and at base flow the cell's mean
+        // depth is under TREE_STREAM_DEPTH_M, so the rule above keeps the cell's trees. A display
+        // choice (decision 121): the model's plants are unchanged.
+        const CH = this.ecology.water.channel, D = this.ecology.water.depth;
+        const clear = float(1).toVar();
+        for (let oj = -1; oj <= 1; oj++) for (let oi = -1; oi <= 1; oi++) {
+          const ki = clamp(cx.add(oi), int(0), int(N - 1)), kj = clamp(cz.add(oj), int(0), int(N - 1)), kk = kj.mul(N).add(ki);
+          const fc = CH.element(kk), dir = floor(fc.y.mul(0.5));
+          let ox = float(0), oy = float(0);
+          PIPES.forEach((pp, n) => { ox = select(dir.equal(n), float(pp.ox), ox); oy = select(dir.equal(n), float(pp.oy), oy); });
+          const a = vec2(float(ki).add(0.5), float(kj).add(0.5)).mul(dx), ab = vec2(ox, oy).mul(dx), pt = vec2(wx, wz);
+          const t = clamp(dot(pt.sub(a), ab).div(max(dot(ab, ab), 1e-6)), 0, 1), dist = pt.sub(a.add(ab.mul(t))).length();
+          const wet = fract(fc.y.mul(0.5)).greaterThan(0.25).and(fc.z.greaterThan(0)).and(D.element(kk).greaterThan(0));
+          If(wet.and(dist.lessThan(fc.z.mul(0.5).add(radius.mul(TREE_STRIP_CLEAR)))), () => { clear.assign(0); });
+        }
+        const size = select(isTree.and(inside).and(shown).and(clear.greaterThan(0.5)), f, float(0));
         // The ground's normal as the terrain draws it (exaggerated heights), to light the crown as
         // the slope it stands on is lit.
         const kx = ex.div(2 * dx);

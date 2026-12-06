@@ -172,10 +172,20 @@ const GLINT_POWER = 180;                    // chosen
 // rest of the cell is dry. Each pixel looks at the strips of its own cell and the eight around it,
 // so they join into the network. Above bankfull the whole cell is water, as before. A strip is drawn
 // at least CHANNEL_DRAW_MIN_PX wide on the screen, so a stream a few metres wide does not vanish
-// from a map of the whole landscape.
-const CHANNEL_DRAW_MIN_PX = 1.5;   // px; chosen
+// from a map of the whole landscape or from a view over the forest, and in its own colour, brighter
+// than the water's look, so base flow reads against the trees and the ground (decisions 118, 121).
+// Both are display floors: the model's channel, its width and its water are unchanged.
+const CHANNEL_DRAW_MIN_PX = 3;     // px; chosen (1.5 in decision 118 left Doyles River unseen from 1 km in 3D)
+const WATER_STREAM = [0.12, 0.52, 0.86];   // a channel's water below bankfull, a clear saturated blue; chosen
+const WATER_STREAM_ALPHA = 0.92;           // its opacity, whatever its depth (the look's fades with depth below WATER_EDGE_M); chosen
+// Under a forest the trees hide the strip (a 25 m crown hides the ground some 30 m behind it seen at
+// 40 degrees). A second pass draws the strips alone, faint, moved toward the camera along the line
+// of sight by CANOPY_LIFT_M (so the same pixels): the trees no longer hide them, a hill in front still
+// does. A display choice (decision 121).
+const CANOPY_LIFT_M = 40;                  // m (drawn) toward the camera: over the tallest crowns (cove forest about 30 m, view/plants.js TREE); chosen
+const CANOPY_STRIP_ALPHA = 0.45;           // the strip seen through the canopy, as a share of WATER_STREAM_ALPHA; chosen
 
-function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
+function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCanopy = false } = {}) {
   const N = terrain.size, dx = terrain.cellSize;
   const H = terrain.heightReadOnly(), Z = terrain.changeReadOnly();
   const { depth, velocity, channel: CH } = water.heightNodes();
@@ -204,7 +214,8 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   mat.polygonOffset = true;           // keep thin water in front of the ground it lies on
   mat.polygonOffsetFactor = -2;
   mat.polygonOffsetUnits = -8;
-  mat.positionNode = vec3(px, surface.mul(ex), pz);
+  const at0 = vec3(px, surface.mul(ex), pz);
+  mat.positionNode = throughCanopy ? at0.add(normalize(cameraPosition.sub(at0)).mul(CANOPY_LIFT_M)) : at0;
   const v3 = (a) => vec3(a[0], a[1], a[2]);
   const hash = (q) => fract(sin(q.mul(12.9898)).mul(43758.5453));
   // The nearest channel strip covering this pixel: its depth, velocity, and whether there is one.
@@ -231,12 +242,13 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
   };
   const look = Fn(() => {
     const s = strip(), inStrip = s.found.greaterThan(0.5);
+    if (throughCanopy) inStrip.not().discard();   // the second pass: the strips alone
     const dShow = select(inStrip, s.h, vDepth).toVar(), velShow = select(inStrip, s.v, vVel).toVar(), speedShow = velShow.length().toVar();
     dShow.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
     const n = normalize(vN);
     const view = normalize(cameraPosition.sub(vDrawn));
     const sun = vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
-    const body = mix(v3(WATER_SHALLOW), v3(WATER_DEEP), smoothstep(0, WATER_DEEP_AT_M, dShow));
+    const body = select(inStrip, v3(WATER_STREAM), mix(v3(WATER_SHALLOW), v3(WATER_DEEP), smoothstep(0, WATER_DEEP_AT_M, dShow)));
     const fres = pow(float(1).sub(max(dot(n, view), 0)), 5).mul(0.96).add(0.04);
     const glint = pow(max(dot(reflect(sun.negate(), n), view), 0), GLINT_POWER).mul(1.4);
     // Streaks: lanes across the flow, each with its own phase, drifting along it at the water's speed.
@@ -252,15 +264,15 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time) {
     const tDepth = log2(max(dShow, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
     const tSpeed = speedShow.div(SPEED_RAMP_MAX_M_PER_S);
     const col = select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
-    const alpha = select(overlay.equal(0), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88), float(0.9));
-    return vec4(col, alpha);
+    const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88)), float(0.9));
+    return vec4(col, throughCanopy ? alpha.mul(CANOPY_STRIP_ALPHA) : alpha);
   })();
   mat.colorNode = look.xyz;
   mat.opacityNode = look.w;
 
   const mesh = new Mesh(geometry, mat);
   mesh.frustumCulled = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = throughCanopy ? 2 : 1;
   return mesh;
 }
 
@@ -302,12 +314,14 @@ export class TerrainView {
     this.water = water;
     this.ecology = ecology;
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
-    if (this.waterMesh) { this.scene.remove(this.waterMesh); this.waterMesh.material.dispose(); this.waterMesh = null; }
+    for (const m of [this.waterMesh, this.stripMesh]) if (m) { this.scene.remove(m); m.material.dispose(); }
+    this.waterMesh = this.stripMesh = null;
     this.mesh = this._buildMesh(terrain);
     this.scene.add(this.mesh);
     if (water) {
       this.waterMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay, this.time);
-      this.scene.add(this.waterMesh);
+      this.stripMesh = buildWaterMesh(this.mesh.geometry, terrain, water, this.exaggeration, this.overlay, this.time, { throughCanopy: true });
+      this.scene.add(this.waterMesh, this.stripMesh);
       this._showWater();
     }
     if (this.plants) { this.scene.remove(this.plants.group); this.plants.dispose(); this.plants = null; }
@@ -340,7 +354,7 @@ export class TerrainView {
   _showWater() {
     const k = this.overlay.value, streams = this.streamsOn && this.mode === 'plan';
     this.streamsShown.value = streams ? 1 : 0;
-    if (this.waterMesh) this.waterMesh.visible = k <= 2 && !(streams && k === 0);
+    if (this.waterMesh) this.waterMesh.visible = this.stripMesh.visible = k <= 2 && !(streams && k === 0);
   }
   // Show where painted rain falls (a blue tint on the ground).
   setRainMapVisible(on) { this.rainMapVisible.value = on ? 1 : 0; }
