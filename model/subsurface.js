@@ -210,6 +210,18 @@ export class Subsurface {
     this.k.clearPend = perCell((i) => { const pd = this.pend.element(i).toVar(); this.pend.element(i).assign(vec4(0, 0, pd.z, 0)); });   // what came out of the ground and what waits to recharge, dropped (the relaxed start)
     this.k.clearLedger = perCell((i) => { LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
     this.k.touch = Fn(() => { TE.element(0).assign(Dd.element(0).x); })().compute(1);
+    // The steady start's last touch, for the zone (decision 123): its whole store relaxes slowly (about
+    // m / R, 81 days), its deficits' pattern fast. So after the relaxation every cell's deficit moves by
+    // m ln(out / (R A)), with out what it let out (seeping up and through the edges) over the last
+    // `steadyS` seconds, summed on the GPU (k.sums first): TOPMODEL's outflow goes as exp(-S / m).
+    this.u.steadyR = uniform(0); this.u.steadyS = uniform(1);
+    this.k.shift = perCell((i) => {
+      const acc = float(0).toVar();
+      Loop(C.SUM_PARTS, ({ i: k }) => { const v = this.sums.element(k); acc.addAssign(v.y.add(v.z)); });
+      const ratio = acc.div(max(u.steadyR.mul(u.steadyS).mul(total), 1e-30));
+      const d0 = Dd.element(i).x, d = d0.add(u.m.mul(log(max(ratio, 1e-6))));
+      Dd.element(i).assign(vec2(select(d0.greaterThan(0), max(d, 0), d0), 0));   // saturated cells stay so (they seep)
+    });
     if (below) this.k.wet = perCell((i) => {
       const d1 = Dd.element(i).x, dg = below.deficit.element(i).x;
       this.wet.element(i).assign(vec2(max(this.impliedIndex(d1), below.impliedIndex(dg)), min(d1, dg)));
@@ -222,15 +234,19 @@ export class Subsurface {
 
   // Advance by `seconds`, in sub-steps no longer than maxStep (a check on ground of known, gentler
   // slope may allow longer ones; the kernel's limit keeps any steeper cell stable).
+  // With the groundwater zone: one sub-step for both, the shorter of their limits, the zone after the
+  // layer in each, so it takes each sub-step's drainage as it comes (not a whole span's at once).
   step(seconds, maxStep = this.maxStep) {
     if (!(seconds > 0)) return;
-    const n = Math.max(1, Math.ceil(seconds / maxStep));
+    const Z = this.below, lim = Z ? Math.min(maxStep, Z.maxStep) : maxStep;
+    const n = Math.max(1, Math.ceil(seconds / lim));
     this.u.dt.value = seconds / n;
+    if (Z) Z.u.dt.value = seconds / n;
     const b = [];
-    for (let k = 0; k < n; k++) b.push(this.k.te, this.k.move);
+    for (let k = 0; k < n; k++) { b.push(this.k.te, this.k.move); if (Z) b.push(Z.k.te, Z.k.move); }
     this.renderer.compute(b);
     this.time += seconds;
-    this.below?.step(seconds);   // the zone under it, over the same seconds (its recharge waits in pend.w)
+    if (Z) Z.time += seconds;
   }
   // After a batch of water steps: the layer over the same seconds (the bucket's drainage, handed
   // over in pend.x, is its recharge), then what came out of the ground onto the surface.
@@ -280,7 +296,7 @@ export class Subsurface {
   // takes the formula under R, and the layer, where the zone has room, holds only the perched water
   // R / C that drains it (mp - R / C, if drier than the formula's); where the zone is saturated it
   // drains as before. Then the relaxation, both together.
-  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = C.SUB_RELAX_DAYS } = {}) {
+  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = this.below ? C.GROUNDWATER_RELAX_DAYS : C.SUB_RELAX_DAYS } = {}) {
     if (this.below) this.below.startSteady(env, rechargeMPerS, { relaxDays: 0 });
     if (this._steadyEnv !== env) {
       const T0 = this.T0, total = this.terrain.cellCount, u = this.u, below = this.below, Cgw = C.GROUNDWATER_C_PER_H / 3600;
@@ -304,7 +320,14 @@ export class Subsurface {
     if (relaxDays > 0) {
       const keep = this.u.recharge.value;
       this.u.recharge.value = rechargeMPerS;
-      this.step(relaxDays * 86400);
+      if (this.below && relaxDays > 1) {   // the zone: the last day measured, then its store set to let out R
+        const Z = this.below;
+        this.step((relaxDays - 1) * 86400);
+        this.renderer.compute(Z.k.clearLedger);
+        this.step(86400);
+        Z.u.steadyR.value = rechargeMPerS; Z.u.steadyS.value = 86400;
+        this.renderer.compute([Z.k.sums, Z.k.shift]);
+      } else this.step(relaxDays * 86400);
       this.u.recharge.value = keep;
       this.renderer.compute(this.k.clearPend);
       if (this.below) this.renderer.compute(this.below.k.clearPend);
@@ -322,7 +345,11 @@ export class Subsurface {
     this.renderer.compute(this.k.sums);
     const a = await this._read(this.sums), A = this.terrain.cellSize ** 2, s = [0, 0, 0, 0];
     for (let k = 0; k < a.length; k += 4) for (let c = 0; c < 4; c++) s[c] += a[k + c];
-    return { time, start, handed, stale: start !== this.starts, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
+    const r = { time, start, handed, stale: start !== this.starts, deficit: s[0] * A, returned: s[1] * A, outUnder: s[2] * A, recharged: s[3] * A };
+    // With the groundwater zone: what came out of either store and what left under the edges from
+    // either (the readout's seeping counts both); the zone's own, and its deficit, besides.
+    if (this.below) { const z = await this.below.readout(); r.returned += z.returned; r.outUnder += z.outUnder; r.deepReturned = z.returned; r.deepDeficit = z.deficit; }
+    return r;
   }
   async readPending() { return this._read(this.pend); }
   // The transmissivity's form and parameters (part 3): { form: 'exponential' | 'power', m, n, mp }.

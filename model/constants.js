@@ -367,6 +367,7 @@ export const GROUNDWATER_C_PER_H = 0.06;             // 1/h, C: the storm-flow z
 // al. 1991, as Wolock 1993, which the paper used), on 3DEP block-averaged to each cell size, over
 // the 237 ha basin (tools/sfbr_topoindex.py; decision 123): Q0gw = T0gw exp(-lambda), so T0gw =
 // Q0gw exp(lambda). By cell size (m): lambda.
+export const GROUNDWATER_RELAX_DAYS = 30;           // days of the relaxed start with the zone, after which its store is set to let out the recharge (Subsurface.startSteady, k.shift: the store relaxes over about m / R, 81 days, its pattern within weeks); chosen (2026-12-06, decision 123)
 export const GROUNDWATER_SFBR_LAMBDA = { 10: 6.40, 20: 6.77, 30: 7.01, 38: 7.17, 76: 7.58 };   // 10 and 20 m: our 1024 and 512 grids (and balanced power's 20 m cells); 30 m: the paper's; 38 and 76 m: the overview's
 export const GROUNDWATER_LAMBDA_AT_M = 'model';      // the cell size whose lambda sets T0gw: the grid's own (Claude (hub), decision 123, revisable): lambda falls on finer grids and T0 makes up for it, so the model on SFBR's own ground at its own cell size gives Scanlon's Qgw (a number of m: that cell size, e.g. 30 for the paper's DEM)
 

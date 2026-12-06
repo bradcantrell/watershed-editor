@@ -90,6 +90,7 @@ const GPU_ERROR_NOTICE_MS = 60000;       // ms the notice of a graphics card err
 const GPU_ERROR_NOTICE = `the graphics card reported an error, so part of the view may not be drawn. Please send the lines that start with "watershed GPU error" from the browser's console`;
 const GPU_LOST_NOTICE = `the graphics card stopped working for this page. Reload it, and please send the text from the browser's console`;
 const FILL_NOTICE = 'filling the streams with water seeping up from the ground';
+const DEEP_LINE = (v) => `of that, from water held deep in the weathered rock <span class="hv">${v}</span> m&sup3;/s`;   // the groundwater zone (decision 123); prose-linted
 const FILL_MS_GOVERNED = 1500;           // ms of wall time at most for the spin-up on balanced and saver; chosen (the hub, 2026-12-02)
 const FILL_MS_FULL = 1000;               // ms at full power; chosen (the hub, 2026-12-02)
 const FILL_CHUNK_MS = 150;               // ms of GPU work a chunk of the spin-up aims at, so its cap is kept; chosen
@@ -1581,6 +1582,7 @@ async function start() {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
       lines.push(`water on the land <span class="hv">${Math.round(r.stored).toLocaleString()}</span> m&sup3;`);
       lines.push(`seeping up from the ground <span class="hv">${(r.seeping ?? 0).toFixed(2)}</span> m&sup3;/s`);
+      if (r.seepingDeep !== undefined) lines.push(DEEP_LINE((r.seepingDeep ?? 0).toFixed(2)));
     }
     // Frames per second as drawn (the display's refresh caps it, 60 at most on a 60 Hz screen), and
     // the GPU's own time per frame from timestamp queries: the cost of a frame.
@@ -1645,6 +1647,7 @@ async function start() {
           // always spans one run of the ground's clock.
           const p = state.underReadout?.start === u.start ? state.underReadout : null;
           r.seeping = p && u.time > p.time && u.returned >= p.returned ? (u.returned - p.returned) / (u.time - p.time) : (p ? state.readout?.seeping ?? 0 : 0);
+          if (u.deepReturned !== undefined) r.seepingDeep = p?.deepReturned !== undefined && u.time > p.time && u.deepReturned >= p.deepReturned ? (u.deepReturned - p.deepReturned) / (u.time - p.time) : (p ? state.readout?.seepingDeep ?? 0 : 0);   // of it, from the groundwater zone (decision 123)
           r.seepingKnown = !!p && u.time > p.time && u.handed > p.handed;   // measured across at least one of the ground's hand-offs to the surface
           if (!u.stale) state.underReadout = u;
           r.startedAt = startedAt; state.readout = r; settleTest(r); governor();

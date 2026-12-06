@@ -2083,4 +2083,21 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Found while building:** in the zone's kernel, the layer's drainage (pend.w) has to be read into a variable before it is cleared. TSL inlines a read where it is used, so the first build read it after the clear: 120,280 m³ drained from the layer on Doyles at 512 in a day, and none reached the zone. Now the layer's leak and the zone's recharge agree to the cubic metre (92,543.6 m³ over that day).
 - **Why the layer sits near mp between storms.** C = 0.06 h⁻¹ drains the layer's perched water in about 17 h, while the steady recharge R (180 mm/yr) is 0.02 mm/h. So the layer balances at R / C = 0.34 mm of perched water wherever the zone has room, and nearly all the recharge passes to the zone, as in Scanlon's 99.9 % initial groundwater share. Where the zone is saturated, nothing drains down and the layer runs as before.
 - **Part 1 built** (behind `GROUNDWATER_ON`, false): the zone, its eq. 5 recharge, the steady start's first form and the wetter-of-two readers. With the switch off the full suite is unchanged: 99 passed, 1 not judged on a shared GPU, and 59 (the 2048 frame budget) failed in the suite at 17.4 ms but passes alone (8.0 ms).
+- **Part 2, the steady start** (`Subsurface.startSteady`, `GROUNDWATER_RELAX_DAYS`):
+  - One sub-step for both stores, the shorter of their limits, with the zone after the layer in each. At first the zone was stepped after the layer's whole span, so 30-60 days of the layer's drainage fell into its first sub-step, and the start overshot to 1.32 times the recharge and then dipped.
+  - The zone's whole store relaxes slowly, over about m / R (81 days), while its pattern settles within weeks. So after 30 days of relaxation its last day's outflow is summed on the GPU, and each unsaturated cell's deficit moves by m ln(out / (R A)) (`k.shift`; TOPMODEL's outflow goes as exp(-S / m)). Saturated cells stay so; shifting them too dried the seeps for a day.
+  - **Measured** on Doyles at 512, with the steady recharge kept on after the start, the zone's outflow over R × area:
+
+    | day | 1 | 2 | 5 | 10 | 30 | 90 |
+    |---|---|---|---|---|---|---|
+    | zone outflow / RA | 0.969 | 0.984 | 0.996 | 1.002 | 1.010 | 1.013 |
+
+    The layer lets out 0.2-0.4 % of R besides. A new landscape at 512 takes 2.5 s to load with the zone.
+- **Part 3, the checks:**
+  - **68** runs twice, without and with the zone. With it, the ground's change is both stores', and a new hand-off has what the layer drained down equal what the zone took in. Without: residual -8.2e-6 of the rain, as before. With: -6.9e-6; 7,869 m³ drained down and 7,869 m³ taken in (hand-off -7.4e-10).
+  - **New 100:** on a plane of slope 0.1 draining to an open south edge, the zone alone, from its steady state, with the recharge stopped and the layer dry. 1/q is linear in time over days 6-40, r² 1.0000, with m 39.5 mm against mgw 40.1 mm (-1.4 %; the limit is 15 %), and the zone's deficit never goes below 0.
+    - Its half-life m / q is 2,088 h at q 0.46 mm/day. Scanlon's 471 h average is at their typical low flow of about 2 mm/day, so the two agree once the flow is taken into account.
+  - **New 101:** the plants from suitability at the steady start, with the zone and without. 2.13 % of the cover differs on the generated hills and 2.97 % on Doyles River at 512; the leading community changes on 2.0 % and 3.1 % of cells. The limit is 5 % (Claude (hub)).
+- **Part 4, the readout:** with the zone, "seeping up from the ground" counts both stores, and a line follows it, "of that, from water held deep in the weathered rock X m³/s" (prose-linted). `Subsurface.readout` folds in the zone's seepage and outflow under the edges, and gives its own seepage and deficit as well.
+- **The full suite** with the switch off: 102 passed, 0 failed. 68, 100 and 101 were run again on the final code.
 - **Revisit:** where the zone's water comes back up (Claude (hub)'s pick); mp standing in for Smaxsf; open item 13.

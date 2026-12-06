@@ -6,7 +6,8 @@
 // hydrograph, the final recession (daily k, the shape b of -dq/dt ~ q^b, TOPMODEL's m from 1/q
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
-// petMmPerDay, spinDays, seqDays, dryDays, channel (default true) }, e.g.
+// petMmPerDay, spinDays, seqDays, dryDays, channel (default true), groundwater (the zone under the layer,
+// decision 123; default the page's GROUNDWATER_ON) }, e.g.
 //   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
 // Writes out/gauge-runs/<site>-<label>.json (git-ignored).
 import fs from 'node:fs';
@@ -30,6 +31,7 @@ export async function run(page) {
     const { Fn, instancedArray, float } = await import('three/tsl');
     const w = window.watershed, C = w.constants, dev = w.renderer.backend.device;
     const url = `/out/gauge-scenes/${P.site}/scene.json`;
+    if (P.groundwater !== undefined) w.setGroundwater(P.groundwater);
     await w.newLandscape({ kind: 'scene', scene: url });
     const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
     const mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
@@ -79,10 +81,12 @@ export async function run(page) {
       if (hour % 24 === 23) await dev.queue.onSubmittedWorkDone();
     }
     const u = await sub.readout();
+    const zoneBuilt = !!sub.below;
     let chanCells = 0; if (w.channel) { const f = await w.channel.readField(); for (let k = 0; k < mask.length; k++) if (mask[k] && f.on[k]) chanCells++; }
     W.restore(w);
+    w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells };
+    return { zoneBuilt, hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells };
   }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
@@ -108,7 +112,7 @@ export async function run(page) {
   const wq = wd.map((x) => r.hourly[Math.min(x.hour, r.hourly.length - 1)]);
   const beta = wd.length > 2 && wq.every((q) => q > 0) ? lsq(wq.map(Math.log), wd.map((x) => Math.log(x.cells))) : NaN;
   const result = {
-    plan, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
+    plan, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
     dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(3)),
     meanMmPerDaySequence: +mmDay(an.slice(0, plan.seqDays).reduce((a, c) => a + c, 0) / plan.seqDays).toFixed(3),
     recession: { kMedian: +kMed.toFixed(3), kDays: ks.length, b: +b.toFixed(2), mFitMm: +(mFit * 1000).toFixed(2) },
