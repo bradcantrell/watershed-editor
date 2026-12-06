@@ -2100,4 +2100,46 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - **New 101:** the plants from suitability at the steady start, with the zone and without. 2.13 % of the cover differs on the generated hills and 2.97 % on Doyles River at 512; the leading community changes on 2.0 % and 3.1 % of cells. The limit is 5 % (Claude (hub)).
 - **Part 4, the readout:** with the zone, "seeping up from the ground" counts both stores, and a line follows it, "of that, from water held deep in the weathered rock X m³/s" (prose-linted). `Subsurface.readout` folds in the zone's seepage and outflow under the edges, and gives its own seepage and deficit as well.
 - **The full suite** with the switch off: 102 passed, 0 failed. 68, 100 and 101 were run again on the final code.
-- **Revisit:** where the zone's water comes back up (Claude (hub)'s pick); mp standing in for Smaxsf; open item 13.
+- **Part 5, against the gauges: left off (Brad, 2026-12-06, option (a)).** Decision 119's runs (the relaxed start, the power law with mp 0.1, PET 1 mm/day, 24 days of design storms, then 14 dry days), at 0b48439, with the zone (`groundwater: true` in `dev/analysis/subsurface-gauges.mjs`). The rows without the zone are decision 119's.
+
+  | White Oak Run (5.09 km²) | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) | β | mean in the storms (mm/day) |
+  |---|---|---|---|---|---|---|---|
+  | gauge | 0.853 | 1.32 | 5.9 | 0.73 / 0.47 | 0.78 | 0.04-0.08 | |
+  | the channel, no zone (decision 119) | 0.862 | 1.13 | 2.97 | 0.84 / 0.88 | 0.49 | 0.41 | 1.84 |
+  | with the zone | 0.971 | 3.23 | 34.1 | 0.78 / 0.77 | 1.11 | 0.35 | 1.19 |
+
+  | NF Moormans (29.0 km²) | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) | β | mean in the storms (mm/day) |
+  |---|---|---|---|---|---|---|---|
+  | gauge | 0.867 | 1.44 | 10.4 | 0.74 / 0.55 | 1.27 | 0.04-0.08 | |
+  | the channel, no zone | 0.882 | 1.39 | 4.86 | 0.84 / 0.86 | 0.63 | 0.44 | 2.15 |
+  | with the zone | 0.970 | 1.11 | 37.7 | 0.77 / 0.76 | 1.14 | 0.52 | 1.16 |
+
+  - **The dry spells** with the zone fall from 1.41 to 0.95 mm/day over 14 days on White Oak Run, and from 1.40 to 0.96 on NF Moormans. Without it they fall from 1.47 to 0.21 and from 1.67 to 0.33.
+  - **The targets:**
+    - White Oak Run's dry level within about 30 % of the gauge's: 1.11, +42 %, missed, now too high (it was 37 % low).
+    - NF Moormans (reported, not a target): 1.14 against 1.27, -10 %.
+    - b within 0.1: missed on both (3.23 and 1.11).
+    - m at least halfway to the gauge's: overshot, 34 and 38 mm against 5.9 and 10.4. The zone's mgw of 40 mm sets the 14-day recession almost alone, from the first day.
+    - k: 0.97 on both, against 0.853 and 0.867.
+    - BFI with α k: 0.78 and 0.77, against 0.73 and 0.74 (0.84 without the zone). With 0.98: 0.77 and 0.76, against 0.47 and 0.55.
+    - β: 0.35 and 0.52, against 0.04-0.08.
+  - **Doyles River's main stem** at 26.3 km² (R a 0.150 m³/s), at 1024, from the relaxed start both ways (the spun-up files have no zone):
+
+    | after | 1 day | 2 days | 3 days |
+    |---|---|---|---|
+    | no zone | 0.078 R a | 0.089 R a | 0.096 R a |
+    | with the zone | 0.116 R a | 0.132 R a | 0.140 R a |
+
+    The target, 0.5 R a after 3 days, is missed. From the spun-up start, without the zone, it is 0.21, 0.20 and 0.19 (decision 119), so compare these two rows with each other, not with that one.
+  - **A storm on Doyles River** at 512, from the relaxed start, 25 mm over 5 h, then 72 h dry. The flow out at the edges (m³/s):
+
+    | hour | 1 | 3 | 5 | 6 | 8 | 12 | 24 | 48 | 72 |
+    |---|---|---|---|---|---|---|---|---|---|
+    | no zone | 0.133 | 0.475 | 0.72 | 0.665 | 0.603 | 0.661 | 0.337 | 0.465 | 0.671 |
+    | with the zone | 0.137 | 0.376 | 0.531 | 0.435 | 0.393 | 0.405 | 0.218 | 0.251 | 0.274 |
+
+    - The peak falls from 0.72 to 0.53 m³/s (-26 %), both at hour 5. What left over 77 h fell from 141,116 to 75,730 m³, of 2.62 million m³ of rain. Seepage at 72 h was 2.86 m³/s without the zone and 1.10 with it, 0.98 of that from the zone.
+    - **Caveat:** from the relaxed start, the run without the zone is still filling its streams (decision 107's slow opening). Its outflow and seepage rise again after hour 24, and the zone's run does not. So the late hours compare the starts as much as the storms; the peak and the first 12 h are the fair comparison.
+  - **The reading.** The structure works as Scanlon's does: check 100 gives 1/q linear in time at mgw. But SFBR's lumped values, on our basins, give a base flow whose memory (m 34-38 mm) is 3-6 times our gauges' 1/q m, and a recession whose shape is far from theirs. The dry level overshoots on White Oak Run and nearly matches on NF Moormans. Less of the storms runs off, because eq. 5's C drains the storm store within a day. The levers (mgw, C, the λ̄ choice) would each be a fit, which "fitted to nothing" rules out.
+  - **Brad's choice (a):** the zone stays in the code, off by default (`GROUNDWATER_ON` false). The spun-up files are unchanged, so nothing is regenerated. The way on, only if Brad asks for it, is option (c): a fit of mgw or C on White Oak Run, with a new held-out basin.
+- **Revisit:** where the zone's water comes back up (Claude (hub)'s pick); mp standing in for Smaxsf; open item 13; option (c), if Brad asks.

@@ -1,6 +1,6 @@
 # How the ground could hold water longer: a groundwater zone under the TOPMODEL layer
 
-**Status: approved by Brad (2026-12-06, through Claude (hub)); being built (decision 123).** Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
+**Status: built, off by default (Brad 2026-12-06).** Approved by Brad (2026-12-06, through Claude (hub)) and built (decision 123; `GROUNDWATER_ON`). Against the gauges, SFBR's lumped values overshoot the recession's memory and shape, so Brad chose to leave it off (decision 123, part 5). Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
 
 ## The gap
 
