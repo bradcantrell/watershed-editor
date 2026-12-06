@@ -359,7 +359,7 @@ export const SUB_COURANT = 0.5;                    // Courant number of the sub-
 // Table 2, lumped for that catchment and fitted on nothing here. Our layer above stands for their
 // storm-flow zone. Off until its parts are in (GROUNDWATER_ON). Not yet in the spun-up states' key
 // (SPUN_KEY_PREFIXES, main.js): the prefix joins it when the scenes are regenerated (its part 5).
-export const GROUNDWATER_ON = false;                 // the zone is built and stepped; off until decided (decision 123)
+export const GROUNDWATER_ON = false;                 // off by default (Brad, 2026-12-06): against the gauges SFBR's lumped values overshoot the recession's memory and shape (decision 123, part 5); checks turn it on with setGroundwater
 export const GROUNDWATER_M_M = 0.0401;               // m, the zone's TOPMODEL m, mgw: "derived" from SFBR's master recession and held constant (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
 export const GROUNDWATER_Q0_M_PER_H = 0.0056;        // m/h, Q0gw: the zone's outflow per unit area at zero mean deficit (Table 2)
 export const GROUNDWATER_C_PER_H = 0.06;             // 1/h, C: the storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
