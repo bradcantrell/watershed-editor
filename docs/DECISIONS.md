@@ -2016,6 +2016,6 @@ The video stills at 0d98221 showed nothing of Doyles River from 1 km in 3D (W1, 
 - **Check 99** gains case 4. On the same channel with banks 0.5 m high, with the water's look, seen as W4 sees Doyles River (40 degrees up, fov 40, looking across it): the strip in the stream's colour is at least 3 px across, at 1 km and 2 km.
   - Measured: 3 px at both. At its width the 3 m channel is 3.7 px and 1.9 px.
   - Cases 1-3 are unchanged: 3.00 m below bankfull, 19.9 m above. Zoomed out, the strip is now 3 px.
-- **Cost:** check 49 at 1024, alone: drawing median 6.9 ms a frame, GPU draw 1.22 ms. The full suite: 99 passed, 0 failed, 1 not run on a shared GPU (49, which passes alone).
+- **Cost:** check 07 at 1024, alone: drawing median 6.9 ms a frame, GPU draw 1.22 ms. The full suite: 99 passed, 0 failed, 1 not run on a shared GPU (07, which passes alone).
 - **Who:** Claude (hub) asked (a display floor, the model unchanged); Claude (build).
 - **Revisit:** `CHANNEL_DRAW_MIN_PX`, `WATER_STREAM`, `CANOPY_LIFT_M` and the second pass in `view/terrainView.js`; `TREE_STRIP_CLEAR` in `view/plants.js`; the notch case.
