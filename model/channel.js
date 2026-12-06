@@ -119,7 +119,7 @@ export class Channel {
     // are left out). Run after each update of the field, so a flood's overbank soaking starts at the next.
     this.k.soak = perCell((i) => {
       const f = FD.element(i).toVar(), on = fract(f.y.mul(0.5)).greaterThan(0.25);
-      const share = min(f.z.div(dx), 1).toVar(), sat = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, DF.element(i).x);
+      const share = min(f.z.div(dx), 1).toVar(), sat = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, this.subsurface.saturationAt(i, DF.element(i).x));
       const over = W.depth.element(i).greaterThan(share.mul(f.w));   // over the channel's volume at bankfull (as model/water.js)
       const mult = share.mul(sat).mul(C.CHANNEL_BED_K_M_PER_S / (C.INFILTRATION_DEFAULT_MM_PER_H * 1e-3 / 3600)).add(select(over, float(1).sub(share).mul(W.surface.element(i).x), float(0)));
       W.sources.element(i).w.assign(select(on, mult, float(-1)));

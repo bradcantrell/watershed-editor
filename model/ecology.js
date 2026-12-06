@@ -137,7 +137,7 @@ export class Ecology {
       // implies, ln(a / tan b) = ln(T(d) / R) with R the steady start's recharge; at the steady start
       // it is the topographic index (capped where the ground is saturated), and it follows the
       // deficit as the water runs (seepage, recharge from the buckets, the layer's own routing).
-      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.impliedIndex(DF.element(i).x));
+      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.indexAt(i, DF.element(i).x));
       const wet = clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
       const soil = T.element(i);
       const steep = float(1).sub(smoothstep(C.ECO_STEEP_SLOPE[0], C.ECO_STEEP_SLOPE[1], slope));
@@ -251,7 +251,7 @@ export class Ecology {
     // update. (Before decision 81, TOPMODEL's deficit from the bucket and the wetness index.)
     const SF = this.water.surface, SD = this.subsurface.deficit;
     this.k.effects = perCell((i) => {
-      const open = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, SD.element(i).x);
+      const open = smoothstep(0, C.ECO_SATURATION_SMOOTH_M, this.subsurface.saturationAt(i, SD.element(i).x));
       const ca = this.cover[0].element(i).toVar(), cw = this.coverW[0].element(i).toVar();
       const bare = max(float(1).sub(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw)), 0).toVar();
       const mean = (v) => ca.x.mul(v[0]).add(ca.y.mul(v[1])).add(ca.z.mul(v[2])).add(ca.w.mul(v[3])).add(cw.mul(v[4])).add(bare.mul(v[5]));
@@ -302,7 +302,7 @@ export class Ecology {
       const m = max(max(max(st.x, st.y), max(st.z, st.w)), sw);
       const best = select(m.lessThan(0.05), float(-1), select(st.x.equal(m), float(0), select(st.y.equal(m), float(1), select(st.z.equal(m), float(2), select(st.w.equal(m), float(3), float(4))))));
       const d = DF.element(i).x;
-      const under = select(d.lessThanEqual(0), float(200), smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.impliedIndex(d)).mul(100).floor());
+      const under = select(this.subsurface.saturationAt(i, d).lessThanEqual(0), float(200), smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.indexAt(i, d)).mul(100).floor());
       this.overlayData.element(i).assign(vec4(best.add(m.mul(0.99)), under.add(clamp(B.element(i).x.div(C.ECO_BUCKET_M), 0, 1).mul(0.999)), slopeHeat(x, y).heat, this.landuse.element(i)));
     });
     this.k.undoSave = perCell((i) => {

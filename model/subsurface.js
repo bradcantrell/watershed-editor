@@ -24,6 +24,13 @@
 // a cell's transmissivity is held to that same limit, so the step stays stable anywhere. The
 // ledger (x recharge, y exfiltration, z leakage, w out through an edge; m of water) is a
 // compensated (Kahan) sum, as the water's (decision 75).
+//
+// The groundwater zone (decision 123; Scanlon et al. 2000's three-component TOPMODEL): a second
+// instance of this class under the first, exponential, with its own m and T0, built first and
+// passed as `below`. The layer above then stands for their storm-flow zone: its leakage is their
+// eq. 5 per cell, min[C (mp - d), d_gw] (its perched water drains down, at most into the zone's
+// room), handed over in pend.w and taken in full as the zone's recharge (`rechargeFrom`). The zone
+// moves as the layer does and its water comes out where it saturates.
 
 import { Fn, If, Loop, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, exp, log, pow, storage } from 'three/tsl';
 import * as C from './constants.js';
@@ -33,9 +40,24 @@ import { PIPES, pipeInside } from './pipes.js';
 // Hydrological Processes 5, 59-79: 1/2 and sqrt(2)/4).
 const B_AXIS = 0.5, B_DIAG = Math.SQRT2 / 4;
 
+// The groundwater zone's transmissivity at saturation (m^2/s): T0gw = Q0gw exp(lambda), lambda SFBR's
+// mean topographic index at GROUNDWATER_LAMBDA_AT_M, or, with 'model', at the grid's own cell size
+// (interpolated in ln(cell size) over GROUNDWATER_SFBR_LAMBDA, held beyond its ends).
+export function groundwaterT0(cellSize) {
+  const L = C.GROUNDWATER_SFBR_LAMBDA, at = C.GROUNDWATER_LAMBDA_AT_M === 'model' ? cellSize : C.GROUNDWATER_LAMBDA_AT_M;
+  const xs = Object.keys(L).map(Number).sort((a, b) => a - b), x = Math.min(Math.max(at, xs[0]), xs[xs.length - 1]);
+  let lam = L[xs[0]];
+  for (let k = 0; k + 1 < xs.length; k++) if (x >= xs[k] && x <= xs[k + 1]) { const t = Math.log(x / xs[k]) / Math.log(xs[k + 1] / xs[k]); lam = L[xs[k]] + t * (L[xs[k + 1]] - L[xs[k]]); }
+  return C.GROUNDWATER_Q0_M_PER_H / 3600 * Math.exp(lam);
+}
+
 export class Subsurface {
-  constructor(renderer, terrain, water) {
+  // opts: T0 (m^2/s, this store's transmissivity at saturation), form ('exponential' | 'power'), m,
+  // below (the groundwater zone under this layer), rechargeFrom (the layer above, whose pend.w is
+  // this store's recharge).
+  constructor(renderer, terrain, water, { T0 = C.SUB_T0_M2_PER_S, form, m, below = null, rechargeFrom = null } = {}) {
     this.renderer = renderer; this.terrain = terrain; this.water = water;
+    this.T0 = T0; this.below = below; this.rechargeFrom = rechargeFrom;
     const n = terrain.cellCount;
     this.deficit = instancedArray(n, 'vec2');       // d, m of water below saturation to the surface, as a compensated pair (hi, lo), as the water's depth (decision 79)
     this.te = instancedArray(n, 'float');           // this step's transmissivity (m^2/s)
@@ -45,6 +67,9 @@ export class Subsurface {
     // z a copy of the deficit (m) for the bucket's drainage (its kernel has no room for another buffer).
     this.pend = instancedArray(n, 'vec4');
     this.sums = instancedArray(C.SUM_PARTS, 'vec4');   // whole-grid sums for the readout: x deficit, y exfiltration, z out through an edge, w recharge (m)
+    // With the groundwater zone: x the wetter of the two stores' implied wetness indices, y the
+    // smaller of their deficits (m), for the plants, the soaked ground, the overlay and the beds.
+    if (below) this.wet = instancedArray(n, 'vec2');
     this.u = {
       dt: uniform(1),                                                // s, one sub-step
       recharge: uniform(0),                                          // m/s everywhere (checks; part 2 adds the bucket's)
@@ -54,6 +79,7 @@ export class Subsurface {
       // power law of Ambroise, Beven and Freer 1996, T0 (1 - d / mp)^n (0 beyond mp).
       form: uniform(C.SUB_FORM), m: uniform(C.SUB_M_M), n: uniform(C.SUB_POWER_N), mp: uniform(C.SUB_POWER_MAX_DEFICIT_M),
     };
+    if (form !== undefined || m !== undefined) this.setTransmissivity({ form, m });
     this.time = 0;
     this.starts = 0;   // resets and steady starts so far (readout)
     this.handed = 0;   // hand-offs to the surface since the last reset or steady start (readout)
@@ -66,7 +92,7 @@ export class Subsurface {
   get maxStep() {
     // dT/d(-d) at saturation, per T0: 1 / m (exponential) or n / mp (power law).
     const u = this.u, perStore = u.form.value === 1 ? u.n.value / u.mp.value : 1 / u.m.value;
-    const c = C.SUB_T0_M2_PER_S * C.SUB_MAX_SLOPE * perStore;
+    const c = this.T0 * C.SUB_MAX_SLOPE * perStore;
     return C.SUB_COURANT * this.terrain.cellSize / c;
   }
 
@@ -74,8 +100,9 @@ export class Subsurface {
     const t = this.terrain, N = t.size, dx = t.cellSize, total = t.cellCount, A = dx * dx;
     const Dd = this.deficit, TE = this.te, LG = this.ledger, u = this.u;
     const ground = t._ground, idx = t._idx, open = this.water.openU;
-    const T0 = C.SUB_T0_M2_PER_S;
+    const T0 = this.T0;
     const wg = [C.WORKGROUP_SIZE];
+    const below = this.below, src = this.rechargeFrom, Cgw = C.GROUNDWATER_C_PER_H / 3600;
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
     const dirs = PIPES.map((p) => ({ ...p, L: (p.diag ? Math.SQRT2 : 1) * dx, b: (p.diag ? B_DIAG : B_AXIS) * dx }));
     // Through an edge only if every edge the direction crosses is open (as the surface water).
@@ -125,7 +152,13 @@ export class Subsurface {
         inflow = inflow.add(select(back, TE.element(j).mul(max(ground(j).sub(z), 0)).mul(p.b / p.L), float(0)));
       }
       const pd = this.pend.element(i).toVar();
-      const rech = u.recharge.mul(u.dt).add(pd.x), leak = u.leak.mul(u.dt);
+      let rech = u.recharge.mul(u.dt).add(pd.x), leak = u.leak.mul(u.dt);
+      // The zone under it (eq. 5): the perched water drains at C, at most into the zone's room (its
+      // deficit, less what already waits for it).
+      const down = below ? min(max(u.mp.sub(Dd.element(i).x), 0).mul(Cgw).mul(u.dt), max(below.deficit.element(i).x.sub(pd.w), 0)).toVar() : null;
+      if (down) leak = leak.add(down);
+      // The zone: the layer above's drainage is its recharge, taken in full.
+      if (src) { const got = src.pend.element(i).w.toVar(); rech = rech.add(got); src.pend.element(i).w.assign(0); }   // read before it is cleared (TSL inlines a read where it is used)
       // The change added to hi + lo exactly (TwoSum, Knuth 1969); where it would leave the deficit
       // below 0 the rest comes out of the ground and the cell is exactly saturated.
       const dv = Dd.element(i).toVar();
@@ -136,7 +169,7 @@ export class Subsurface {
       const e = dv.x.sub(sd.sub(bp)).add(xd.sub(bp));
       const wet = d1.lessThanEqual(0).or(sd.lessThanEqual(0));
       Dd.element(i).assign(select(wet, vec2(0, 0), vec2(sd, e)));
-      this.pend.element(i).assign(vec4(0, pd.y.add(exf), select(wet, float(0), sd.add(e)), 0));
+      this.pend.element(i).assign(vec4(0, pd.y.add(exf), select(wet, float(0), sd.add(e)), down ? pd.w.add(down) : float(0)));
       // Kahan: y = add - lo; t = hi + y; lo = (t - hi) - y; hi = t.
       const add = vec4(rech, exf, leak, te.mul(edge).mul(u.dt.div(A)));
       const hi = LG.element(i.mul(2)).toVar(), lo = LG.element(i.mul(2).add(1)).toVar();
@@ -177,7 +210,15 @@ export class Subsurface {
     this.k.clearPend = perCell((i) => { const pd = this.pend.element(i).toVar(); this.pend.element(i).assign(vec4(0, 0, pd.z, 0)); });   // what came out of the ground and what waits to recharge, dropped (the relaxed start)
     this.k.clearLedger = perCell((i) => { LG.element(i.mul(2)).assign(vec4(0)); LG.element(i.mul(2).add(1)).assign(vec4(0)); });
     this.k.touch = Fn(() => { TE.element(0).assign(Dd.element(0).x); })().compute(1);
+    if (below) this.k.wet = perCell((i) => {
+      const d1 = Dd.element(i).x, dg = below.deficit.element(i).x;
+      this.wet.element(i).assign(vec2(max(this.impliedIndex(d1), below.impliedIndex(dg)), min(d1, dg)));
+    });
   }
+
+  // The groundwater zone: the layer above it, whose drainage (pend.w) is its recharge. The zone is
+  // built before the layer (the layer reads its deficit), so its kernels are built again here.
+  attachAbove(layer) { this.rechargeFrom = layer; this._build(); }
 
   // Advance by `seconds`, in sub-steps no longer than maxStep (a check on ground of known, gentler
   // slope may allow longer ones; the kernel's limit keeps any steeper cell stable).
@@ -189,6 +230,7 @@ export class Subsurface {
     for (let k = 0; k < n; k++) b.push(this.k.te, this.k.move);
     this.renderer.compute(b);
     this.time += seconds;
+    this.below?.step(seconds);   // the zone under it, over the same seconds (its recharge waits in pend.w)
   }
   // After a batch of water steps: the layer over the same seconds (the bucket's drainage, handed
   // over in pend.x, is its recharge), then what came out of the ground onto the surface.
@@ -207,15 +249,20 @@ export class Subsurface {
     this.waiting = (this.waiting ?? 0) + seconds;
     if (this.waiting < C.SUB_STEP_S) return;
     if (spread && this.waiting <= this.maxStep) {
-      this.u.dt.value = this.waiting; this.time += this.waiting; this._stepS = this.waiting; this.waiting = 0;
+      this.u.dt.value = this.waiting; this.time += this.waiting; this._stepS = this.waiting; this.waiting = 0; this._spread = true;
       this.renderer.compute(this.k.te); this.phase = 1;
       return;
     }
-    this._stepS = this.waiting; this.step(this.waiting); this.waiting = 0;
+    this._stepS = this.waiting; this._spread = false; this.step(this.waiting); this.waiting = 0;
     this._finishStep();
   }
   _finishStep() {
+    if (this.below) {   // the zone: stepped here when the layer's own step was spread over frames (step() steps it otherwise)
+      if (this._spread) this.below.step(this._stepS);
+      this.renderer.compute(this.below.k.toSurface);
+    }
     this.renderer.compute(this.k.toSurface);
+    if (this.below) this.renderer.compute(this.k.wet);
     this.phase = 0; this.handed++;
     this.afterStep?.();   // the plants' effects on the water follow the new deficits (model/ecology.js)
     this.channel?.afterLayerStep(this._stepS);   // the channel cells follow the water's flow (model/channel.js)
@@ -228,9 +275,15 @@ export class Subsurface {
   // then relaxed: `relaxDays` of the layer's own steps under the same recharge, what comes out of the
   // ground meanwhile thrown away (it is the start, not water the surface should get), the ledger
   // cleared after (open item 32; SUB_RELAX_DAYS).
+  // With the groundwater zone under it (decision 123): nearly all the recharge passes to the zone
+  // (eq. 5 drains the perched water at C, 17 h, against a recharge of about 0.02 mm/h), so the zone
+  // takes the formula under R, and the layer, where the zone has room, holds only the perched water
+  // R / C that drains it (mp - R / C, if drier than the formula's); where the zone is saturated it
+  // drains as before. Then the relaxation, both together.
   startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = C.SUB_RELAX_DAYS } = {}) {
+    if (this.below) this.below.startSteady(env, rechargeMPerS, { relaxDays: 0 });
     if (this._steadyEnv !== env) {
-      const T0 = C.SUB_T0_M2_PER_S, total = this.terrain.cellCount, u = this.u;
+      const T0 = this.T0, total = this.terrain.cellCount, u = this.u, below = this.below, Cgw = C.GROUNDWATER_C_PER_H / 3600;
       this._steadyR = uniform(0);
       this.k.steady = Fn(() => {
         const i = int(instanceIndex);
@@ -238,7 +291,8 @@ export class Subsurface {
           // Exponential: d = -m (ln(R / T0) + ln(a / tan b)); power law: d = mp (1 - (R a / (T0 tan b))^(1 / n)).
           const lnx = this._steadyR.div(T0).log().add(env.element(i).w);
           const dExp = lnx.mul(u.m.negate()), dPow = float(1).sub(exp(lnx.div(u.n))).mul(u.mp);
-          const d = max(select(u.form.equal(1), dPow, dExp), 0);
+          let d = max(select(u.form.equal(1), dPow, dExp), 0);
+          if (below) d = select(below.deficit.element(i).x.greaterThan(0), max(d, max(u.mp.sub(this._steadyR.div(Cgw)), 0)), d);
           this.deficit.element(i).assign(vec2(d, 0));
           this.pend.element(i).assign(vec4(0, 0, d, 0));
         });
@@ -253,8 +307,10 @@ export class Subsurface {
       this.step(relaxDays * 86400);
       this.u.recharge.value = keep;
       this.renderer.compute(this.k.clearPend);
+      if (this.below) this.renderer.compute(this.below.k.clearPend);
     }
     this.renderer.compute(this.k.clearLedger);
+    if (this.below) { this.renderer.compute([this.below.k.clearLedger, this.k.wet]); this.below.time = 0; this.below.waiting = 0; }
     this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0;
   }
   // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
@@ -282,12 +338,13 @@ export class Subsurface {
   // Leakage to deeper rock (mm/day).
   setLeak(mmPerDay = C.SUB_LEAK_MM_PER_DAY) { this.u.leak.value = Math.max(0, mmPerDay) * 1e-3 / 86400; }
   // Every cell's deficit set to `deficit` (m), the ledger cleared.
-  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; }
-  clearLedger() { this.renderer.compute(this.k.clearLedger); }
+  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; if (this.below) { this.below.reset(deficit); this.renderer.compute(this.k.wet); } }
+  clearLedger() { this.renderer.compute(this.k.clearLedger); this.below?.clearLedger(); }
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');
     const a = this.deficit.value; for (let k = 0; k < array.length; k++) { a.array[2 * k] = array[k]; a.array[2 * k + 1] = 0; } a.needsUpdate = true;
     this.renderer.compute([this.k.touch, this.k.syncPend]);
+    if (this.below) this.renderer.compute(this.k.wet);
   }
 
   // The deficit for other models' kernels (the plants' wetness, part 4) and the view's overlay:
@@ -299,8 +356,15 @@ export class Subsurface {
   impliedIndex(d) {
     const u = this.u, R = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400);
     const lnT = select(u.form.equal(1), log(max(float(1).sub(d.div(u.mp)), 1e-6)).mul(u.n), d.div(u.m).negate());
-    return lnT.add(Math.log(C.SUB_T0_M2_PER_S / R));
+    return lnT.add(Math.log(this.T0 / R));
   }
+  // With the groundwater zone (decision 123; Claude (hub)'s pick, revisable): the plants' wetness,
+  // the soaked ground and the overlay read the wetter of the two stores, as Scanlon et al. 2000 let
+  // both contribute to the surface's saturation. d1 is this layer's deficit at cell i (a node).
+  // Read from `wet` (refreshed after each step), so the readers' kernels read no more buffers than
+  // before (several are at WebGPU's 8).
+  indexAt(i, d1) { return this.below ? this.wet.element(i).x : this.impliedIndex(d1); }
+  saturationAt(i, d1) { return this.below ? this.wet.element(i).y : d1; }
   deficitReadOnly() { return storage(this.deficit.value, 'vec2', this.terrain.cellCount).toReadOnly(); }
 
   async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }
@@ -317,5 +381,5 @@ export class Subsurface {
     return out;
   }
 
-  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums, this.wet].filter(Boolean)) b.value.dispose?.(); this.below?.dispose(); }
 }

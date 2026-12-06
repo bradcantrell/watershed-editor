@@ -19,11 +19,12 @@ import numpy as np
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 mode = sys.argv[2]
 UTM = "EPSG:32617"
-CELL = 30.0
+import os
+CELL = float(os.environ.get("SFBR_CELL_M", 30))   # m; Scanlon 2000 used the USGS 30 m DEM (p. 2576); other sizes for the model's own grids
 BBOX = (-78.39, 38.53, -78.26, 38.61)   # lon/lat round Brokenback Run (the Park Service's sites BB06, BB10, VT58)
 TARGET_HA = 237.0
 
-dem_f = out / "dem30.npy"
+dem_f = out / f"dem{CELL:g}.npy"
 if not dem_f.exists():
     import py3dep, rasterio
     from rasterio.warp import Resampling, calculate_default_transform, reproject
@@ -36,8 +37,8 @@ if not dem_f.exists():
     z[~np.isfinite(z)] = np.nan
     np.save(dem_f, z)
     t = dst.rio.transform()
-    json.dump({"x0": t.c, "y0": t.f, "dx": t.a, "dy": t.e}, open(out / "dem30.json", "w"))
-z = np.load(dem_f); T = json.load(open(out / "dem30.json"))
+    json.dump({"x0": t.c, "y0": t.f, "dx": t.a, "dy": t.e}, open(out / f"dem{CELL:g}.json", "w"))
+z = np.load(dem_f); T = json.load(open(out / f"dem{CELL:g}.json"))
 ny, nx = z.shape
 valid = np.isfinite(z)
 OFF = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
@@ -128,7 +129,14 @@ if mode == "find":
 # index: the basin above the outlet (E, N), lambda by D8 and by MFD over it.
 E, N = float(sys.argv[3]), float(sys.argv[4])
 i0, j0 = int((E - T["x0"]) / T["dx"]), int((N - T["y0"]) / T["dy"])
-k0 = j0 * nx + i0   # the cell itself (from "along"), no snapping
+k0 = j0 * nx + i0
+# Snapped, so the same point serves every cell size: the cell within SNAP_M draining most while under
+# SNAP_MAX_HA (the tributary's mouth, not Brokenback Run's main stem beside it).
+SNAP_M, SNAP_MAX_HA = 150.0, 300.0
+r = int(SNAP_M / CELL) + 1
+near = [(j0 + a) * nx + i0 + b for a in range(-r, r + 1) for b in range(-r, r + 1)
+        if 0 <= j0 + a < ny and 0 <= i0 + b < nx and (a * a + b * b) * CELL * CELL <= SNAP_M ** 2 and area[(j0 + a) * nx + i0 + b] < SNAP_MAX_HA * 1e4]
+k0 = max(near, key=lambda q: area[q])
 if len(sys.argv) > 5:   # walk up the largest donor while the area stays at least the target
     upd = {}
     for k in range(ny * nx):

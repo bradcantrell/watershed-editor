@@ -2062,4 +2062,25 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   4. the readout's "deep water" line, its words through the hub's prose check;
   5. the gauge runs on both gauges, the table to the hub before the spun-up scenes are regenerated (their key gains the zone's constants).
   The full suite runs after each part.
+- **Addendum: two picks by Claude (hub), revisable (2026-12-06).**
+  - **T0gw at the model's own cell size** (`GROUNDWATER_LAMBDA_AT_M = 'model'`).
+    - λ̄ depends on the DEM's cell size and falls on finer grids, and TOPMODEL's T0 makes up for it. Wolock and Price 1994 (*Water Resources Research* 30(11), 3041-3052, doi:10.1029/94WR01971) traced the effect of DEM scale and resolution on TOPMODEL's predictions to "the mean of the ln(a/tan B) distribution". Verified from its abstract and catalogue records, not the full text.
+    - So T0gw = Q0gw e^λ̄(dx), with λ̄ on SFBR at each grid's own cell size, by MFD: our layer routes through eight neighbours with Quinn et al. 1991's contour lengths. The model on SFBR's own ground at its own cell size then gives Scanlon's Qgw.
+    - The outlet is snapped on each grid to the cell within 150 m draining most while under 300 ha (the tributary's mouth), then walked up its trunk to 237 ha:
+
+      | cell size | grids | basin | λ̄ MFD | λ̄ D8 | T0gw (m²/s) |
+      |---|---|---|---|---|---|
+      | 10 m | 1024 (Doyles, Moormans 2048), the gauge cuts | 240 ha | 6.40 | 5.28 | 9.4e-4 |
+      | 20 m | 512, balanced power | 244 ha | 6.77 | 5.92 | 1.36e-3 |
+      | 30 m | the paper's | 244 ha | 7.01 | 6.30 | 1.72e-3 |
+      | 38 m | the overview at 1024 | 242 ha | 7.17 | 6.49 | 2.01e-3 |
+      | 76 m | the overview at 512 | 240 ha | 7.58 | 7.15 | 3.05e-3 |
+
+      Between sizes, λ̄ is interpolated in ln(cell size) (`groundwaterT0`, model/subsurface.js).
+  - **The plants, the soaked ground, the overlay and the beds read the wetter of the two stores** (option (i)): Scanlon's "both contribute to surface saturation".
+    - The wetness index is the larger of the two stores' implied indices, each ln(T(d) / R) in its own store. Saturation is the smaller of their deficits.
+    - Both are kept per cell in the layer's `wet` buffer, refreshed after each step. The readers' kernels (the plants' wetness, effects and overlay, the channel's bed) read it in place of the deficit: one of them would otherwise have gone to 9 storage buffers, over WebGPU's default limit of 8.
+- **Found while building:** in the zone's kernel, the layer's drainage (pend.w) has to be read into a variable before it is cleared. TSL inlines a read where it is used, so the first build read it after the clear: 120,280 m³ drained from the layer on Doyles at 512 in a day, and none reached the zone. Now the layer's leak and the zone's recharge agree to the cubic metre (92,543.6 m³ over that day).
+- **Why the layer sits near mp between storms.** C = 0.06 h⁻¹ drains the layer's perched water in about 17 h, while the steady recharge R (180 mm/yr) is 0.02 mm/h. So the layer balances at R / C = 0.34 mm of perched water wherever the zone has room, and nearly all the recharge passes to the zone, as in Scanlon's 99.9 % initial groundwater share. Where the zone is saturated, nothing drains down and the layer runs as before.
+- **Part 1 built** (behind `GROUNDWATER_ON`, false): the zone, its eq. 5 recharge, the steady start's first form and the wetter-of-two readers. With the switch off the full suite is unchanged: 99 passed, 1 not judged on a shared GPU, and 59 (the 2048 frame budget) failed in the suite at 17.4 ms but passes alone (8.0 ms).
 - **Revisit:** where the zone's water comes back up (Claude (hub)'s pick); mp standing in for Smaxsf; open item 13.

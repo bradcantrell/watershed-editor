@@ -11,7 +11,7 @@ import { Channel } from './model/channel.js';
 import { Section } from './model/section.js';
 import { Ecology } from './model/ecology.js';
 import { Beaver } from './model/beaver.js';
-import { Subsurface } from './model/subsurface.js';
+import { Subsurface, groundwaterT0 } from './model/subsurface.js';
 import { MIDSUMMER_DAY, COMMUNITY_NAMES } from './view/plants.js';
 import { conditionDem } from './model/fill.js';
 import { walkLeaf, filledGround, drainageArea, tripTime, sheetNAt, pavedAt, LEAF_KNOWN_AFTER_S, LEAF_STILL_M_PER_S } from './model/leaf.js';
@@ -173,6 +173,7 @@ async function start() {
   const canvas = document.getElementById('view');
   const state = {
     tool: 'look', running: true, waterRunning: true, beaversOn: true, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
+    groundwater: C.GROUNDWATER_ON,   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
@@ -345,7 +346,7 @@ async function start() {
     if (kind === 'grown') { if (!GROWN_SEEDS.includes(seed)) throw new Error(`no grown landscape for seed ${seed}`); scene = `scenes/grown-${seed}/scene.json`; }
     if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
-    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize) {
+    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater) {
       const brush = terrain?.brush;
       section?.dispose();
       reading?.dispose();
@@ -360,7 +361,11 @@ async function start() {
       terrain = new Terrain(renderer, size, cellSize);
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
-      subsurface = new Subsurface(renderer, terrain, water);
+      if (state.groundwater) {   // the groundwater zone under the layer (decision 123), built first: the layer reads its deficit
+        const zone = new Subsurface(renderer, terrain, water, { T0: groundwaterT0(cellSize), form: 'exponential', m: C.GROUNDWATER_M_M });
+        subsurface = new Subsurface(renderer, terrain, water, { below: zone });
+        zone.attachAbove(subsurface);
+      } else subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
       longTerm = new LongTerm(renderer, terrain, erosion, water);
       channel = new Channel(renderer, terrain, water, longTerm, subsurface);
@@ -1679,6 +1684,7 @@ async function start() {
     profileAt, followDownstream, hideProfile, get profile() { return state.profile; },
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
+    setGroundwater(on) { state.groundwater = !!on; },   // checks: the next newLandscape builds (or drops) the groundwater zone
     get beaver() { return beaver; },
     get channel() { return channel; },
     get state() { return state; },

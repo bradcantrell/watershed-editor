@@ -353,6 +353,23 @@ export const SUB_RELAX_DAYS = 30;                  // days of the layer's own st
 export const SUB_STEP_S = 60;                      // s of water time between the layer's steps on the page; chosen (it moves metres a day: at the default 4 s of water a frame, one step every 15 frames keeps its cost off most frames)
 export const SUB_COURANT = 0.5;                    // Courant number of the sub-steps; chosen (explicit kinematic wave: stable at 1 or less)
 
+// The groundwater zone under the layer (decision 123; docs/PLAN-GROUNDWATER-ZONE.md): Scanlon,
+// Raffensperger, Hornberger and Clapp 2000 (Water Resources Research 36(9), 2575-2586), their
+// three-component TOPMODEL of South Fork Brokenback Run (SFBR, 237 ha, Shenandoah National Park),
+// Table 2, lumped for that catchment and fitted on nothing here. Our layer above stands for their
+// storm-flow zone. Off until its parts are in (GROUNDWATER_ON). Not yet in the spun-up states' key
+// (SPUN_KEY_PREFIXES, main.js): the prefix joins it when the scenes are regenerated (its part 5).
+export const GROUNDWATER_ON = false;                 // the zone is built and stepped; off until decided (decision 123)
+export const GROUNDWATER_M_M = 0.0401;               // m, the zone's TOPMODEL m, mgw: "derived" from SFBR's master recession and held constant (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
+export const GROUNDWATER_Q0_M_PER_H = 0.0056;        // m/h, Q0gw: the zone's outflow per unit area at zero mean deficit (Table 2)
+export const GROUNDWATER_C_PER_H = 0.06;             // 1/h, C: the storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
+// SFBR's mean topographic index, ln(a / tan beta) with a in m, by multiple flow directions (Quinn et
+// al. 1991, as Wolock 1993, which the paper used), on 3DEP block-averaged to each cell size, over
+// the 237 ha basin (tools/sfbr_topoindex.py; decision 123): Q0gw = T0gw exp(-lambda), so T0gw =
+// Q0gw exp(lambda). By cell size (m): lambda.
+export const GROUNDWATER_SFBR_LAMBDA = { 10: 6.40, 20: 6.77, 30: 7.01, 38: 7.17, 76: 7.58 };   // 10 and 20 m: our 1024 and 512 grids (and balanced power's 20 m cells); 30 m: the paper's; 38 and 76 m: the overview's
+export const GROUNDWATER_LAMBDA_AT_M = 'model';      // the cell size whose lambda sets T0gw: the grid's own (Claude (hub), decision 123, revisable): lambda falls on finer grids and T0 makes up for it, so the model on SFBR's own ground at its own cell size gives Scanlon's Qgw (a number of m: that cell size, e.g. 30 for the paper's DEM)
+
 // Streams' channels: their bankfull size (decision 111: no plants on their beds) and the channel inside the cell
 // (open item 13; docs/PLAN-SUBGRID-CHANNEL.md; decisions 110, 112). Part 1: the field.
 // Lotspeich's units: width and depth in ft, discharge in ft^3/s, drainage area DA in mi^2.
