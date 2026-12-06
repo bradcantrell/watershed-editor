@@ -2033,3 +2033,33 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - streams in steep notches can draw as dashes from far off (decision 121).
 - **Checks:** 33 and 55 (the guide's steps and their targets, on a phone) pass. The full suite is run after the video session's renders, which hold the GPU (Claude (hub): the video session takes the tree first).
 - **Who:** Claude (hub) (prose and cite checks, the README section); Claude (build).
+
+### 123. A groundwater zone under the TOPMODEL layer, from Scanlon et al. 2000's South Fork Brokenback Run (approved; docs/PLAN-GROUNDWATER-ZONE.md)
+- **Date:** 2026-12-06. **Who:** Brad (approved the recommended path: SFBR's values, nothing fitted); Claude (hub) (where the zone's water comes back up, revisable; the build design); Claude (build).
+- **What.** A second store under our layer, Scanlon, Raffensperger, Hornberger and Clapp 2000's groundwater zone (*Water Resources Research* 36(9), 2575-2586), with their values for South Fork Brokenback Run (SFBR, Table 2), lumped for that catchment and fitted on nothing here. Both gauges (White Oak Run, NF Moormans) stay fair tests.
+  - **The zone:** TOPMODEL's exponential store, Qgw = Q0gw exp(-S̄gw / mgw) (eq. 1), with mgw = 0.0401 m. It is a second instance of the layer's code (`model/subsurface.js`), with its own transmissivity at saturation, moving cell to cell on the ground's slope.
+  - **Where its water comes back up** (Claude (hub)'s pick, as Scanlon's): where it saturates, by the topographic index, onto the surface water, not gathered to the channels.
+  - **Its recharge** (eq. 5): Qv = Σ min[C (Smaxsf - Ssf,i), Sgw,i] A_i, with C = 0.06 h⁻¹ ("C [T⁻¹] is a simple transfer coefficient"). Per cell this is the drainage min[C (mp - d_i), d_gw,i], with d_i our layer's deficit, d_gw,i the zone's, and our layer's largest deficit mp (0.1 m, `SUB_POWER_MAX_DEFICIT_M`) standing in for SFBR's Smaxsf (0.08 m). Our layer is their storm-flow zone (transmissivity falling with depth, Smaxsf 0.08 m against our mp 0.1 m).
+  - **Q0gw to the cells.** In TOPMODEL, Q0 = T0 e^(-λ̄) per unit area, with λ̄ the catchment's mean ln(a / tan β). So T0gw = Q0gw e^(λ̄_SFBR), with Q0gw 0.0056 m/h.
+- **SFBR, found and its λ̄ worked out** (`tools/sfbr_topoindex.py`):
+  - 3DEP 1/3 arc-second, block-averaged to 30 m in UTM 17N. Scanlon, p. 2576: "Topographic indices computed from U.S. Geological Survey (USGS) 30-m digital elevation model (DEM) by the algorithm described by Wolock [1993]". The DEM is filled by priority flood (Barnes et al. 2014).
+  - **The outlet is inferred from the paper's text, not from its Figure 1.** NHD's Brokenback Run runs east to the Hughes River (Rappahannock basin; "part of the Rappahannock River basin"). Its largest tributary from the south joins it at 78.3193°W 38.5671°N, beside the Park Service's site SHEN_BB06 ("2nd trib from lower end"). That tributary drains 268 ha at its mouth, and the last cell of its D8 trunk above 237 ha drains 244 ha.
+  - **Its divides run over both summits the paper names.** The DEM's two peaks near it, both 997 m on the 30 m average, are 182 m from its edge at 78.3147°W 38.5518°N (Old Rag Mountain, 1001 m published) and 258 m from it at 78.3422°W 38.5700°N (Robertson Mountain, 1005 m).
+  - **Relief:** 497 m on the 30 m DEM at the 244 ha outlet (475 m), whose summits the averaging lowers. From Robertson's published 1005 m, the paper's 523 m puts the outlet at 482 m, just above it, as 237 ha would.
+  - **λ̄**, the mean ln(a / tan β), a in m:
+
+    | outlet | area | MFD (Quinn et al. 1991, as Wolock 1993) | D8 |
+    |---|---|---|---|
+    | the 237 ha point | 244 ha | 7.01 | 6.30 |
+    | the confluence | 268 ha | 6.99 | 6.29 |
+
+  - So T0gw = 0.0056 m/h × e^7.01 = 6.2 m²/h = 1.72e-3 m²/s, about 7 times our layer's T0 (2.47e-4 m²/s). By D8 it would be half that. λ̄ depends on the DEM's cell size and method, hence 30 m and MFD, as the paper's.
+- **The steady start:** our layer's formula under R, then its leak field from that state. The zone's formula is d_gw = -mgw (ln(R_gw / T0gw) + λ_i), with R_gw the mean leak. Then the relaxation days for both.
+- **Parts:**
+  1. the zone and its recharge;
+  2. the steady start;
+  3. check 68's ledger and a check of the zone's recession (1/q linear in time, slope 1/mgw);
+  4. the readout's "deep water" line, its words through the hub's prose check;
+  5. the gauge runs on both gauges, the table to the hub before the spun-up scenes are regenerated (their key gains the zone's constants).
+  The full suite runs after each part.
+- **Revisit:** where the zone's water comes back up (Claude (hub)'s pick); mp standing in for Smaxsf; open item 13.

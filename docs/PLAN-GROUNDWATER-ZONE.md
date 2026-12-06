@@ -1,6 +1,6 @@
 # How the ground could hold water longer: a groundwater zone under the TOPMODEL layer
 
-**Status: proposed, awaiting Brad.** Nothing here is built. Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
+**Status: approved by Brad (2026-12-06, through Claude (hub)); being built (decision 123).** Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
 
 ## The gap
 
@@ -83,7 +83,13 @@ A second store in each cell, Q = S / τ, with τ of order 100 days. It is fed by
 - **On the page:** streams would keep running through a dry month and shrink slowly, rather than shrinking within days. The ground-water readout would gain a "deep water" line.
 - **Size:** about one part of a stage.
 
-## Questions for Brad
+## Brad's answers (2026-12-06, through Claude (hub))
+
+1. **Yes:** a groundwater zone with SFBR's values from Scanlon 2000, fitted to nothing (the recommended path).
+2. Not the linear store.
+3. Not answered by Brad. Claude (hub) chose Scanlon's own form: the zone seeps out where it saturates, by the topographic index (TOPMODEL's way), not gathered to the channels. This is revisable.
+
+## Questions for Brad (as asked)
 
 1. Should a groundwater zone be added, taking SFBR's values from Scanlon 2000 with nothing fitted?
 2. Or the linear store instead, fitted on White Oak Run, with a new held-out basin?
