@@ -59,8 +59,16 @@
 //     { "frame": 119, "azimuth": 360 }       // a key gives only what changes; azimuth 0 looks north, 90 east
 //   ],                                       // the map view uses "target" and "widthKm" (the width shown)
 //   "panel": true,                           // the section panel drawn in, bottom left
-//   "furniture": true                        // on the map: the scale bar, north arrow and legend drawn in
+//   "furniture": true,                       // on the map: the scale bar, north arrow and legend drawn in
+//   "look": "venice" | "cyanotype" | "prussian",   // a map look (decision 125, a study; as ?look=)
+//   "annotations": { "flowAt": [0.45, 0.6], "clock": true }   // in a look: its annotations drawn in (view/annotations.js
+//                                            // through the page's drawLookAnnotations); flowAt: the live flow callout on the
+//                                            // stream nearest there, read again every readingEvery frames; clock: the date
 // }
+// Each frame's log also has renderMs (the GPU's drawing and its readback) and annotateMs (the
+// annotations drawn in), for the looks' cost a frame. "timing": n draws each written frame n more
+// times with the look, n times without it (the editor's own) and its annotations n times, and logs
+// the medians (timing: { lookMs, plainMs, annotateMs }), so a look's cost is read on the same picture.
 // The target's height is the ground there (drawn, with the exaggeration) plus targetHeightM.
 
 import http from 'node:http';
@@ -215,6 +223,8 @@ async function renderShot({ spec, only }) {
   const contours = (c) => { state.contours = c === true ? w.contourInterval() : +c || 0; view.setContours(state.contours); };
   if (spec.contours) contours(spec.contours);
   if (spec.streams !== undefined) w.setStreams(!!spec.streams);
+  if (spec.look) { if (!w.constants || !['venice', 'cyanotype', 'prussian'].includes(spec.look)) fail(`unknown look "${spec.look}"`); await w.setMapLook(spec.look); }
+  else if (spec.annotations) fail('"annotations" needs a "look"');
   w.setTool('look');
   const T = () => w.terrain, L = () => T().extent, at = (f) => [f[0] * L(), f[1] * L()];
   let ground = await T().readGround();
@@ -366,7 +376,7 @@ async function renderShot({ spec, only }) {
     view.orbitControls.target.set(tx, ty, tz);
     cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
   }
-  let leafAnim = null, card = null, profile = null;
+  let leafAnim = null, card = null, profile = null, flowAt = null, lastDrawn = null, frameCost = null;
   view.setLeafLineScale(W / 1600);   // the leaf's line as wide as on a 1600-pixel-wide screen
   // The reading overlays (the time to the edge, the stream order, streams on the map) are worked out
   // by the page's loop, which is paused here: so they are worked out here, before the first frame
@@ -415,10 +425,31 @@ async function renderShot({ spec, only }) {
     if (leafAnim) view.setLeafProgress(Math.min(1, (frame - leafAnim.from + 1) / leafAnim.frames));
     view.time.value = frame / (spec.fps ?? 30);   // the water's shimmer on the shot's clock, not the wall's
     if (view.plants) view.plants.frameDt = 1 / (spec.fps ?? 30);   // the trees' ease on the shot's clock too (view/plants.js TREE_EASE_S)
+    const t0 = performance.now();
     const px = await view.renderToPixels(W, H);
+    const t1 = performance.now();
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
     g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), W, H), 0, 0);
+    let annotateMs = null;
+    if (spec.look && spec.annotations) {
+      const a = spec.annotations;
+      if (a.flowAt && (flowAt === null || frame - flowAt >= (spec.readingEvery ?? 30))) { await w.setFlowCallout(at(a.flowAt)); flowAt = frame; if (!state.flowCallout) fail(`no flow callout at ${JSON.stringify(a.flowAt)} (frame ${frame})`); }
+      const t2 = performance.now();
+      lastDrawn = w.drawLookAnnotations(g, W, H, { clock: a.clock !== false });
+      annotateMs = performance.now() - t2;
+    }
+    frameCost = { renderMs: +(t1 - t0).toFixed(1), annotateMs: annotateMs === null ? null : +annotateMs.toFixed(2), drawn: lastDrawn };
+    if (spec.timing > 0) {
+      const med = (a) => { const b = a.slice().sort((x, y) => x - y); return +b[Math.floor(b.length / 2)].toFixed(2); };
+      const time = async (n) => { const ms = []; for (let r = 0; r < n; r++) { const a = performance.now(); await view.renderToPixels(W, H); ms.push(performance.now() - a); } return ms; };
+      const lookMs = await time(spec.timing);
+      let ann = [];
+      if (spec.look && spec.annotations) { const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sg = sc.getContext('2d'); for (let r = 0; r < spec.timing; r++) { sg.clearRect(0, 0, W, H); const a = performance.now(); w.drawLookAnnotations(sg, W, H, { clock: spec.annotations.clock !== false }); ann.push(performance.now() - a); } }
+      let plainMs = null;
+      if (spec.look) { const keepFlow = state.flowCallout; await w.setMapLook(''); placeCamera(frame); plainMs = med(await time(spec.timing)); await w.setMapLook(spec.look); state.flowCallout = keepFlow; placeCamera(frame); }
+      frameCost.timing = { n: spec.timing, lookMs: med(lookMs), plainMs, annotateMs: ann.length ? med(ann) : null };
+    }
     const k = W / 1600;   // drawn-in parts scaled as on a 1600-pixel-wide screen
     if (view.mode === 'plan' && spec.furniture) {
       drawMapFurniture(g, W, H, mapWidthM / W, k, view.mapLegend());
@@ -450,7 +481,7 @@ async function renderShot({ spec, only }) {
     if (!inWarm && (!only || only.includes(f))) {
       await freshReading(f);
       written.push(await writeFrame(f));
-      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: clockDate(state.clockStart, w.water.time).text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt() });
+      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: clockDate(state.clockStart, w.water.time).text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
     }
   }
   const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions

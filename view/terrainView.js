@@ -103,6 +103,10 @@ const LOOK_RELIEF_SPAN_M = 120;        // m above or below that mean that takes 
 const LOOK_VALUE_MIX = [0.45, 0.55];   // the value's shares from the height and from the ridge or valley; chosen
 const LOOK_HILLSHADE = 0.35;           // share of the hillshade in Venice's value (subtle); chosen
 const VENICE_WATER = [64, 170, 190], VENICE_ACCENT = [95, 208, 224];   // Brad's palette
+const VENICE_STREAK = [178, 236, 246];      // the moving streaks on Venice's water, a paler cyan; chosen
+const PRUSSIAN_STREAK = [50, 100, 150];     // the moving streaks on the Prussian print's pale water, darker lanes of the ground's blue; chosen
+const LOOK_STREAK_SHARE = 0.6;              // how far a streak's middle goes to its colour in the looks; chosen
+const LOOK_STREAK_SPEED = [0.03, 0.3];      // m/s; the looks' streaks fade in over these speeds (a flood's water on the floodplain moves at tenths of a m/s); chosen
 const VENICE_FOREST_DARKEN = 0.22;     // forest drawn this much darker than open ground, mottled; chosen
 const CYAN_GROUND = [[7, 9, 13], [0, 40, 70]];   // the cyanotype's ground: near black (the flume's), Prussian blue (the variant); chosen from the reference
 const CYAN_RELIEF_GAIN = 0.75;         // the relief light's strength (Claude (hub) 2026-12-06: the ridges vanished at 0.55); chosen
@@ -110,7 +114,8 @@ const CYAN_RIDGE_LIGHT = 0.18;         // and a little more on ridges, so their 
 const CYAN_RELIEF = [60, 110, 140];    // the light on the ground's sunlit slopes in the cyanotype, faint; chosen (the flume's steel blue)
 const CYAN_WATER = [[60, 110, 140], [175, 215, 238]];   // the water as light: still and shallow, fast or deep; chosen from the reference
 const LOOK_BACKGROUND = { venice: 0x2a2f33, cyanotype: 0x07090d, prussian: 0x002846 };
-const LOOK_TIME_MARKS_S = [3600, 6 * 3600, 86400, 3 * 86400];   // s: the time-to-the-edge lines in the looks (1 h, 6 h, 1 day, 3 days)
+const LOOK_TIME_LINE = [[245, 245, 240], [232, 62, 160]];   // the time-to-the-edge lines: Venice's white, the cyanotypes' magenta (as view/annotations.js); chosen
+export const LOOK_TIME_MARKS_S = [3600, 6 * 3600, 86400, 3 * 86400];   // s: the time-to-the-edge lines in the looks (1 h, 6 h, 1 day, 3 days)
 const rgb = (c) => [c[0] / 255, c[1] / 255, c[2] / 255];
 const NO_WAY_OUT = [0.62, 0.60, 0.58];                   // where the water never reaches the edge
 const ORDER_COLOURS = [[0.62, 0.80, 0.92], [0.40, 0.66, 0.88], [0.20, 0.50, 0.80], [0.10, 0.36, 0.70], [0.06, 0.24, 0.56], [0.04, 0.14, 0.42], [0.02, 0.06, 0.28]];   // order 1 to 7 and over
@@ -355,7 +360,9 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     const along = dot(vDrawn.xz, dir), across = dot(vDrawn.xz, vec2(dir.y.negate(), dir.x));
     const lane = floor(across.div(STREAK_LANE_M));
     const phase = fract(along.sub(time.mul(speedShow)).div(STREAK_LENGTH_M).add(hash(lane)));
-    const streak = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase))).mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], speedShow));
+    const streakShape = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase)));
+    const streak = streakShape.mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], speedShow));
+    const lookStreak = streakShape.mul(smoothstep(LOOK_STREAK_SPEED[0], LOOK_STREAK_SPEED[1], speedShow));   // the looks: a flood's slower water streaked too
     const foam = smoothstep(FOAM_SPEED[0], FOAM_SPEED[1], speedShow);
     let lookCol = mix(body, v3(WATER_SKY), fres);
     lookCol = mix(lookCol, v3(WATER_FOAM), max(foam.mul(0.55), streak.mul(0.35)));
@@ -364,11 +371,13 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     const tSpeed = speedShow.div(SPEED_RAMP_MAX_M_PER_S);
     // The map looks: Venice's one cyan, a little deeper where the water is; the cyanotype's water
     // as light, brighter where it is fast or deep, its streaks and foam white.
-    const veniceCol = mix(v3(rgb(VENICE_WATER)), v3(rgb(VENICE_WATER)).mul(0.78), smoothstep(0, WATER_DEEP_AT_M, dShow));
+    // Venice's streaks a paler cyan, so a flood reads as moving (W5).
+    const veniceCol = mix(mix(v3(rgb(VENICE_WATER)), v3(rgb(VENICE_WATER)).mul(0.78), smoothstep(0, WATER_DEEP_AT_M, dShow)), v3(rgb(VENICE_STREAK)), max(foam.mul(0.4), lookStreak.mul(LOOK_STREAK_SHARE)));
     const cyanCol = mix(v3(rgb(CYAN_WATER[0])), v3(rgb(CYAN_WATER[1])), clamp(smoothstep(0, WATER_DEEP_AT_M, dShow).mul(0.5).add(smoothstep(0.1, FOAM_SPEED[1], speedShow).mul(0.6)), 0, 1))
-      .add(vec3(0.9, 0.95, 1).mul(max(foam.mul(0.5), streak.mul(0.45))));
+      .add(vec3(0.9, 0.95, 1).mul(max(foam.mul(0.5), lookStreak.mul(0.45))));
     // On Prussian blue the water is the print's white (a cyanotype's light parts), shaded a little.
-    const prussianCol = mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7);
+    // Its streaks a pale steel blue on the white, so they still show.
+    const prussianCol = mix(mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7), v3(rgb(PRUSSIAN_STREAK)), lookStreak.mul(LOOK_STREAK_SHARE));
     const inLook = select(MAP_LOOK.equal(1), veniceCol, select(MAP_LOOK.equal(3), prussianCol, cyanCol));
     const col = select(overlay.equal(0), select(MAP_LOOK.greaterThan(0.5), inLook, lookCol), select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
     const feather = select(inStrip, float(1), smoothstep(0, FLOOD_FEATHER, vWet));
@@ -576,6 +585,16 @@ export class TerrainView {
     this._leaf.at = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
     LEAF_RIBBON.head.value = want;
     this._sizeLeafMarker();
+  }
+  // Where the leaf is now along its path, how far it has come (m) and how long it took (s, the
+  // walk's own times), for its callout in the looks; null with no leaf.
+  leafHead() {
+    const L = this._leaf; if (!L?.at) return null;
+    const { path, along } = L, want = Math.min(along[along.length - 1], LEAF_RIBBON.head.value);
+    let k = 1; while (k < path.length - 1 && along[k] < want) k++;
+    const a = path[k - 1], b = path[Math.min(k, path.length - 1)], seg = along[Math.min(k, path.length - 1)] - along[k - 1], u = seg > 0 ? Math.min(1, Math.max(0, (want - along[k - 1]) / seg)) : 1;
+    const t = (a.t ?? NaN) + ((b.t ?? NaN) - (a.t ?? NaN)) * u;
+    return { at: [L.at.x, L.at.y, L.at.z], metres: want, seconds: t, done: want >= along[along.length - 1] - 1e-6 };
   }
   // The marker LEAF_MARKER_M across, or LEAF_MARKER_MIN_PX on the screen where that is larger;
   // each frame, as the camera moves. wPx, hPx: the drawing's size (the canvas's, or a still's).
@@ -818,7 +837,7 @@ export class TerrainView {
       lit.assign(mix(lit, ink, max(minorLine, indexLine).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
       // The map looks (decision 125): the ground in greys by height (Venice) or near black lit faintly
       // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
-      // to the edge, its lines alone at LOOK_TIME_MARKS_S in the accent (labelled by view/annotations.js).
+      // to the edge, its lines alone at LOOK_TIME_MARKS_S in LOOK_TIME_LINE (labelled by view/annotations.js).
       If(MAP_LOOK.greaterThan(0.5), () => {
         const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
         const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
@@ -836,8 +855,9 @@ export class TerrainView {
         const tE = ov.x, ltE = log2(max(tE, 1)).mul(Math.log10(2)), fwE = max(fwidth(ltE), 1e-6);
         let mk = float(0);
         for (const t of LOOK_TIME_MARKS_S) mk = max(mk, float(1).sub(smoothstep(0.6, 1.4, abs(ltE.sub(Math.log10(t))).div(fwE))));
-        const accent = select(MAP_LOOK.equal(1), v3(rgb(VENICE_ACCENT)), v3(rgb(CYAN_WATER[1])));
-        lk.assign(mix(lk, accent, mk.mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
+        // Not in the water's colour (it keeps the one accent): white in Venice, the cyanotypes' magenta construction lines.
+        const accent = select(MAP_LOOK.equal(1), v3(rgb(LOOK_TIME_LINE[0])), v3(rgb(LOOK_TIME_LINE[1])));
+        lk.assign(mix(lk, accent, mk.mul(0.85).mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
         lit.assign(lk);
       });
       // Aerial haze with distance in the 3D view.

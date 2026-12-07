@@ -2,7 +2,7 @@
 // (drawing them, the section profile) and interface (sidebar, keys, pointer, guide, scene files).
 // Also exposes window.watershed for the headless checks in dev/checks/.
 
-import { WebGPURenderer, LinearSRGBColorSpace } from 'three';
+import { WebGPURenderer, LinearSRGBColorSpace, Vector3 } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
@@ -19,8 +19,8 @@ import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR, BEAVER_Q2_EQ, M2_PER_MI
 import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
-import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS } from './view/terrainView.js';
-import { inkLines } from './view/annotations.js';
+import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS, LOOK_TIME_MARKS_S } from './view/terrainView.js';
+import { inkLines, streamPaths, drawAnnotations, contourLabels, ANNOTATION_STYLES } from './view/annotations.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -110,6 +110,17 @@ const LEAF_HOLLOW = (t, d) => `the leaf came to rest in a dry hollow after ${t},
 const LEAF_CAP = (d) => `the leaf was still going after ${d}`;
 const LEAF_UNKNOWN = 'the water is only starting to move, so drop the leaf again in a moment';
 const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
+// The words on the map looks (decision 125, a study): the live callouts, the time-to-the-edge lines
+// and the furniture. Prose-linted by Claude (hub) before the study's stills.
+const LOOK_FLOW = (q, against) => `${q} m³/s, ${against}`;            // the main stem's flow, live
+const LOOK_FLOW_DRY = 'dry now';
+const LOOK_LEAF = (t, d) => `the leaf: ${t}, ${d}`;                   // the leaf's time and distance so far, live
+const LOOK_OUTLET = 'outlet';
+const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
+const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
+const LOOK_TIME_LEGEND = 'time for water to reach the edge';
+const FLOW_SNAP_CELLS = 3;               // cells searched round a flow callout's point for the one draining the most; chosen
+const LOOK_CREDIT = 'Names: GNIS and NHDPlus HR (USGS). Ground: 3DEP (USGS).';
 // Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
 // worked out off the page's thread (model/readingWorker.js) over one readback. The time to the edge
 // when its overlay is chosen and then every READING_REFRESH_MS while the water runs; the stream
@@ -351,10 +362,94 @@ async function start() {
         const fl = await (await fetch(new URL(file, new URL(sc.url, location.href)))).json();
         ink = inkLines(fl, sc.meta.downsampled?.from ?? sc.meta.size, terrain.size, terrain.cellSize, g);
       }
+      // The scene's GNIS landforms, in metres on the model's grid: summits and gaps on a dot, valleys
+      // (hollows, coves) as regions, between their mouth and head.
+      const lf = sc?.meta.gnisLandforms?.file;
+      state.landforms = []; state.lookGround = g;
+      if (lf) {
+        const N = terrain.size, dx = terrain.cellSize, f = terrain.extent / (sc.meta.size * sc.meta.cellSize_m), [west, north] = sc.meta.northWest_m;
+        const on = ([x, y]) => { const gx = (x - west) * f, gz = (north - y) * f; if (!(gx >= 0 && gz >= 0 && gx < terrain.extent && gz < terrain.extent)) return null; return [gx, g[Math.floor(gz / dx) * N + Math.floor(gx / dx)], gz]; };
+        for (const e of (await (await fetch(new URL(lf, new URL(sc.url, location.href)))).json()).landforms) {
+          const pts = e.points_m.map(on).filter(Boolean);
+          if (!pts.length) continue;
+          if (e.class === 'Summit' || e.class === 'Gap') state.landforms.push({ text: e.name, tier: 'minor', at: pts[0] });
+          else if (e.class === 'Valley' || e.class === 'Ridge' || e.class === 'Range') state.landforms.push({ text: e.name, tier: 'region', marker: false, at: pts.length > 1 ? pts[0].map((v, q) => (v + pts[1][q]) / 2) : pts[0] });
+        }
+      }
     }
     view.setMapLook(state.mapLook, lowHigh);
     view.setInkedStreams(ink);
     state.inkedStreams = ink;   // for the names set along them (view/annotations.js streamPaths)
+    state.streamNames = ink ? streamPaths(ink) : [];
+    // The outlet: where the line draining the most leaves the map.
+    const main = ink?.reduce((a, l) => (!a || l.area > a.area ? l : a), null);
+    state.outlet = main ? { at: main.pts[main.pts.length - 1], name: main.name ?? state.streamNames[0]?.text ?? null } : null;
+    state.flowCallout = null;
+    drawFurniture();
+  }
+  // The live callout of a stream's flow (the looks): the stream card's reading at the cell draining
+  // the most within FLOW_SNAP_CELLS of (x, z), so it lands on the channel; null takes it away.
+  async function setFlowCallout(xz) {
+    if (!xz) { state.flowCallout = null; return null; }
+    const N = terrain.size, dx = terrain.cellSize, qa = await guarded('flow', longTerm.readDischarge());
+    const i0 = Math.floor(xz[0] / dx), j0 = Math.floor(xz[1] / dx);
+    let best = -1, bq = -Infinity;
+    for (let j = j0 - FLOW_SNAP_CELLS; j <= j0 + FLOW_SNAP_CELLS; j++) for (let i = i0 - FLOW_SNAP_CELLS; i <= i0 + FLOW_SNAP_CELLS; i++) {
+      if (i < 0 || j < 0 || i >= N || j >= N) continue;
+      if (qa[j * N + i] > bq) { bq = qa[j * N + i]; best = j * N + i; }
+    }
+    if (best < 0) return null;
+    const x = (best % N + 0.5) * dx, z = (Math.floor(best / N) + 0.5) * dx, c = await cardAt(x, z);
+    if (!c || c.flooded || c.flowUnknown) { state.flowCallout = null; return c; }
+    const fix = (v) => (v >= 10 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v >= 0.01 ? v.toFixed(2) : v.toFixed(3));
+    const ratio = c.discharge / c.normal, n = Math.round(ratio);
+    const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low(ratio) : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
+    const ground = await terrain.readGround();
+    state.flowCallout = { at: [x, ground[best], z], text: c.discharge < CARD_DRY_M3_PER_S ? LOOK_FLOW_DRY : LOOK_FLOW(fix(c.discharge), against), discharge: c.discharge, ratio };
+    return c;
+  }
+  // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
+  // (the main stem's flow, the leaf), the stream names along their lines, the landforms, the outlet,
+  // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
+  function drawLookAnnotations(g, w, h, { clock = true } = {}) {
+    if (!state.mapLook) return null;
+    const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value;
+    view._fitCameras(w / h);
+    const dir = cam.getWorldDirection(new Vector3());
+    const project = (p) => {
+      const v = new Vector3(p[0], p[1] * ex, p[2]);
+      if (!plan && v.clone().sub(cam.position).dot(dir) <= 0) return null;
+      v.project(cam);
+      return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h];
+    };
+    const callouts = [];
+    if (state.flowCallout) callouts.push({ text: state.flowCallout.text, at: state.flowCallout.at });
+    const head = view.leafHead();
+    if (head && Number.isFinite(head.seconds)) {
+      const km = head.metres >= 1000 ? `${(head.metres / 1000).toFixed(1)} km` : `${Math.round(head.metres)} m`;
+      callouts.push({ text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at });
+    }
+    const labels = [];
+    if (state.outlet) labels.push({ text: LOOK_OUTLET, note: state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
+    labels.push(...(state.landforms ?? []));
+    let contours = [];
+    const R = state.reading;
+    if (view.overlayName === 'edgetime' && R.time && R.timeN === terrain.size) {
+      R.contourLabels ??= contourLabels(R.time, terrain.size, terrain.cellSize, LOOK_TIME_MARKS_S, LOOK_TIME_WORDS, { ground: state.lookGround });
+      contours = R.contourLabels.map((c) => ({ lines: [], label: c.text, labelAt: c.at }));
+    }
+    // North on the screen: the map's north is up; in 3D, the screen direction of a step north from the target.
+    let north = 0;
+    if (!plan) { const t = view.orbitControls.target, a = project([t.x, t.y / ex, t.z]), b = project([t.x, t.y / ex, t.z - 100]); if (a && b) north = Math.atan2(b[0] - a[0], a[1] - b[1]); }
+    const mpp = plan ? view.mapMetresPerPixel(w) : (() => { const t = view.orbitControls.target; return 2 * t.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / h; })();
+    const drawn = drawAnnotations(g, w, h, {
+      style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: state.streamNames ?? [], labels, contours,
+      legend: contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : null,
+      metresPerPixel: mpp, north, credit: LOOK_CREDIT, frame: state.mapLook !== 'venice',
+      clock: clock ? clockDate(state.clockStart, water.time).text : null,
+    });
+    view._fitCameras(view._w / view._h);
+    return drawn;
   }
 
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {
@@ -752,6 +847,7 @@ async function start() {
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
+    if (times) { R.time = out.time; R.timeN = N; R.contourLabels = null; }   // for the looks' labels on the time-to-the-edge lines
     await nextFrame();   // the upload's frame, then the readout's sums
     const maxOrder = out.order.reduce((a, b) => Math.max(a, b), 0);
     if (!times) return { ms: out.ms, maxOrder };
@@ -1254,15 +1350,18 @@ async function start() {
   }
 
   // Scale bar and north arrow over the map view.
-  const furniture = document.getElementById('map-furniture');
+  // The map's furniture, or in a map look its annotations (in 3D too), on the canvas over the view.
   function drawFurniture() {
-    const show = view.mode === 'plan';
+    const furniture = document.getElementById('map-furniture');
+    if (!furniture || !view) return;
+    const show = view.mode === 'plan' || !!state.mapLook;
     furniture.hidden = !show;
     if (!show) return;
     const r = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (furniture.width !== Math.round(r.width * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
+    if (furniture.width !== Math.round(r.width * dpr) || furniture.height !== Math.round(r.height * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
     const g = furniture.getContext('2d');
     g.clearRect(0, 0, furniture.width, furniture.height);
+    if (state.mapLook) { const t = performance.now(); drawLookAnnotations(g, furniture.width, furniture.height); state.annotationMs = performance.now() - t; return; }
     drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr, view.mapLegend());
   }
 
@@ -1723,7 +1822,7 @@ async function start() {
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
-    activity, setPower, setTrees, setMapLook, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, setMapLook, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

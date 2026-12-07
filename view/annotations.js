@@ -10,7 +10,9 @@
 //   streams: names set along a line, letter by letter round its curve (rivers and streams, in
 //           water's colour), on the stretch that bends least and lies nearest level;
 //   markers: dots at named points;
-//   contours: polylines with a label at their middle (the time to the edge, W2);
+//   contours: polylines with a label at their middle, or labels alone on lines the view draws
+//           (the time to the edge, W2: contourLabels);
+//   the clock: the date, top right;
 // and the furniture in screen space: a legend, a scale bar, a north arrow and a credit line.
 // Labels that would overlap a label already placed try other places round their anchor, then are
 // left out, in the order given (put the important first).
@@ -38,8 +40,9 @@ export const ANNOTATION_STYLES = {
     tiers: { region: { size: 21, weight: 400, italic: true, caps: true, spacing: 0.32 },
       major: { size: 30, weight: 700, caps: true }, minor: { size: 14, weight: 600, caps: true },
       callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true },
-      river: { size: 24, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 15, weight: 600, italic: true, spacing: 0.1 } },
-    waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(95,208,224)', dotRing: 'rgb(38,42,46)',
+      river: { size: 24, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 15, weight: 600, italic: true, spacing: 0.1 },
+      contour: { size: 14, weight: 600 }, clock: { size: 26, weight: 700, caps: true, spacing: 0.06 } },
+    contourLine: 'rgb(245,245,240)', waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(255,255,255)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
   // The flume's films: near black, the water as blue light, white type, thin magenta construction
@@ -51,8 +54,9 @@ export const ANNOTATION_STYLES = {
     tiers: { region: { size: 20, weight: 400, caps: true, spacing: 0.4 },
       major: { size: 27, weight: 700, caps: true }, minor: { size: 14, weight: 400, caps: true },
       callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true },
-      river: { size: 22, weight: 700, spacing: 0.18 }, stream: { size: 14, weight: 400, spacing: 0.12 } },
-    waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
+      river: { size: 22, weight: 700, spacing: 0.18 }, stream: { size: 14, weight: 400, spacing: 0.12 },
+      contour: { size: 14, weight: 700 }, clock: { size: 24, weight: 700, caps: true, spacing: 0.1 } },
+    contourLine: 'rgb(232,62,160)', waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
 };
@@ -158,7 +162,7 @@ function placeAlong(g, st, it, project, k, W, H, placed) {
 // [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, streams
 // ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
-// credit }.
+// credit, clock (the date's words, top right), frame }.
 export function drawAnnotations(g, W, H, opts) {
   const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st) throw new Error(`no annotation style ${opts.style}`);
@@ -167,6 +171,14 @@ export function drawAnnotations(g, W, H, opts) {
   g.save();
   g.textBaseline = 'alphabetic';
 
+  // The date, top right in the look's type: kept clear before anything else is placed.
+  if (opts.clock) {
+    setType(g, st, 'clock', k);
+    const s = textOf(st, 'clock', opts.clock), w = g.measureText(s).width, h = st.tiers.clock.size * k, x = W - 30 * k - w, y = 30 * k + h;
+    haloText(g, st, s, x, y, k);
+    placed.push({ x0: x - MARGIN_PX * k, x1: W, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    drawn.clock = s;
+  }
   // Contours first, under the labels: lines with their label at the longest straight run.
   for (const c of opts.contours ?? []) {
     g.strokeStyle = c.colour ?? st.accent; g.lineWidth = (c.width ?? 1.2) * k; g.setLineDash(c.dash ? c.dash.map((d) => d * k) : []);
@@ -178,10 +190,11 @@ export function drawAnnotations(g, W, H, opts) {
     g.setLineDash([]);
     if (c.label && c.labelAt) {
       const q = project(c.labelAt); if (!q) continue;
-      setType(g, st, 'note', k);
-      const s = c.label, w = g.measureText(s).width, h = st.tiers.note.size * k;
+      setType(g, st, 'contour', k);
+      const s = textOf(st, 'contour', c.label), w = g.measureText(s).width, h = st.tiers.contour.size * k;
       const box = { x0: q[0] - w / 2 - MARGIN_PX * k, x1: q[0] + w / 2 + MARGIN_PX * k, y0: q[1] - h, y1: q[1] + MARGIN_PX * k };
-      if (!placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1], k, c.colour ?? st.noteColour); }
+      const inside = box.x0 >= EDGE_PX * k && box.y0 >= EDGE_PX * k && box.x1 <= W - EDGE_PX * k && box.y1 <= H - EDGE_PX * k;
+      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.colour ?? st.contourLine); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; }
     }
   }
 
@@ -365,5 +378,40 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
     }
     out.push({ id: n, next, name: l.name ?? null, order: l.order ?? 1, area: l.areaKm2 ?? 0, pts: p.map(([x, z]) => [x, H(x, z), z]) });
   });
+  return out;
+}
+
+// Places for the labels of lines drawn at marks of a field (the time to the edge, s; NaN or
+// Infinity where water has no way out): for each mark, up to perMark cells on its line (a cell at
+// or under the mark with a neighbour over it), spread apart (each the farthest from those already
+// chosen, the first the nearest the middle), kept edge cells in from the map's edge.
+export function contourLabels(field, N, dx, marks, words, { ground = null, perMark = 2, edge = 8 } = {}) {
+  const out = [];
+  for (let m = 0; m < marks.length; m++) {
+    const v = marks[m], cells = [];
+    for (let j = edge; j < N - edge; j++) for (let i = edge; i < N - edge; i++) {
+      const k = j * N + i, a = field[k];
+      if (!(a <= v)) continue;
+      const b = [field[k + 1], field[k - 1], field[k + N], field[k - N]];
+      if (b.some((x) => Number.isFinite(x) && x > v)) cells.push(k);
+    }
+    if (!cells.length) continue;
+    const chosen = [];
+    const xy = (k) => [k % N, Math.floor(k / N)];
+    let first = cells[0], fd = Infinity;
+    for (const k of cells) { const [i, j] = xy(k), d = (i - N / 2) ** 2 + (j - N / 2) ** 2; if (d < fd) { fd = d; first = k; } }
+    chosen.push(first);
+    while (chosen.length < perMark) {
+      let best = -1, bd = -1;
+      for (let q = 0; q < cells.length; q += 3) {
+        const [i, j] = xy(cells[q]); let d = Infinity;
+        for (const c of chosen) { const [ci, cj] = xy(c); d = Math.min(d, (i - ci) ** 2 + (j - cj) ** 2); }
+        if (d > bd) { bd = d; best = cells[q]; }
+      }
+      if (best < 0 || bd < (N / 8) ** 2) break;
+      chosen.push(best);
+    }
+    for (const k of chosen) { const [i, j] = xy(k); out.push({ text: words[m], mark: v, at: [(i + 0.5) * dx, ground ? ground[k] : 0, (j + 0.5) * dx] }); }
+  }
   return out;
 }
