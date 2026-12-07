@@ -17,7 +17,7 @@ const FLOW_AREA_SHARE = 0.5;     // chosen
 const STREAK_SHARE = 0.01;       // of the water's pixels; chosen (streaks are thin lanes)
 const STORM_MM_PER_H = 60;       // mm/h; chosen (a flood on the main stem)
 const STORM_STEPS = 12000;       // water steps of it (0.25 s each: 50 min of water); chosen
-const ZOOM = 5;                  // the map zoomed in on the main stem for the streaks (2 km across, 2 m a pixel); chosen
+const ZOOM = 8;                  // the map zoomed in on the main stem for the streaks (1.3 km across, 1.3 m a pixel, about W5's; streaks fade out where a lane is under a few pixels); chosen
 
 export async function run(page) {
   const r = await page.evaluate(async ({ W, H, STORM_MM_PER_H, STORM_STEPS, ZOOM }) => {

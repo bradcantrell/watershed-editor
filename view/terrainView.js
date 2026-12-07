@@ -113,6 +113,16 @@ const CYAN_RELIEF_GAIN = 0.75;         // the relief light's strength (Claude (h
 const CYAN_RIDGE_LIGHT = 0.18;         // and a little more on ridges, so their lines read against the black; chosen
 const CYAN_RELIEF = [60, 110, 140];    // the light on the ground's sunlit slopes in the cyanotype, faint; chosen (the flume's steel blue)
 const CYAN_WATER = [[60, 110, 140], [175, 215, 238]];   // the water as light: still and shallow, fast or deep; chosen from the reference
+// The cyanotype finished (Brad's pick, 2026-12-07; Claude (hub)'s stage C1):
+const CYAN_FLOOD = [[110, 170, 205], [215, 238, 252]];   // a flood as light: its shallowest, its deepest; chosen (the flooded valley the brightest thing in the frame)
+const CYAN_FLOOD_DEEP_M = 1.5;          // m; the flood at its brightest from this deep; chosen
+const CYAN_FLOOD_CORE = [1.0, 2.5];     // m/s; fast water's white core comes in over these speeds; chosen
+const CYAN_CLOSE_LIFT = 0.3;            // the relief light's extra share close to the camera (gone by CYAN_CLOSE_M[1]); chosen (Claude (hub): slopes read up close)
+const CYAN_3D_RELIEF = 0.6;             // the relief light in 3D against the map's (the 3D sun lights more of the ground; the ground kept near black); chosen
+const CYAN_CLOSE_M = [800, 2000];        // m from the camera; chosen
+const CYAN_CONTOUR_M = 20;              // m; faint white contours at this interval in the cyanotypes; chosen (Claude (hub): about 20 m)
+const CYAN_CONTOUR_ALPHA = 0.10;        // their strength; chosen (subtle)
+const CYAN_CONTOUR_FADE = [0.08, 0.2];   // contour intervals a pixel: they fade out where they would crowd (as the view draws back); chosen
 const LOOK_BACKGROUND = { venice: 0x2a2f33, cyanotype: 0x07090d, prussian: 0x002846 };
 const LOOK_TIME_LINE = [[245, 245, 240], [232, 62, 160]];   // the time-to-the-edge lines: Venice's white, the cyanotypes' magenta (as view/annotations.js); chosen
 export const LOOK_TIME_MARKS_S = [3600, 6 * 3600, 86400, 3 * 86400];   // s: the time-to-the-edge lines in the looks (1 h, 6 h, 1 day, 3 days)
@@ -204,23 +214,56 @@ function wideLine(n, material) {
 const INK_WIDTH_M = [2, 24];      // m, drawn width from the least share to the main stem; chosen
 const INK_MIN_PX = [0.9, 10];     // px per 1000 px of height, the least width likewise; chosen (Venice at 900 px tall: hairlines of 1 px, main channels 8-10 px)
 const INK_LIFT_M = 3;                             // m above the ground, so the ribbon is not lost in it; chosen
+// A continuous strip a chained line (setInkedStreams): two vertices a point, set out in screen
+// space either side of it along the mitre of its two segments (the mitre's length held to
+// INK_MITRE_MAX of the half width, so a sharp bend does not spike), so the joins are one piece.
+const INK_MITRE_MAX = 2;   // chosen
+const INK_RUN_ON_M = 60;    // m; a line runs on into the next where that starts this near its end; chosen
+const INK_STEP_M = 4;       // m; a chain resampled this often before smoothing; chosen
+// A chain resampled every INK_STEP_M and each point averaged over the chain's own width either side
+// (a wide river's line follows its course, not the cells' small steps, so the strip does not fold
+// over itself where it is wider than a bend).
+function smoothChain(pts, w) {
+  const acc = [0];
+  for (let k = 1; k < pts.length; k++) acc.push(acc[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]));
+  const L = acc[acc.length - 1], n = Math.max(2, Math.ceil(L / INK_STEP_M) + 1), rp = [], rw = [];
+  let j = 0;
+  for (let q = 0; q < n; q++) {
+    const d = L * q / (n - 1);
+    while (j < pts.length - 2 && acc[j + 1] < d) j++;
+    const t = Math.min(1, Math.max(0, (d - acc[j]) / Math.max(1e-9, acc[j + 1] - acc[j]))), a = pts[j], b = pts[j + 1];
+    rp.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); rw.push(t < 0.5 ? w[j] : w[j + 1]);
+  }
+  const out = rp.map((p, q) => {
+    const r = Math.min(Math.round(rw[q][0] / INK_STEP_M), q, n - 1 - q);   // ends held in place
+    if (r < 1) return p;
+    const m = [0, 0, 0];
+    for (let o = q - r; o <= q + r; o++) for (let c = 0; c < 3; c++) m[c] += rp[o][c];
+    return m.map((v) => v / (2 * r + 1));
+  });
+  return { pts: out, w: rw };
+}
 function inkMaterial(ex, res, colour) {
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });   // both sides, as the leaf's
   m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -16;
-  const P = attribute('position', 'vec3'), W = attribute('instanceInk', 'vec2');
+  const W = attribute('inkWidth', 'vec2'), sideOf = attribute('inkSide', 'float');
   const lift = (a) => vec3(a.x, a.y.add(INK_LIFT_M).mul(ex), a.z);
   const vp = cameraProjectionMatrix.mul(cameraViewMatrix);
-  const cs = vp.mul(vec4(lift(attribute('instanceStart', 'vec3')), 1)), ce = vp.mul(vec4(lift(attribute('instanceEnd', 'vec3')), 1));
-  const isEnd = P.y.greaterThan(0.5), c = select(isEnd, ce, cs);
-  const aspect = res.x.div(res.y);
-  const dir = normalize(ce.xy.div(ce.w).sub(cs.xy.div(cs.w)).mul(vec2(aspect, 1)).add(vec2(1e-6, 0)));
-  const side = vec2(dir.y.negate(), dir.x);
-  const halfWorld = cameraProjectionMatrix.element(1).y.mul(W.x.mul(0.5)).div(c.w);
+  const cp = vp.mul(vec4(lift(attribute('inkPrev', 'vec3')), 1)), cc = vp.mul(vec4(lift(attribute('position', 'vec3')), 1)), cn = vp.mul(vec4(lift(attribute('inkNext', 'vec3')), 1));
+  const aspect = res.x.div(res.y), sq = vec2(aspect, 1);
+  const sp = cp.xy.div(cp.w).mul(sq), sc = cc.xy.div(cc.w).mul(sq), sn = cn.xy.div(cn.w).mul(sq);
+  const a0 = sc.sub(sp), a1 = sn.sub(sc);
+  // At a line's ends one segment is missing (its point given twice): the other stands for it.
+  const d1raw = select(dot(a1, a1).lessThan(1e-12), a0, a1), d0raw = select(dot(a0, a0).lessThan(1e-12), d1raw, a0);
+  const d0 = normalize(d0raw.add(vec2(1e-9, 0))), d1 = normalize(d1raw.add(vec2(1e-9, 0)));
+  const t = normalize(d0.add(d1).add(vec2(1e-9, 0)));
+  const nm = vec2(t.y.negate(), t.x), n0 = vec2(d0.y.negate(), d0.x);
+  const mitre = min(float(1).div(max(abs(dot(nm, n0)), 1e-3)), INK_MITRE_MAX);
+  const halfWorld = cameraProjectionMatrix.element(1).y.mul(W.x.mul(0.5)).div(cc.w);
   const halfPx = W.y.mul(res.y.div(1000)).div(res.y);   // W.y px per 1000 of height, as NDC (2 over the height) halved
   const half = max(halfWorld, halfPx);
-  const cap = select(P.y.greaterThan(1.5), float(1), select(P.y.lessThan(-0.5), float(-1), float(0)));
-  const off = side.mul(P.x).add(dir.mul(cap)).mul(half).mul(vec2(float(1).div(aspect), 1));
-  m.vertexNode = vec4(c.xy.add(off.mul(c.w)), c.z, c.w);
+  const off = nm.mul(sideOf).mul(half).mul(mitre).div(sq);
+  m.vertexNode = vec4(cc.xy.add(off.mul(cc.w)), cc.z, cc.w);
   m.colorNode = colour;
   m.opacityNode = float(1);
   return m;
@@ -362,7 +405,7 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     const phase = fract(along.sub(time.mul(speedShow)).div(STREAK_LENGTH_M).add(hash(lane)));
     const streakShape = smoothstep(0.82, 0.97, phase).mul(float(1).sub(smoothstep(0.97, 1.0, phase)));
     const streak = streakShape.mul(smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], speedShow));
-    const lookStreak = streakShape.mul(smoothstep(LOOK_STREAK_SPEED[0], LOOK_STREAK_SPEED[1], speedShow));   // the looks: a flood's slower water streaked too
+    const lookStreak = streakShape.mul(smoothstep(LOOK_STREAK_SPEED[0], LOOK_STREAK_SPEED[1], speedShow)).mul(float(1).sub(smoothstep(STREAK_LANE_M / 5, STREAK_LANE_M / 2.5, max(fwidth(vDrawn.x), fwidth(vDrawn.z)))));   // gone where a lane is under a few pixels (it would sparkle)   // the looks: a flood's slower water streaked too
     const foam = smoothstep(FOAM_SPEED[0], FOAM_SPEED[1], speedShow);
     let lookCol = mix(body, v3(WATER_SKY), fres);
     lookCol = mix(lookCol, v3(WATER_FOAM), max(foam.mul(0.55), streak.mul(0.35)));
@@ -373,8 +416,12 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     // as light, brighter where it is fast or deep, its streaks and foam white.
     // Venice's streaks a paler cyan, so a flood reads as moving (W5).
     const veniceCol = mix(mix(v3(rgb(VENICE_WATER)), v3(rgb(VENICE_WATER)).mul(0.78), smoothstep(0, WATER_DEEP_AT_M, dShow)), v3(rgb(VENICE_STREAK)), max(foam.mul(0.4), lookStreak.mul(LOOK_STREAK_SHARE)));
-    const cyanCol = mix(v3(rgb(CYAN_WATER[0])), v3(rgb(CYAN_WATER[1])), clamp(smoothstep(0, WATER_DEEP_AT_M, dShow).mul(0.5).add(smoothstep(0.1, FOAM_SPEED[1], speedShow).mul(0.6)), 0, 1))
-      .add(vec3(0.9, 0.95, 1).mul(max(foam.mul(0.5), lookStreak.mul(0.45))));
+    // The cyanotype's water as light (stage C1): brighter the deeper, a white core where it runs fast,
+    // its streaks white; the ground stays dark round it, so a flooded valley is the brightest thing.
+    const core = smoothstep(CYAN_FLOOD_CORE[0], CYAN_FLOOD_CORE[1], speedShow);
+    const cyanCol = mix(v3(rgb(CYAN_FLOOD[0])), v3(rgb(CYAN_FLOOD[1])), clamp(smoothstep(0, CYAN_FLOOD_DEEP_M, dShow).mul(0.8).add(smoothstep(0.1, FOAM_SPEED[1], speedShow).mul(0.4)), 0, 1))
+      .mul(mix(float(0.75), float(1), smoothstep(WATER_EDGE_M[0], 0.2, dShow)))
+      .add(vec3(1, 1, 1).mul(max(core.mul(0.35), max(foam.mul(0.5), lookStreak.mul(0.5)))));
     // On Prussian blue the water is the print's white (a cyanotype's light parts), shaded a little.
     // Its streaks a pale steel blue on the white, so they still show.
     const prussianCol = mix(mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7), v3(rgb(PRUSSIAN_STREAK)), lookStreak.mul(LOOK_STREAK_SHARE));
@@ -418,6 +465,8 @@ export class TerrainView {
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.streamsShown = uniform(0); // 1 on the map with streams on: streams drawn by their flow (stage 4 part 2)
+    this.treeLook = uniform(0);       // 1: the trees drawn as a cyanotype's crowns (view/plants.js)
+    this.treeLookBase = uniform(new Vector3());   // the look's ground colour under them
     this.lookTimeLines = uniform(1);   // the looks' time-to-the-edge lines drawn by the ground (3D); 0 on the map, where the annotations draw them
     this.lookHaze = uniform(new Vector3(...HAZE_COLOUR));   // the haze's colour in a map look (its background)
     this.mapLook = '';
@@ -448,7 +497,8 @@ export class TerrainView {
     if (this.grass) { this.scene.remove(this.grass.mesh); this.grass.dispose(); this.grass = null; }
     if (ecology) {
       this.plants = new Plants({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
-        haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR } });
+        haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR },
+        look: { on: this.treeLook, base: this.treeLookBase, haze: this.lookHaze } });
       this.scene.add(this.plants.group);
       this.grass = new Grass({ renderer: this.renderer, terrain, ecology, exaggeration: this.exaggeration, day: this.day, hazeOn: this.hazeOn, sun: SUN_DIRECTION,
         haze: { near: this.hazeStart, distance: this.hazeDistance, max: HAZE_MAX, colour: HAZE_COLOUR } });
@@ -474,37 +524,71 @@ export class TerrainView {
     const bg = k ? LOOK_BACKGROUND[name] : BACKGROUND;
     this.scene.background = displayColour(bg);
     const c = displayColour(bg); this.lookHaze.value.set(c.r, c.g, c.b);
-    const leaf = k === 1 ? displayColour((VENICE_ACCENT[0] << 16) | (VENICE_ACCENT[1] << 8) | VENICE_ACCENT[2]) : k ? displayColour(0xffffff) : displayColour(LEAF_COLOUR);
+    const leaf = k ? displayColour(0xffffff) : displayColour(LEAF_COLOUR);   // white in every look: cyan is water's alone (Claude (hub) 2026-12-07)
     LEAF_RIBBON.colour.value.set(leaf.r, leaf.g, leaf.b);
     LEAF_MARKER_MATERIAL.color.copy(leaf);
-    if (this.inkColour) this.inkColour.value.set(...(k === 1 ? rgb(VENICE_WATER) : k === 3 ? [0.93, 0.96, 1.0] : rgb(CYAN_WATER[1])));
+    if (this.inkColour) this.inkColour.value.set(...this._inkColourFor(k));
     if (this.inkMesh) this.inkMesh.visible = !!k;
+    const tl = name === 'cyanotype' || name === 'prussian';
+    this.treeLook.value = tl ? 1 : 0;
+    if (tl) this.treeLookBase.value.set(...rgb(CYAN_GROUND[name === 'prussian' ? 1 : 0]));
     if (this._w > 0 && this._h > 0) this._fitCameras(this._w / this._h);
   }
   // The streams inked in the map looks: lines [{ area (km²), pts: [[x, ground m, z], ...] }] (view/annotations.js
   // inkLines), or null to clear. Drawn only while a look is on.
+  _inkColourFor(k) { return k === 1 ? rgb(VENICE_WATER) : k === 3 ? [0.93, 0.96, 1.0] : rgb(CYAN_WATER[1]); }
   setInkedStreams(lines) {
     if (this.inkMesh) { this.scene.remove(this.inkMesh); this.inkMesh.geometry.dispose(); this.inkMesh = null; }
     if (!lines?.length) return;
-    const segs = lines.reduce((n, l) => n + l.pts.length - 1, 0);
     this.inkRes ??= uniform(new Vector2(1600, 900));
-    this.inkColour ??= uniform(new Vector3(...rgb(VENICE_WATER)));
+    this.inkColour ??= uniform(new Vector3(...this._inkColourFor(Math.max(1, MAP_LOOKS.indexOf(this.mapLook)))));
     this.inkMaterial ??= inkMaterial(this.exaggeration, this.inkRes, this.inkColour);
-    const mesh = wideLine(segs + 1, this.inkMaterial), g = mesh.geometry, e = g.userData.ends.array;
-    const ink = new InstancedInterleavedBuffer(new Float32Array(2 * segs), 2, 1);
-    g.setAttribute('instanceInk', new InterleavedBufferAttribute(ink, 2, 0));
-    let k = 0, most = 0;
+    // Chains: each line runs on into the line it joins where it is that line's largest feeder, so a
+    // stream is one strip from its head to where it meets a larger one (Claude (hub) 2026-12-07:
+    // separate capped segments made lumpy joins).
+    let most = 0;
     for (const l of lines) most = Math.max(most, l.area ?? 0);
-    for (const l of lines) {
-      const f = most > 0 ? Math.sqrt(Math.min(1, Math.max(0, (l.area ?? 0) / most))) : 0;
-      const wm = INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * f, wp = INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * f;
-      for (let q = 0; q + 1 < l.pts.length; q++, k++) {
-        const a = l.pts[q], b = l.pts[q + 1];
-        e.set([a[0], a[1], a[2], b[0], b[1], b[2]], 6 * k);
-        ink.array[2 * k] = wm; ink.array[2 * k + 1] = wp;
+    const widthOf = (l) => { const f = most > 0 ? Math.sqrt(Math.min(1, Math.max(0, (l.area ?? 0) / most))) : 0; return [INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * f, INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * f]; };
+    const byId = new Map(lines.filter((l) => l.id !== undefined).map((l) => [l.id, l])), feeder = new Map();
+    for (const l of lines) { const n = byId.get(l.next); if (n && (!feeder.get(n.id) || feeder.get(n.id).area < l.area)) feeder.set(n.id, l); }
+    // ...and only where the line it joins starts at its end (a join elsewhere along it is a meeting, not a run on).
+    const isMainFeeder = (l) => { const n = byId.get(l.next); if (!(n && feeder.get(n.id) === l)) return false; const a = l.pts[l.pts.length - 1], b = n.pts[0]; return Math.hypot(a[0] - b[0], a[2] - b[2]) <= INK_RUN_ON_M; };
+    const continues = new Set(); for (const l of lines) if (isMainFeeder(l)) continues.add(l.next);
+    const chains = [], drawn = new Set();
+    // Heads first; then any line not yet drawn (two lines can each join the other's end, a loop
+    // with no head), each line in one chain only.
+    const order = [...lines.filter((l) => !(l.id !== undefined && continues.has(l.id))), ...lines];
+    for (const l of order) {
+      if (drawn.has(l)) continue;
+      const pts = [], w = [];
+      for (let c = l; c && !drawn.has(c); c = isMainFeeder(c) ? byId.get(c.next) : null) {
+        drawn.add(c);
+        const cw = widthOf(c);
+        for (const p of c.pts) { const q = pts[pts.length - 1]; if (q && Math.hypot(q[0] - p[0], q[2] - p[2]) < 1e-3) continue; pts.push(p); w.push(cw); }
       }
+      if (pts.length > 1) chains.push(smoothChain(pts, w));
     }
-    g.instanceCount = segs;
+    const nv = chains.reduce((n, c) => n + 2 * c.pts.length, 0), ni = chains.reduce((n, c) => n + 6 * (c.pts.length - 1), 0);
+    const pos = new Float32Array(3 * nv), prev = new Float32Array(3 * nv), next = new Float32Array(3 * nv), side = new Float32Array(nv), wid = new Float32Array(2 * nv);
+    const idx = new Uint32Array(ni);
+    let v = 0, q = 0;
+    for (const c of chains) {
+      const n = c.pts.length, v0 = v;
+      for (let k = 0; k < n; k++) {
+        const p = c.pts[k], a = c.pts[Math.max(0, k - 1)], b = c.pts[Math.min(n - 1, k + 1)];
+        for (const sd of [-1, 1]) { pos.set(p, 3 * v); prev.set(a, 3 * v); next.set(b, 3 * v); side[v] = sd; wid[2 * v] = c.w[k][0]; wid[2 * v + 1] = c.w[k][1]; v++; }
+      }
+      for (let k = 0; k + 1 < n; k++) { const i = v0 + 2 * k; idx.set([i, i + 1, i + 2, i + 1, i + 3, i + 2], q); q += 6; }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(pos, 3));
+    g.setAttribute('inkPrev', new BufferAttribute(prev, 3));
+    g.setAttribute('inkNext', new BufferAttribute(next, 3));
+    g.setAttribute('inkSide', new BufferAttribute(side, 1));
+    g.setAttribute('inkWidth', new BufferAttribute(wid, 2));
+    g.setIndex(new BufferAttribute(idx, 1));
+    g.userData = { segments: ni / 6, chains: chains.length };
+    const mesh = new Mesh(g, this.inkMaterial); mesh.frustumCulled = false;
     mesh.renderOrder = 3;
     mesh.visible = !!this.mapLook;
     this.inkMesh = mesh;
@@ -850,7 +934,13 @@ export class TerrainView {
         const venice = grey.mul(shade).mul(float(1).sub(forestShare.mul(VENICE_FOREST_DARKEN).mul(m.mul(0.6).add(1))));
         const base = select(MAP_LOOK.equal(3), v3(rgb(CYAN_GROUND[1])), v3(rgb(CYAN_GROUND[0])));
         const relief = v3(rgb(CYAN_RELIEF)).mul(pow(max(light.x.sub(0.35), 0), 1.3).mul(CYAN_RELIEF_GAIN).add(ridge.mul(CYAN_RIDGE_LIGHT))).mul(float(1).sub(forestShare.mul(0.25).mul(m.mul(0.5).add(1))));
-        const cyan = base.add(relief);
+        // Close to the camera the relief light is lifted, and faint white contours every CYAN_CONTOUR_M
+        // show the slopes; they fade where they would crowd (stage C1).
+        const camDist = vDrawn.sub(cameraPosition).length();
+        const close = float(1).sub(smoothstep(CYAN_CLOSE_M[0], CYAN_CLOSE_M[1], camDist)).mul(this.hazeOn);
+        const hcT = vWorld.y.div(CYAN_CONTOUR_M), fwC = max(fwidth(hcT), 1e-6);
+        const cLine = float(1).sub(smoothstep(0.5, 1.2, abs(fract(hcT.add(0.5)).sub(0.5)).div(fwC))).mul(float(1).sub(smoothstep(CYAN_CONTOUR_FADE[0], CYAN_CONTOUR_FADE[1], fwC)));
+        const cyan = base.add(relief.mul(mix(float(1), float(CYAN_3D_RELIEF), this.hazeOn)).mul(close.mul(CYAN_CLOSE_LIFT).add(1))).add(vec3(1, 1, 1).mul(cLine.mul(CYAN_CONTOUR_ALPHA)));
         const lk = select(MAP_LOOK.equal(1), venice, cyan).toVar();
         // Time to the edge: lines only.
         const tE = ov.x, ltE = log2(max(tE, 1)).mul(Math.log10(2)), fwE = max(fwidth(ltE), 1e-6);
@@ -1078,7 +1168,7 @@ export class TerrainView {
       this.beaver.updateOverlay(this.overlay.value === 11 ? 'ponds' : 'sites', dilate);
     }
     if (this.plants) {
-      const show = this.mode === 'orbit' && !this.mapLook && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
+      const show = this.mode === 'orbit' && (!this.mapLook || this.treeLook.value > 0.5) && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);
       this.plants.group.visible = show;
       this.treesShown.value = show ? 1 : 0;

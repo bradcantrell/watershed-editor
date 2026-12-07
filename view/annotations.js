@@ -41,7 +41,7 @@ export const ANNOTATION_STYLES = {
       major: { size: 30, weight: 700, caps: true }, minor: { size: 14, weight: 600, caps: true },
       callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true },
       river: { size: 24, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 15, weight: 600, italic: true, spacing: 0.1 },
-      contour: { size: 14, weight: 600 }, clock: { size: 26, weight: 700, caps: true, spacing: 0.06 } },
+      contour: { size: 19, weight: 600, caps: true }, clock: { size: 26, weight: 700, caps: true, spacing: 0.06 } },
     contourLine: 'rgb(245,245,240)', waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(255,255,255)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
@@ -55,7 +55,7 @@ export const ANNOTATION_STYLES = {
       major: { size: 27, weight: 700, caps: true }, minor: { size: 14, weight: 400, caps: true },
       callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true },
       river: { size: 22, weight: 700, spacing: 0.18 }, stream: { size: 14, weight: 400, spacing: 0.12 },
-      contour: { size: 14, weight: 700 }, clock: { size: 24, weight: 700, caps: true, spacing: 0.1 } },
+      contour: { size: 18, weight: 400, caps: true }, clock: { size: 24, weight: 700, caps: true, spacing: 0.1 } },
     contourLine: 'rgb(232,62,160)', waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
@@ -390,10 +390,11 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
 // The lines of a field at a mark (the time to the edge, s; NaN, Infinity or 0 where it has none):
 // traced cell centre to cell centre by marching squares on log10 of the field (so a line sits
 // where the field crosses its mark, within a cell, the field itself not blurred), joined into
-// polylines, those shorter than minPoints left out (the field's specks), then smoothed by Chaikin's
+// polylines, those shorter than minLengthM left out (the field's fragments), then smoothed by Chaikin's
 // corner cutting (passes, as the inked streams) and set on the ground (a cell's height).
 // Returns [[[x, y, z], ...], ...], longest first.
-export function contourPolylines(field, N, dx, ground, mark, { minPoints = 24, passes = 2 } = {}) {
+const CONTOUR_MIN_M = 1000;   // m; time lines shorter than this are left out (Claude (hub) 2026-12-07: the fragments read as scribbles); chosen
+export function contourPolylines(field, N, dx, ground, mark, { minLengthM = CONTOUR_MIN_M, passes = 2 } = {}) {
   const lv = Math.log10(mark), val = (k) => { const t = field[k]; return Number.isFinite(t) && t > 0 ? Math.log10(t) : NaN; };
   const hId = (i, j) => 2 * (j * N + i), vId = (i, j) => 2 * (j * N + i) + 1;
   const pt = new Map(), segs = [];
@@ -433,8 +434,9 @@ export function contourPolylines(field, N, dx, ground, mark, { minPoints = 24, p
   segs.forEach((s, n) => { if (!used[n]) lines.push(walk(n, s[0])); });
   const out = [];
   for (const ids of lines) {
-    if (ids.length < minPoints) continue;
     let p = ids.map((id) => pt.get(id));
+    let len = 0; for (let m = 1; m < p.length; m++) len += Math.hypot(p[m][0] - p[m - 1][0], p[m][1] - p[m - 1][1]);
+    if (len < minLengthM) continue;
     for (let q = 0; q < passes; q++) {
       const r = [p[0]];
       for (let m = 0; m + 1 < p.length; m++) { const a = p[m], b = p[m + 1]; r.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]); }

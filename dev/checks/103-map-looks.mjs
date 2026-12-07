@@ -49,12 +49,12 @@ export async function run(page) {
       };
       for (const look of ['venice', 'cyanotype', 'prussian']) {
         await w.setMapLook(look);
-        out.ink = Math.max(out.ink ?? 0, v.inkMesh?.visible ? v.inkMesh.geometry.instanceCount : 0);
+        out.ink = Math.max(out.ink ?? 0, v.inkMesh?.visible ? v.inkMesh.geometry.userData.segments : 0);
         const streams = streamPaths(w.state.inkedStreams ?? []);
         if (streams.length < 2) throw new Error(`only ${streams.length} named streams`);
         if (streams[0].text !== 'Doyles River') throw new Error(`the largest named stream is ${streams[0].text}, not Doyles River`);
         // The inked widths: the main stem's several times the least line's (Claude (hub) 2026-12-07).
-        const inkW = v.inkMesh.geometry.getAttribute('instanceInk');
+        const inkW = v.inkMesh.geometry.getAttribute('inkWidth');
         let wLo = Infinity, wHi = 0; for (let q = 0; q < inkW.count; q++) { const x = inkW.getY(q); wLo = Math.min(wLo, x); wHi = Math.max(wHi, x); }
         out.widths = [wLo, wHi];
         for (const mode of ['orbit', 'plan']) {

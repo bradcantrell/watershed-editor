@@ -16,7 +16,7 @@ import { PIPES } from '../model/pipes.js';
 import { InstancedBufferGeometry, BufferAttribute, Mesh, MeshBasicNodeMaterial, IcosahedronGeometry, CylinderGeometry, ConeGeometry, Group, Vector2, Vector3 } from 'three';
 import {
   Fn, If, instancedArray, instanceIndex, int, float, vec2, vec3, vec4, uniform, varying, attribute, max, min, mix, smoothstep,
-  clamp, floor, fract, sin, dot, normalize, exp, select, cameraPosition, mx_noise_float, storage, pow,
+  clamp, floor, fract, sin, dot, normalize, exp, select, cameraPosition, mx_noise_float, storage, pow, abs,
 } from 'three/tsl';
 
 export const COMMUNITY_NAMES = ['cove hardwoods', 'oak-pine', 'meadow', 'streamside (riparian)', 'wetland'];
@@ -132,6 +132,12 @@ const CROWN_DETAIL_NEAR = 3;            // and of the crowns nearest the camera:
 export const NEAR_SLOTS = 120;                 // slots across the square round the camera's target drawn with CROWN_DETAIL_NEAR (1.1 km); chosen for frame time. Round the target, not the camera's ground point, so it holds still as the camera orbits, zooms or pulls out and no crown changes mesh in view (decision 124)
 const CROWN_LUMP = 0.16;                // crowns' irregularity (fraction of the radius); chosen
 export const CROWN_GAIN = 1.25;         // crowns' light; with CANOPY_SHADE it makes the drawn trees seen from above match the ground's canopy colour (no band where they fade; check 42). Set from the measurement on Doyles: trees came out 0.67 of the ground's colour at 1.0
+// The cyanotype's crowns (Brad's pick 2026-12-07, Claude (hub)'s stage C1): drawn in line, no hue.
+const BLUEPRINT_LINE = [0.60, 0.78, 0.90];   // the rim's pale blue (linear rgb); chosen, dimmer than the water's light
+const BLUEPRINT_RIM = 1.4;             // the rim's strength; chosen
+const BLUEPRINT_RIM_POWER = 1.6;       // how thin the rim (higher: thinner); chosen
+const BLUEPRINT_SUN = 0.22;            // a little light on the sunlit side; chosen
+const BLUEPRINT_BARE = 0.45;           // a bare broadleaf crown's brightness against one in leaf; chosen
 export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D view, where trees grow: a canopy shades itself; chosen with CROWN_GAIN
 const STAND_M = 45;                     // m; the scale of clumps and gaps in the canopy; chosen
 const GAPS = [-0.85, -0.55];              // stand noise below the first: a gap; above the second: full density; chosen
@@ -365,7 +371,19 @@ export class Plants {
       const lit = col.mul(light);
       const dist = vDrawn.sub(cameraPosition).length();
       const haze = float(1).sub(exp(max(dist.sub(hz.near), 0).div(hz.distance.negate()))).mul(hz.max).mul(this.hazeOn);
-      return mix(lit, vec3(hz.colour[0], hz.colour[1], hz.colour[2]), haze);
+      const normal = mix(lit, vec3(hz.colour[0], hz.colour[1], hz.colour[2]), haze);
+      if (!this.look) return normal;
+      // The cyanotype's crowns (stage C1): no hue; each crown the dark ground with a pale-blue rim where
+      // it turns from the eye, as a crown drawn in line on a blueprint, and a little light on its sunlit
+      // side. The season shows as brightness: a broadleaf crown is fainter bare.
+      const eye = normalize(cameraPosition.sub(vDrawn));
+      const rim = pow(float(1).sub(clamp(abs(dot(n, eye)), 0, 1)), BLUEPRINT_RIM_POWER);
+      const leafOn = conifer ? float(1) : smoothstep(GREEN_UP[0], GREEN_UP[1], day).mul(float(1).sub(smoothstep(LEAF_FALL[0], LEAF_FALL[1], day)));
+      const season = mix(float(BLUEPRINT_BARE), float(1), leafOn);
+      const pale = vec3(BLUEPRINT_LINE[0], BLUEPRINT_LINE[1], BLUEPRINT_LINE[2]);
+      const crown = this.look.base.add(pale.mul(rim.mul(BLUEPRINT_RIM).add(max(dot(n, sun), 0).mul(BLUEPRINT_SUN)).mul(season)).mul(float(0.85).add(v.mul(0.15))));
+      const blue = mix(select(vCrown.greaterThan(0.5), crown, this.look.base), this.look.haze, haze);
+      return select(this.look.on.greaterThan(0.5), blue, normal);
     })();
     const mesh = new Mesh(geo, mat);
     mesh.frustumCulled = false;
