@@ -5,11 +5,12 @@
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
   PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, SphereGeometry, LinearSRGBColorSpace,
-  Line2NodeMaterial, InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Float32BufferAttribute,
+  InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Float32BufferAttribute,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float, If,
+  attribute, cameraProjectionMatrix, cameraViewMatrix,
 } from 'three/tsl';
 import { PIPES } from '../model/pipes.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -98,7 +99,14 @@ const WATER_DRAW_MIN_DEPTH_M = 0.001;    // m; chosen, thinner water is not draw
 const DEPTH_RAMP_LOG10 = [-3, 1];        // log10 m; chosen, the depth colours run from 1 mm to 10 m
 const SPEED_RAMP_MAX_M_PER_S = 3;        // m/s; chosen, top of the speed colours
 const LEAF_LIFT_M = 4;                   // m the leaf's path is drawn above the ground or water, so it is not hidden in it; chosen
-const LEAF_MARKER_SHARE = 1 / 250;       // the leaf marker's radius as a share of the map's width; chosen (40 m on a 10 km map)
+// The leaf's marker and trail in world units with a floor in pixels, as the channel strips (Brad
+// 2026-12-06: the marker, a fixed share of the map, was a boulder close up).
+const LEAF_MARKER_M = 2.5;               // m, the marker's radius; chosen (a leaf's raft of foam and leaves, findable from 100 m)
+const LEAF_MARKER_MIN_PX = 4;            // px, its least radius on a screen 1600 px wide; chosen, so it stays findable from 2 km
+const LEAF_TRAIL_M = 2;                  // m, the trail's width at the leaf; chosen (about a small stream's width at base flow)
+const LEAF_TRAIL_FADE_M = 800;           // m behind the leaf over which the trail narrows and fades to its tail; chosen
+const LEAF_TRAIL_TAIL = [0.45, 0.35];    // the trail's width and opacity at its tail, as shares of the head's; chosen (the whole trip stays readable)
+const LEAF_GHOST_OPACITY = 0.3;          // the last trip's path, drawn at the tail's width; chosen
 const LEAF_MARKER_GEOMETRY = new SphereGeometry(1, 16, 12);
 const SPRING_MARKER_HEIGHT_M = 120;      // m; chosen, so a spring shows from across the valley
 const SPRING_MARKER_GEOMETRY = new CylinderGeometry(30, 30, SPRING_MARKER_HEIGHT_M, 16);
@@ -109,8 +117,36 @@ const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(
 // The leaf's line, LEAF_LINE_PX wide on a screen 1600 px wide (a plain line is 1 px at any size,
 // which is lost at 4K): three.js's wide line, a quad a segment set out across the line on screen.
 const LEAF_LINE_PX = 3;                  // px; chosen
-const LEAF_MATERIAL = new Line2NodeMaterial({ color: displayColour(0xffd166), linewidth: LEAF_LINE_PX });
-const LEAF_GHOST_MATERIAL = new Line2NodeMaterial({ color: displayColour(0xffd166), linewidth: LEAF_LINE_PX, transparent: true, opacity: 0.35 });
+const LEAF_COLOUR = 0xffd166;
+const LEAF_RIBBON = { head: uniform(0), res: uniform(new Vector2(1600, 900)), scale: uniform(1) };   // the leaf's distance along its path (m); the drawing's size (px); its pixel scale
+// A ribbon through a path's segments (wideLine's geometry, with each end's distance along the path):
+// half its width at each end the larger of the world width (projected) and the pixel floor; behind
+// the leaf it narrows and fades over LEAF_TRAIL_FADE_M to its tail; ahead of the leaf nothing.
+function ribbonMaterial(ghost) {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const R = LEAF_RIBBON, P = attribute('position', 'vec3'), A = attribute('instanceAlong', 'vec2');
+  const vp = cameraProjectionMatrix.mul(cameraViewMatrix);
+  const cs = vp.mul(vec4(attribute('instanceStart', 'vec3'), 1)), ce = vp.mul(vec4(attribute('instanceEnd', 'vec3'), 1));
+  const isEnd = P.y.greaterThan(0.5), c = select(isEnd, ce, cs), along = select(isEnd, A.y, A.x);
+  const t = ghost ? float(0) : clamp(R.head.sub(along).div(LEAF_TRAIL_FADE_M), 0, 1);   // 0 at the leaf, 1 at the tail
+  const widthK = ghost ? float(LEAF_TRAIL_TAIL[0]) : mix(float(1), float(LEAF_TRAIL_TAIL[0]), t);
+  const aspect = R.res.x.div(R.res.y);
+  const dir = normalize(ce.xy.div(ce.w).sub(cs.xy.div(cs.w)).mul(vec2(aspect, 1)).add(vec2(1e-6, 0)));
+  const side = vec2(dir.y.negate(), dir.x);
+  const halfWorld = cameraProjectionMatrix.element(1).y.mul(LEAF_TRAIL_M / 2).div(c.w);           // NDC (y) units
+  const halfPx = R.scale.mul(LEAF_LINE_PX / 2 * 2).div(R.res.y);
+  const half = max(halfWorld, halfPx).mul(widthK);
+  const cap = select(P.y.greaterThan(1.5), float(1), select(P.y.lessThan(-0.5), float(-1), float(0)));   // round the joints: each segment runs on by a half width
+  const off = side.mul(P.x).add(dir.mul(cap)).mul(half).mul(vec2(float(1).div(aspect), 1));
+  m.vertexNode = vec4(c.xy.add(off.mul(c.w)), c.z, c.w);
+  const vAlong = varying(along, 'vLeafAlong'), vT = varying(t, 'vLeafT');
+  const colour = displayColour(LEAF_COLOUR);
+  m.colorNode = vec3(colour.r, colour.g, colour.b);
+  m.opacityNode = ghost ? float(LEAF_GHOST_OPACITY) : select(vAlong.greaterThan(R.head), float(0), mix(float(1), float(LEAF_TRAIL_TAIL[1]), vT));
+  return m;
+}
+const LEAF_MATERIAL = ribbonMaterial(false);
+const LEAF_GHOST_MATERIAL = ribbonMaterial(true);
 const SEG_POSITION = [-1, 2, 0, 1, 2, 0, -1, 1, 0, 1, 1, 0, -1, 0, 0, 1, 0, 0, -1, -1, 0, 1, -1, 0];   // as three.js's LineSegmentsGeometry
 const SEG_UV = [-1, 2, 1, 2, -1, 1, 1, 1, -1, -1, 1, -1, -1, -2, 1, -2];
 const SEG_INDEX = [0, 2, 1, 2, 3, 1, 2, 4, 3, 4, 5, 3, 4, 6, 5, 6, 7, 5];
@@ -125,6 +161,9 @@ function wideLine(n, material) {
   g.setAttribute('instanceEnd', new InterleavedBufferAttribute(ends, 3, 3));
   g.instanceCount = Math.max(0, n - 1);
   g.userData.ends = ends;
+  const al = new InstancedInterleavedBuffer(new Float32Array(2 * Math.max(1, n - 1)), 2, 1);
+  g.setAttribute('instanceAlong', new InterleavedBufferAttribute(al, 2, 0));
+  g.userData.along = al;
   const m = new Mesh(g, material); m.frustumCulled = false;
   return m;
 }
@@ -158,6 +197,8 @@ const WATER_DEEP = [0.05, 0.16, 0.30];      // chosen
 const WATER_SKY = [0.58, 0.68, 0.80];       // reflected sky; chosen
 const WATER_FOAM = [0.86, 0.90, 0.92];      // chosen
 const WATER_DEEP_AT_M = 3;                  // m; chosen
+const POND_EDGE_SOFT = 0.12;                // the ponds overlay's edge blends over this share either side of halfway between a pond's cell and its neighbour's; chosen
+const FLOOD_FEATHER = 0.8;                  // the share of the way from a dry cell to a wet one where the water is drawn fully; chosen (a soft edge about a cell wide)
 const WATER_EDGE_M = [0.005, 0.05];         // m; films thinner than this fade out in the water look, so channels read as the network (the depth overlay shows all); chosen
 const FOAM_SPEED = [1.2, 3.0];              // m/s; chosen
 const STREAK_LENGTH_M = 40;                 // m; spacing of streaks along the flow; chosen
@@ -201,6 +242,10 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
   const eta = (xx, yy) => { const k = at(xx, yy); return H.element(k).add(Z.element(k)).add(depth.element(k)); };
   const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
   const vDepth = varying(d, 'vWaterDepth');
+  // Whether the cell is wet (its film drawn), interpolated between cells: the flood's edge fades over
+  // the last cell to its dry neighbours rather than ending in a hard line along the triangles (Brad
+  // 2026-12-06: the 10 m cells showed at the flood's edge).
+  const vWet = varying(select(d.greaterThan(WATER_EDGE_M[0]), float(1), float(0)), 'vWaterWet');
   const vel = velocity.element(i).xy;
   const vVel = varying(vel, 'vWaterVel');
   const vSpeed = varying(vel.length(), 'vWaterSpeed');
@@ -264,7 +309,8 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     const tDepth = log2(max(dShow, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
     const tSpeed = speedShow.div(SPEED_RAMP_MAX_M_PER_S);
     const col = select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
-    const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88)), float(0.9));
+    const feather = select(inStrip, float(1), smoothstep(0, FLOOD_FEATHER, vWet));
+    const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88)), float(0.9)).mul(feather);
     return vec4(col, throughCanopy ? alpha.mul(CANOPY_STRIP_ALPHA) : alpha);
   })();
   mat.colorNode = look.xyz;
@@ -395,8 +441,11 @@ export class TerrainView {
     if (ghost) { this.leafGhost = line(ghost, LEAF_GHOST_MATERIAL); this.scene.add(this.leafGhost); }
     this.leafMarker = new Mesh(LEAF_MARKER_GEOMETRY, LEAF_MARKER_MATERIAL); this.scene.add(this.leafMarker);
     // Distance along the path, for the progress.
-    const d = [0]; for (let k = 1; k < path.length; k++) d.push(d[k - 1] + Math.hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z));
+    const dist = (pts) => { const d = [0]; for (let k = 1; k < pts.length; k++) d.push(d[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z)); return d; };
+    const d = dist(path);
     this._leaf.along = d;
+    const fillAlong = (l, dd) => { if (!l) return; const b = l.geometry.userData.along; for (let k = 0; k + 1 < dd.length; k++) { b.array[2 * k] = dd[k]; b.array[2 * k + 1] = dd[k + 1]; } b.needsUpdate = true; };
+    fillAlong(this.leafLine, d); if (ghost) fillAlong(this.leafGhost, dist(ghost));
     this._placeLeaf();
     this.setLeafProgress(0);
   }
@@ -404,7 +453,7 @@ export class TerrainView {
   // ratio; a still: its width over 1600, as the map's furniture).
   setLeafLineScale(k) {
     this.leafLineScale = k > 0 ? k : 1;
-    LEAF_MATERIAL.linewidth = LEAF_LINE_PX * this.leafLineScale; LEAF_GHOST_MATERIAL.linewidth = LEAF_LINE_PX * this.leafLineScale;
+    LEAF_RIBBON.scale.value = this.leafLineScale;
   }
   setLeafProgress(f) {
     if (!this._leaf) return;
@@ -412,9 +461,20 @@ export class TerrainView {
     let k = 1; while (k < path.length - 1 && along[k] < want) k++;
     this.leafLine.geometry.instanceCount = (f >= 1 ? path.length : k) - 1;
     const a = path[k - 1], b = path[Math.min(k, path.length - 1)], seg = along[Math.min(k, path.length - 1)] - along[k - 1], u = seg > 0 ? Math.min(1, Math.max(0, (want - along[k - 1]) / seg)) : 1;
-    const e = this.exaggeration.value, r = (this._extent ?? 10000) * LEAF_MARKER_SHARE;
+    this._leaf.at = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
+    LEAF_RIBBON.head.value = want;
+    this._sizeLeafMarker();
+  }
+  // The marker LEAF_MARKER_M across, or LEAF_MARKER_MIN_PX on the screen where that is larger;
+  // each frame, as the camera moves. wPx, hPx: the drawing's size (the canvas's, or a still's).
+  _sizeLeafMarker(wPx = this.renderer.domElement.width || 1600, hPx = this.renderer.domElement.height || 900) {
+    LEAF_RIBBON.res.value.set(wPx, hPx);
+    const L = this._leaf; if (!L?.at || !this.leafMarker) return;
+    const e = this.exaggeration.value, cam = this.camera, p = new Vector3(L.at.x, (L.at.y + LEAF_LIFT_M) * e, L.at.z);
+    const mPerPx = cam.isPerspectiveCamera ? 2 * p.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / hPx : (cam.top - cam.bottom) / cam.zoom / hPx;
+    const r = Math.max(LEAF_MARKER_M, LEAF_MARKER_MIN_PX * this.leafLineScale * mPerPx);
     this.leafMarker.scale.setScalar(r);
-    this.leafMarker.position.set(a.x + (b.x - a.x) * u, ((a.y + (b.y - a.y) * u) + LEAF_LIFT_M) * e + r * 0.5, a.z + (b.z - a.z) * u);
+    this.leafMarker.position.set(p.x, p.y + r * 0.5, p.z);
   }
   _placeLeaf() {
     if (!this._leaf) return;
@@ -495,7 +555,8 @@ export class TerrainView {
     let cA = vec4(0), cW = float(0);
     const warp = (o) => int(floor(mx_noise_float(vec3(float(x).div(COVER_WARP_SCALE_CELLS), o, float(y).div(COVER_WARP_SCALE_CELLS))).mul(COVER_WARP_CELLS).add(0.5)));
     const warpX = warp(0.37), warpY = warp(5.11);
-    const vPlantOv = varying(eco ? this.ecology.overlayNode().element(i) : vec4(0), 'vTerrainPlantOverlay');
+    const ovNode = eco ? this.ecology.overlayNode() : null;
+    const vPlantOv = varying(eco ? ovNode.element(i) : vec4(0), 'vTerrainPlantOverlay');
     if (eco) {
       const B = COVER_BLEND_CELLS;
       for (const oy of [-1, 0, 1]) for (const ox of [-1, 0, 1]) {
@@ -586,7 +647,22 @@ export class TerrainView {
       const pondYears = abs(ov.z).sub(1).mul(100), my = ov.z.sub(1).mul(200);
       const pondCol = mix(v3(POND_NEW), v3(POND_OLD), smoothstep(0, POND_OLD_YR, pondYears));
       const meadowCol = select(my.lessThan(MEADOW_AGE_YR[0]), v3(MEADOW_AGES[0]), select(my.lessThan(MEADOW_AGE_YR[1]), v3(MEADOW_AGES[1]), select(my.lessThan(MEADOW_AGE_YR[2]), v3(MEADOW_AGES[2]), v3(MEADOW_AGES[3]))));
-      const pondsCol = select(ov.z.lessThan(-0.5), pondCol, select(ov.z.greaterThan(0.5), meadowCol, paleGround));
+      // Read again in the fragment from the four cells round it (bilinear), so a pond's or meadow's
+      // edge is a smooth line through the cells rather than the triangles' 10 m steps (Brad
+      // 2026-12-06); their ages from the oldest of the four.
+      let pondsCol = select(ov.z.lessThan(-0.5), pondCol, select(ov.z.greaterThan(0.5), meadowCol, paleGround));
+      if (ovNode) {
+        const fx = vWorld.x.div(dx).sub(0.5), fz = vWorld.z.div(dx).sub(0.5), x0 = int(floor(fx)), z0 = int(floor(fz)), tx = fract(fx), tz = fract(fz);
+        const zs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => ovNode.element(at(x0.add(a), z0.add(b))).z);
+        const bil = (f) => mix(mix(f(zs[0]), f(zs[1]), tx), mix(f(zs[2]), f(zs[3]), tx), tz);
+        const isPond = bil((v) => select(v.lessThan(-0.5), float(1), float(0))), isMeadow = bil((v) => select(v.greaterThan(0.5), float(1), float(0)));
+        const oldest = min(min(zs[0], zs[1]), min(zs[2], zs[3])), ripest = max(max(zs[0], zs[1]), max(zs[2], zs[3]));
+        const py = abs(oldest).sub(1).mul(100), mY = ripest.sub(1).mul(200);
+        const pc = mix(v3(POND_NEW), v3(POND_OLD), smoothstep(0, POND_OLD_YR, py));
+        const mc = select(mY.lessThan(MEADOW_AGE_YR[0]), v3(MEADOW_AGES[0]), select(mY.lessThan(MEADOW_AGE_YR[1]), v3(MEADOW_AGES[1]), select(mY.lessThan(MEADOW_AGE_YR[2]), v3(MEADOW_AGES[2]), v3(MEADOW_AGES[3]))));
+        const edge = (q) => smoothstep(0.5 - POND_EDGE_SOFT, 0.5 + POND_EDGE_SOFT, q);
+        pondsCol = mix(mix(paleGround, mc, edge(isMeadow)), pc, edge(isPond));
+      }
       // Time to the edge (x, s) on a log scale, with thin lines at the marks; grey where there is no
       // way out; the ground, paled, until it has been worked out. Stream order (y) in blues.
       const tEdge = ov.x, lt = log2(max(tEdge, 1)).mul(Math.log10(2));   // log10 s
@@ -802,6 +878,7 @@ export class TerrainView {
   render() {
     this.time.value = performance.now() / 1000;
     this._preparePlants();
+    this._sizeLeafMarker();
     this.renderer.render(this.scene, this.camera);
   }
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
@@ -852,6 +929,7 @@ export class TerrainView {
     this._fitCameras(w / h);
     this.renderer.setRenderTarget(rt);
     this._preparePlants();
+    this._sizeLeafMarker(w, h);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
     const px = await this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h);

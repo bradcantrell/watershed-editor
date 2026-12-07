@@ -129,7 +129,7 @@ const CROWN_SQUASH = [0.75, 1.1];       // crown height over width (deep crowns:
 const CROWN_TILT = 0.18;                // most lean of a crown (fraction of its height per unit width); chosen
 const CROWN_DETAIL = 1;                 // icosahedron subdivisions of a broadleaf crown: 42 vertices; chosen
 const CROWN_DETAIL_NEAR = 3;            // and of the crowns nearest the camera: 162 vertices, whose outline does not read as facets close up (open item 3); chosen
-const NEAR_SLOTS = 120;                 // slots across the square round the camera's ground point drawn with CROWN_DETAIL_NEAR (1.1 km); chosen for frame time
+export const NEAR_SLOTS = 120;                 // slots across the square round the camera's target drawn with CROWN_DETAIL_NEAR (1.1 km); chosen for frame time. Round the target, not the camera's ground point, so it holds still as the camera orbits, zooms or pulls out and no crown changes mesh in view (decision 124)
 const CROWN_LUMP = 0.16;                // crowns' irregularity (fraction of the radius); chosen
 export const CROWN_GAIN = 1.25;         // crowns' light; with CANOPY_SHADE it makes the drawn trees seen from above match the ground's canopy colour (no band where they fade; check 42). Set from the measurement on Doyles: trees came out 0.67 of the ground's colour at 1.0
 export const CANOPY_SHADE = 0.82;       // the ground's canopy colour in the 3D view, where trees grow: a canopy shades itself; chosen with CROWN_GAIN
@@ -141,6 +141,8 @@ export const TREE_STREAM_DEPTH_M = 0.005;   // m; on a stream's cell, no tree dr
 export const SLOT_M = 9;       // m between tree candidates (crowns overlap: a closed canopy); chosen
 export const SLOTS_ACROSS = 420;   // slots across the window round the target (3.8 km); chosen for frame time
 const FADE_FROM = 0.75;        // trees thin out from this fraction of the window's half-width; chosen
+export const TREE_EASE_S = 1.5;   // s (on the page) a tree takes to grow in or shrink out as the plants change; chosen (Brad 2026-12-06: change smoothly, never pop)
+const FADE_IN_SHARE = 0.15;        // share of f over which a tree grows in past its dither threshold at the window's and distance's fade; chosen
 export const NEAR_M = [1200, 2200];    // m (drawn) from the camera: trees full size within the first, gone beyond the second (farther, a crown is under a pixel and the ground's cover colour carries the forest); chosen
 
 // Unit geometry joined from parts; part 0 crown, 1 trunk. Positions are scaled per tree.
@@ -177,6 +179,9 @@ export class Plants {
     this.cameraPos = uniform(new Vector3());
     this.nearOrigin = uniform(new Vector2());   // global slot (x, z) of the near square's corner
     this.inst = instancedArray(K * 4, 'vec4');   // [4i] world x, drawn ground y, world z, size (0: none); [4i+1] community, evergreen 0/1, height m, colour jitter; [4i+2] crown radius m, squash, lean x, lean z; [4i+3] the ground's normal as drawn
+    this.ease = instancedArray(K, 'vec2');        // per slot: the drawn size, eased (decision 124), and the slot's global key
+    this.easeStep = uniform(1);                   // largest change of size this placing (1: none eased)
+    this._lastPlace = null;                       // performance.now() of the last placing, ms
     const H = t.heightReadOnly(), Z = t.changeReadOnly();
     const eco = this.ecology.drawNodes();
     const at = (x, y) => clamp(y, int(0), int(N - 1)).mul(N).add(clamp(x, int(0), int(N - 1)));
@@ -215,7 +220,11 @@ export class Plants {
         // No tree in a stream: on a cell with a channel's bed in it (decision 111), none where water is
         // drawn there (the water is drawn over the whole cell, the trees anywhere in it). Floods over
         // the floodplain, off the channels, keep their trees.
-        const inStream = this.ecology.bedShare(k).greaterThan(0).and(this.ecology.water.depth.element(k).greaterThan(TREE_STREAM_DEPTH_M));
+        // Read from what changes only with the channels, not with the water's depth from frame to
+        // frame (Brad 2026-12-06: trees flashed as the depth crossed TREE_STREAM_DEPTH_M): the cell is a
+        // channel cell (its on bit has hysteresis, model/channel.js).
+        const CH = this.ecology.water.channel;
+        const inStream = this.ecology.bedShare(k).greaterThan(0).and(fract(CH.element(k).y.mul(0.5)).greaterThan(0.25));
         const isTree = q.equal(0).or(q.equal(1)).or(q.equal(3)).and(hash(hx, hz, 6).lessThan(dense)).and(inStream.not());
         const shareEv = select(q.equal(0), float(EVERGREEN_SHARE[0]), select(q.equal(1), float(EVERGREEN_SHARE[1]), float(0)));
         const ever = select(hash(hx, hz, 3).lessThan(shareEv), float(1), float(0));
@@ -236,12 +245,17 @@ export class Plants {
         // canopy's colour, never specks or bare trunks on the skyline; the ground between them
         // turns to the canopy's colour at the same rate (terrainView).
         const f = fade.mul(near);
-        const shown = hash(hx, hz, 11).lessThan(f);
+        // A tree comes in over FADE_IN_SHARE of f past its dither threshold, so as the camera moves
+        // it grows in rather than appearing at size f.
+        const grown = clamp(f.sub(hash(hx, hz, 11)).div(FADE_IN_SHARE), 0, 1);
+        const shown = grown.greaterThan(0);
         // Nor one whose crown would hang over a channel's water below bankfull (model/channel.js): the
         // strip is drawn w wide along the channel (view/terrainView.js), and at base flow the cell's mean
         // depth is under TREE_STREAM_DEPTH_M, so the rule above keeps the cell's trees. A display
         // choice (decision 121): the model's plants are unchanged.
-        const CH = this.ecology.water.channel, D = this.ecology.water.depth;
+        // The strip's width here is the bankfull width (ecology.bedShare, Lotspeich 2009), not the width
+        // at the flow now, and a channel cell counts whatever its depth: the clearance holds still as
+        // the flow rises and falls (the strip drawn is at most that wide).
         const clear = float(1).toVar();
         for (let oj = -1; oj <= 1; oj++) for (let oi = -1; oi <= 1; oi++) {
           const ki = clamp(cx.add(oi), int(0), int(N - 1)), kj = clamp(cz.add(oj), int(0), int(N - 1)), kk = kj.mul(N).add(ki);
@@ -250,10 +264,16 @@ export class Plants {
           PIPES.forEach((pp, n) => { ox = select(dir.equal(n), float(pp.ox), ox); oy = select(dir.equal(n), float(pp.oy), oy); });
           const a = vec2(float(ki).add(0.5), float(kj).add(0.5)).mul(dx), ab = vec2(ox, oy).mul(dx), pt = vec2(wx, wz);
           const t = clamp(dot(pt.sub(a), ab).div(max(dot(ab, ab), 1e-6)), 0, 1), dist = pt.sub(a.add(ab.mul(t))).length();
-          const wet = fract(fc.y.mul(0.5)).greaterThan(0.25).and(fc.z.greaterThan(0)).and(D.element(kk).greaterThan(0));
-          If(wet.and(dist.lessThan(fc.z.mul(0.5).add(radius.mul(TREE_STRIP_CLEAR)))), () => { clear.assign(0); });
+          const wbf = this.ecology.bedShare(kk).mul(dx), wet = fract(fc.y.mul(0.5)).greaterThan(0.25).and(wbf.greaterThan(0));
+          If(wet.and(dist.lessThan(wbf.mul(0.5).add(radius.mul(TREE_STRIP_CLEAR)))), () => { clear.assign(0); });
         }
-        const size = select(isTree.and(inside).and(shown).and(clear.greaterThan(0.5)), f, float(0));
+        const target = select(isTree.and(inside).and(shown).and(clear.greaterThan(0.5)), f.mul(grown), float(0));
+        // Eased toward its target, so a tree that comes or goes as the plants change grows or shrinks
+        // over TREE_EASE_S rather than popping. The ease is kept per slot of the window, with the
+        // slot's global key: where the window has moved on, the slot starts at its target.
+        const key = hx.mul(4096).add(hz), e = this.ease.element(i), same = e.y.equal(key);
+        const size = select(same, e.x.add(clamp(target.sub(e.x), this.easeStep.negate(), this.easeStep)), target);
+        this.ease.element(i).assign(vec2(size, key));
         // The ground's normal as the terrain draws it (exaggerated heights), to light the crown as
         // the slope it stands on is lit.
         const kx = ex.div(2 * dx);
@@ -362,12 +382,18 @@ export class Plants {
   update(target, camera) {
     this.focus.value.set(target.x, target.z);
     this.cameraPos.value.copy(camera);
-    this.nearOrigin.value.set(Math.floor(camera.x / SLOT_M) - NEAR_SLOTS / 2, Math.floor(camera.z / SLOT_M) - NEAR_SLOTS / 2);
+    this.nearOrigin.value.set(Math.floor(target.x / SLOT_M) - NEAR_SLOTS / 2, Math.floor(target.z / SLOT_M) - NEAR_SLOTS / 2);
+    // The ease's step from the time since the last placing (the first, or after a pause, jumps).
+    // A renderer stepping frames at its own pace (dev/render_movie.mjs) sets frameDt, the frame's
+    // time in the film.
+    const now = performance.now(), gap = this.frameDt ?? (this._lastPlace === null ? Infinity : (now - this._lastPlace) / 1000);
+    this._lastPlace = now;
+    this.easeStep.value = gap > 1 ? 1 : gap / TREE_EASE_S;
     this.renderer.compute(this.place);
   }
 
   dispose() {
     for (const m of [this.broad, this.broadNear, this.conifer]) { m.geometry.dispose(); m.material.dispose(); }
-    this.inst.value.dispose?.();
+    this.inst.value.dispose?.(); this.ease.value.dispose?.();
   }
 }

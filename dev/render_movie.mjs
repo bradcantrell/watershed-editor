@@ -414,6 +414,7 @@ async function renderShot({ spec, only }) {
     placeCamera(frame);
     if (leafAnim) view.setLeafProgress(Math.min(1, (frame - leafAnim.from + 1) / leafAnim.frames));
     view.time.value = frame / (spec.fps ?? 30);   // the water's shimmer on the shot's clock, not the wall's
+    if (view.plants) view.plants.frameDt = 1 / (spec.fps ?? 30);   // the trees' ease on the shot's clock too (view/plants.js TREE_EASE_S)
     const px = await view.renderToPixels(W, H);
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
