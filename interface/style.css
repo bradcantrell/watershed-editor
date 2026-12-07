@@ -1,5 +1,5 @@
 /* Same look as the sediment interfaces (river, coast, flume): dark page, right sidebar drawn 22 %
-   larger, Courier, amber accents, a numbers box at the top right that rolls up to one line, the
+   larger, Courier, magenta accents (the cyanotype's construction line, decision 125 stage C2; amber before), a numbers box at the top right that rolls up to one line, the
    key list under the view while paused, and a "? guide" button. Values follow the river's
    index.html. */
 :root {
@@ -8,7 +8,7 @@
      these by hand to stand in for a phone's. */
   --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px);
   --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
-  --accent: rgba(255,200,100,0.85);
+  --accent: rgba(232,62,160,0.85);
   --page: #080810; --panel: #0c0c18; --card: #10101e;
 }
 html, body {
@@ -30,7 +30,7 @@ html, body {
 }
 #sidebar::-webkit-scrollbar { width: 6px; }
 #sidebar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 3px; }
-#sidebar .title { font-size: 11px; letter-spacing: 1px; color: rgba(255,200,100,0.75); padding-bottom: 4px; }
+#sidebar .title { font-size: 11px; letter-spacing: 1px; color: rgba(232,62,160,0.75); padding-bottom: 4px; }
 #sidebar .sect-label {
   display: flex; align-items: center;
   font-size: 8px; text-transform: uppercase; letter-spacing: 1.5px;
@@ -51,13 +51,13 @@ html, body {
 #sidebar input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   width: 8px; height: 8px; border-radius: 50%;
-  background: rgba(255,200,100,0.5); cursor: ew-resize;
+  background: rgba(232,62,160,0.5); cursor: ew-resize;
 }
 #sidebar input[type="number"], #sidebar select {
-  width: 80px; font: inherit; font-size: 9px; color: rgba(255,200,100,0.7);
+  width: 80px; font: inherit; font-size: 9px; color: rgba(232,62,160,0.7);
   background: var(--card); border: 1px solid rgba(255,255,255,0.1); border-radius: 2px;
 }
-#sidebar .val { color: rgba(255,200,100,0.7); margin-left: 6px; }
+#sidebar .val { color: rgba(232,62,160,0.7); margin-left: 6px; }
 #sidebar .ctrl-toggles, #sidebar .btns { display: flex; gap: 4px; flex-wrap: wrap; }
 #sidebar .ctrl-toggles button, #sidebar .btns button {
   flex: 1; padding: 3px 0; font: inherit; font-size: 9px;
@@ -65,10 +65,10 @@ html, body {
   cursor: pointer; background: none; color: rgba(255,255,255,0.3);
   transition: all 0.15s; white-space: nowrap;
 }
-#sidebar .btns button { flex: 1 1 30%; color: rgba(255,200,100,0.7); border-color: rgba(255,200,100,0.25); }
+#sidebar .btns button { flex: 1 1 30%; color: rgba(232,62,160,0.7); border-color: rgba(232,62,160,0.25); }
 #sidebar .ctrl-toggles button.tg-on {
-  color: rgba(255,200,100,0.8); border-color: rgba(255,200,100,0.4);
-  background: rgba(255,200,100,0.08);
+  color: rgba(232,62,160,0.8); border-color: rgba(232,62,160,0.4);
+  background: rgba(232,62,160,0.08);
 }
 #sidebar .ctrl-toggles button:hover, #sidebar .btns button:hover { border-color: rgba(255,255,255,0.25); color: rgba(255,255,255,0.6); }
 #sidebar .btns button.recording { color: rgba(255,120,80,0.9); border-color: rgba(255,120,80,0.6); }
@@ -83,16 +83,16 @@ html, body {
 #stats-box {
   position: fixed; top: 10px; right: calc(var(--side) + 10px); z-index: 20;
   background: rgba(12,12,24,0.66); backdrop-filter: blur(2px);
-  border: 1px solid rgba(255,200,100,0.22); border-radius: 4px; padding: 6px 10px;
+  border: 1px solid rgba(232,62,160,0.22); border-radius: 4px; padding: 6px 10px;
   font: 12px/1.55 'Courier New', monospace; color: rgba(255,255,255,0.55);
   box-shadow: 0 4px 16px rgba(0,0,0,0.45); user-select: none; max-width: 52vw;
 }
 #stats-head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; cursor: pointer; }
-#stats-toggle { background: none; border: none; color: rgba(255,200,100,0.7); font: inherit; cursor: pointer; padding: 0; }
+#stats-toggle { background: none; border: none; color: rgba(232,62,160,0.7); font: inherit; cursor: pointer; padding: 0; }
 #stats-box.rolled #hud { display: none; }
 #stats-box:not(.rolled) #stats-line { display: none; }
 #hud { white-space: pre; }
-#stats-box .hv { color: rgba(255,200,100,0.8); }
+#stats-box .hv { color: rgba(232,62,160,0.8); }
 
 /* Keys under the view, shown while paused (H hides them). */
 #help {
@@ -109,26 +109,26 @@ html, body {
 
 #guide-btn {
   position: fixed; left: 12px; bottom: 10px; z-index: 30;
-  font: 11px 'Courier New', monospace; color: rgba(255,200,100,0.85);
-  background: rgba(12,12,24,0.7); border: 1px solid rgba(255,200,100,0.45);
+  font: 11px 'Courier New', monospace; color: rgba(232,62,160,0.85);
+  background: rgba(12,12,24,0.7); border: 1px solid rgba(232,62,160,0.45);
   border-radius: 14px; padding: 4px 12px; cursor: pointer;
 }
 #guide-spot {
   position: fixed; z-index: 300; pointer-events: none; border-radius: 4px;
-  box-shadow: 0 0 0 200vmax rgba(4,4,10,0.72); border: 1px solid rgba(255,200,100,0.55);
+  box-shadow: 0 0 0 200vmax rgba(4,4,10,0.72); border: 1px solid rgba(232,62,160,0.55);
   transition: all 0.25s;
 }
 #guide-card {
   position: fixed; z-index: 301; width: min(340px, calc(100vw - 24px));
-  background: var(--card); border: 1px solid rgba(255,200,100,0.5); border-radius: 4px;
+  background: var(--card); border: 1px solid rgba(232,62,160,0.5); border-radius: 4px;
   padding: 12px 14px; font: 12px/1.6 'Courier New', monospace; color: rgba(255,255,255,0.78);
   box-shadow: 0 6px 24px rgba(0,0,0,0.6);
 }
-#guide-card .g-title { font-size: 10px; text-transform: uppercase; letter-spacing: 2px; color: rgba(255,200,100,0.85); margin-bottom: 6px; display: flex; justify-content: space-between; }
+#guide-card .g-title { font-size: 10px; text-transform: uppercase; letter-spacing: 2px; color: rgba(232,62,160,0.85); margin-bottom: 6px; display: flex; justify-content: space-between; }
 #guide-card p { margin: 0 0 8px 0; }
-#guide-card b { color: rgba(255,200,100,0.85); font-weight: normal; }
+#guide-card b { color: rgba(232,62,160,0.85); font-weight: normal; }
 #guide-card .g-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 11px; }
-#guide-card button { background: none; border: 1px solid rgba(255,200,100,0.35); color: rgba(255,200,100,0.85); font: inherit; border-radius: 2px; padding: 2px 8px; cursor: pointer; }
+#guide-card button { background: none; border: 1px solid rgba(232,62,160,0.35); color: rgba(232,62,160,0.85); font: inherit; border-radius: 2px; padding: 2px 8px; cursor: pointer; }
 
 /* Section cut: a profile across the valley, drawn crisp on black. */
 #section {
@@ -154,7 +154,7 @@ html, body {
 }
 #nogpu[hidden] { display: none; }
 #nogpu .nogpu-text { max-width: 640px; margin: 0 auto 18px auto; }
-#nogpu h1 { font-size: 17px; font-weight: normal; letter-spacing: 1px; color: rgba(255,200,100,0.85); margin: 0 0 12px 0; }
+#nogpu h1 { font-size: 17px; font-weight: normal; letter-spacing: 1px; color: rgba(232,62,160,0.85); margin: 0 0 12px 0; }
 #nogpu p { margin: 0 0 10px 0; }
 #nogpu img { display: block; width: 100%; max-width: 1280px; height: auto; margin: 0 auto; border-radius: 3px; }
 body.nogpu #view, body.nogpu #sidebar, body.nogpu #stats-box, body.nogpu #help, body.nogpu #guide-btn, body.nogpu #map-furniture { display: none !important; }
@@ -169,13 +169,13 @@ html.compact button, html.compact select { touch-action: manipulation; }
 html.compact #topbar {
   display: flex; position: fixed; z-index: 150; gap: 6px; align-items: center;
   top: var(--sat); left: var(--sal); right: var(--sar); height: var(--bar); padding: 0 8px; box-sizing: border-box;
-  background: rgba(12,12,24,0.82); border-bottom: 1px solid rgba(255,200,100,0.18); backdrop-filter: blur(3px);
+  background: rgba(12,12,24,0.82); border-bottom: 1px solid rgba(232,62,160,0.18); backdrop-filter: blur(3px);
 }
 html.compact #topbar button, html.compact #topbar select {
   flex: 1 1 0; min-width: 0; height: 40px; font: 12px 'Courier New', monospace; letter-spacing: -0.3px;
-  color: rgba(255,200,100,0.85); background: var(--card); border: 1px solid rgba(255,200,100,0.35); border-radius: 4px; padding: 0 4px;
+  color: rgba(232,62,160,0.85); background: var(--card); border: 1px solid rgba(232,62,160,0.35); border-radius: 4px; padding: 0 4px;
 }
-html.compact #topbar #tb-rain[aria-pressed="true"] { background: rgba(255,200,100,0.16); border-color: rgba(255,200,100,0.7); }
+html.compact #topbar #tb-rain[aria-pressed="true"] { background: rgba(232,62,160,0.16); border-color: rgba(232,62,160,0.7); }
 html.compact #guide-btn, html.compact #help { display: none; }
 html.compact #stats-box { top: calc(var(--sat) + var(--bar) + 8px); right: calc(var(--sar) + 8px); max-width: calc(100vw - var(--sal) - var(--sar) - 16px); font-size: 12px; }
 html.compact #hud { white-space: pre-wrap; }
@@ -183,12 +183,12 @@ html.compact #sidebar {
   zoom: 1; top: auto; left: var(--sal); right: var(--sar); bottom: 0; width: auto; max-height: 72vh; max-height: 72dvh;
   padding: 10px 14px 14px 14px; gap: 7px;
   /* The home bar's inset as a border, not padding: scrolled controls are clipped above it. */
-  border-left: none; border-top: 1px solid rgba(255,200,100,0.3); border-bottom: var(--sab) solid var(--panel); border-radius: 10px 10px 0 0;
+  border-left: none; border-top: 1px solid rgba(232,62,160,0.3); border-bottom: var(--sab) solid var(--panel); border-radius: 10px 10px 0 0;
   transform: translateY(105%); transition: transform 0.25s ease; z-index: 200;
 }
 html.compact #sidebar.open { transform: none; box-shadow: 0 -8px 30px rgba(0,0,0,0.6); }
 html.compact #sidebar .title { display: flex; justify-content: space-between; align-items: center; font-size: 14px; position: sticky; top: -10px; z-index: 2; background: var(--panel); padding: 8px 0; margin-top: -8px; }   /* close stays in reach however far the drawer is scrolled */
-html.compact #drawer-close { display: block; font: 14px 'Courier New', monospace; color: rgba(255,200,100,0.85); background: none; border: 1px solid rgba(255,200,100,0.35); border-radius: 4px; padding: 8px 12px; }
+html.compact #drawer-close { display: block; font: 14px 'Courier New', monospace; color: rgba(232,62,160,0.85); background: none; border: 1px solid rgba(232,62,160,0.35); border-radius: 4px; padding: 8px 12px; }
 html.compact #sidebar .sect-label { font-size: 11px; }
 html.compact #sidebar .ctrl-row { font-size: 13px; }
 html.compact #sidebar .ctrl-toggles button, html.compact #sidebar .btns button { font-size: 13px; padding: 10px 0; }
@@ -208,7 +208,7 @@ html.compact.guide-drawer #guide-card .g-nav { position: sticky; bottom: -12px; 
 /* A one-line notice under the top bar or at the top of the view (decision 73). */
 #notice {
   position: fixed; z-index: 170; left: 50%; top: calc(var(--sat, 0px) + 12px); transform: translateX(-50%); max-width: calc(100vw - 32px);
-  background: rgba(12,12,24,0.9); border: 1px solid rgba(255,200,100,0.45); border-radius: 4px;
+  background: rgba(12,12,24,0.9); border: 1px solid rgba(232,62,160,0.45); border-radius: 4px;
   padding: 6px 10px; font: 13px/1.5 'Courier New', monospace; color: rgba(255,255,255,0.85); pointer-events: none;
 }
 html.compact #notice { top: calc(var(--sat) + var(--bar) + 52px); }
@@ -223,7 +223,7 @@ html.compact #notice { top: calc(var(--sat) + var(--bar) + 52px); }
 #stream-card-close { position: absolute; top: 6px; right: 6px; font: 11px 'Courier New', monospace; padding: 2px 6px; min-height: 0; }
 #touch-value {
   position: fixed; z-index: 160; pointer-events: none; transform: translate(-50%, calc(-100% - 28px));
-  background: rgba(12,12,24,0.88); border: 1px solid rgba(255,200,100,0.45); border-radius: 4px;
+  background: rgba(12,12,24,0.88); border: 1px solid rgba(232,62,160,0.45); border-radius: 4px;
   padding: 6px 10px; font: 13px/1.5 'Courier New', monospace; color: rgba(255,255,255,0.85); white-space: nowrap;
 }
 

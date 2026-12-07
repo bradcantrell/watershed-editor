@@ -104,7 +104,11 @@ async function openPage(context, base, viewport) {
   page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
   const warnings = [];   // reported only if the page fails to start
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console error: ${m.text()}`); else if (m.type() === 'warning') warnings.push(`console warning: ${m.text().slice(0, 300)}`); });
-  await page.goto(`${base}/index.html?start=noise`);   // the checks start on the noise generator's hills (the app itself opens on a grown landscape; check 48 covers that)
+  // The checks start on the noise generator's hills (the app itself opens on a grown landscape; check
+  // 48 covers that), in the editor's own colours, which most checks measure. The page opens in the
+  // cyanotype (decision 125, stage C2): the checks that load it plain (the opening, power, phone
+  // and grown-hills checks) and checks 104 and 106 are the cyanotype's smoke set.
+  await page.goto(`${base}/index.html?start=noise&look=colour`);
   try {
     await page.waitForFunction(() => window.watershedReady || window.watershedError, null, { timeout: READY_TIMEOUT_MS });
   } catch (e) {

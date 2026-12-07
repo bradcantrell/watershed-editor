@@ -119,6 +119,7 @@ const LOOK_OUTLET = 'outlet';
 const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
+const DEFAULT_LOOK = 'cyanotype';       // the page's look (Brad's pick, 2026-12-07)
 const FLOW_SNAP_CELLS = 5;               // cells searched round a flow callout's point for the one draining the most, so it lands on the main stem; chosen (Claude (hub) 2026-12-07)
 const LOOK_CREDIT = 'Names from GNIS and NHDPlus HR, ground from 3DEP (USGS)';
 // Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
@@ -264,7 +265,10 @@ async function start() {
   state.gridOverride = gridOverride;
   state.gridCap = gridCap(state.device, state.power, gridOverride);
   // A map look for the visual study (decision 125): ?look=venice|cyanotype|prussian. Off by default.
-  state.mapLook = MAP_LOOKS.includes(query0.get('look')) ? query0.get('look') : '';
+  // The look (decision 125, stage C2): the cyanotype unless ?look= says otherwise (?look=colour: the
+  // editor's own colours; venice and prussian, the study's others).
+  const lookAsked = query0.get('look');
+  state.mapLook = lookAsked === 'colour' ? '' : MAP_LOOKS.includes(lookAsked) && lookAsked ? lookAsked : DEFAULT_LOOK;
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
@@ -349,8 +353,16 @@ async function start() {
   // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
   // Put a map look on (decision 125; '' for the editor's own): its greys need the ground's range
   // (read back once each time).
+  // The look's toggle: cyanotype or colour (Venice and Prussian, by ?look= only, mark neither).
+  function showLook() {
+    const v = state.mapLook === '' ? 'colour' : state.mapLook;
+    if (!sidebar) return;
+    if (v === 'cyanotype' || v === 'colour') sidebar.show('look', v);
+    else for (const b of document.querySelectorAll('.ctrl-toggles[data-group="look"] button')) b.classList.remove('tg-on');
+  }
   async function setMapLook(name) {
     state.mapLook = name ?? '';
+    showLook();
     let lowHigh = null, ink = null;
     if (state.mapLook && terrain) {
       const g = await terrain.readGround();
@@ -428,7 +440,7 @@ async function start() {
   // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
   // (the main stem's flow, the leaf), the stream names along their lines, the landforms, the outlet,
   // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
-  function drawLookAnnotations(g, w, h, { clock = true } = {}) {
+  function drawLookAnnotations(g, w, h, { clock = true, page = false } = {}) {
     if (!state.mapLook) return null;
     const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value;
     view._fitCameras(w / h);
@@ -472,7 +484,7 @@ async function start() {
     const drawn = drawAnnotations(g, w, h, {
       style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: state.streamNames ?? [], labels, contours,
       legend: contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : null,
-      metresPerPixel: mpp, north, credit: LOOK_CREDIT, frame: state.mapLook !== 'venice',
+      metresPerPixel: mpp, north, credit: state.inkedStreams?.length || state.landforms?.length ? LOOK_CREDIT : null, frame: !page && state.mapLook !== 'venice',
       clock: clock ? clockDate(state.clockStart, water.time).text : null,
     });
     view._fitCameras(view._w / view._h);
@@ -530,7 +542,6 @@ async function start() {
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
-    if (state.mapLook) await setMapLook(state.mapLook);
     setWalls({});   // a new landscape starts with every edge open
     let range = null;
     terrain.setSoilStart(loaded?.meta?.soilStart ?? null);   // a scene may say how its soil starts (decision 66)
@@ -590,6 +601,10 @@ async function start() {
     state.stepsCap = null; state.ceiling = null; state.restoredTo = null;   // and the governor starts again from its full steps
     state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
     state.clockStart = clockStartFor(state.seasonDay); state.clock?.reset(); state.meter = null;   // the clock starts at the season's day, 06:00 (decision 7)
+    state.reading.time = null; state.reading.contourLines = null;   // the time-to-the-edge lines of the last landscape
+    // The look last, on the landscape's own ground (put on before its heights were set, its ink and
+    // greys took the last landscape's: found when the cyanotype became the page's look, stage C2).
+    if (state.mapLook) await setMapLook(state.mapLook);
     wakeSim();
   }
 
@@ -1046,6 +1061,7 @@ async function start() {
   sidebar = new Sidebar(document, {
     onChoose: (group, v) => {
       if (group === 'view') setView(v);
+      if (group === 'look') setMapLook(v === 'colour' ? '' : v).catch((e) => console.error(`watershed: the look failed: ${e.message || e}`));
       else if (group === 'tool') setTool(v);
       else if (group === 'overlay') { if (v === 'beavers') beaver.refresh(); view.setOverlay(v); if (v === 'edgetime') state.reading.force = true; }
       else if (group === 'beavers') state.beaversOn = v === 'on';
@@ -1127,6 +1143,7 @@ async function start() {
       '.': () => setBrush({ strength: terrain.brush.strength + 0.1 }),
     },
   });
+  showLook();
   sidebar.showText('season', MONTHS[6]);
   // Compact layout (phones, small tablets, narrow windows; decision 64): the top bar and the drawer.
   const side = document.getElementById('sidebar'), scrim = document.getElementById('drawer-scrim'), tbMenu = document.getElementById('tb-menu');
@@ -1381,14 +1398,15 @@ async function start() {
   function drawFurniture() {
     const furniture = document.getElementById('map-furniture');
     if (!furniture || !view) return;
-    const show = view.mode === 'plan' || !!state.mapLook;
+    const lookOn = !!state.mapLook && (view.overlayName === 'water' || view.overlayName === 'edgetime');
+    const show = view.mode === 'plan' || lookOn;
     furniture.hidden = !show;
     if (!show) return;
     const r = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (furniture.width !== Math.round(r.width * dpr) || furniture.height !== Math.round(r.height * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
     const g = furniture.getContext('2d');
     g.clearRect(0, 0, furniture.width, furniture.height);
-    if (state.mapLook) { const t = performance.now(); drawLookAnnotations(g, furniture.width, furniture.height); state.annotationMs = performance.now() - t; return; }
+    if (lookOn) { const t = performance.now(); drawLookAnnotations(g, furniture.width, furniture.height, { clock: false, page: true }); state.annotationMs = performance.now() - t; return; }
     drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr, view.mapLegend());
   }
 

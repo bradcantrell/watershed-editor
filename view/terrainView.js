@@ -299,7 +299,9 @@ const WATER_SKY = [0.58, 0.68, 0.80];       // reflected sky; chosen
 const WATER_FOAM = [0.86, 0.90, 0.92];      // chosen
 const WATER_DEEP_AT_M = 3;                  // m; chosen
 const POND_EDGE_SOFT = 0.12;                // the ponds overlay's edge blends over this share either side of halfway between a pond's cell and its neighbour's; chosen
-const FLOOD_FEATHER = 0.8;                  // the share of the way from a dry cell to a wet one where the water is drawn fully; chosen (a soft edge about a cell wide)
+const LOOK_SHORE_M = 0.02;                  // m; in the looks a cell's film is drawn from this deep (the shoreline alone gives its edge there; the editor's colours fade films in over WATER_EDGE_M); chosen, about the middle of that fade
+const SHORE_SOFT = 0.12;                    // the shoreline's soft edge, either side of its zero in wet share (about a quarter of a cell across); chosen, as A.3's feather
+const SHORE_OWN = 0.65;                     // a wet cell's vertex counts at least this wet (past the half and the soft edge: inside the water); chosen
 const WATER_EDGE_M = [0.005, 0.05];         // m; films thinner than this fade out in the water look, so channels read as the network (the depth overlay shows all); chosen
 const FOAM_SPEED = [1.2, 3.0];              // m/s; chosen
 const STREAK_LENGTH_M = 40;                 // m; spacing of streaks along the flow; chosen
@@ -343,10 +345,15 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
   const eta = (xx, yy) => { const k = at(xx, yy); return H.element(k).add(Z.element(k)).add(depth.element(k)); };
   const px = float(x).add(0.5).mul(dx), pz = float(y).add(0.5).mul(dx);
   const vDepth = varying(d, 'vWaterDepth');
-  // Whether the cell is wet (its film drawn), interpolated between cells: the flood's edge fades over
-  // the last cell to its dry neighbours rather than ending in a hard line along the triangles (Brad
-  // 2026-12-06: the 10 m cells showed at the flood's edge).
-  const vWet = varying(select(d.greaterThan(WATER_EDGE_M[0]), float(1), float(0)), 'vWaterWet');
+  // The shoreline (stage C2, Claude (hub): A.3's feather still showed the cells' steps): at each
+  // vertex the share of wet cells (their film drawn: deeper than WATER_EDGE_M[0], LOOK_SHORE_M in the looks) in its 3 x 3 block, held at least SHORE_OWN where
+  // its own cell is wet (so a lone wet cell still shows), less a half. Interpolated between vertices
+  // its zero runs between the wet cells and the dry ones and cuts across a diagonal staircase of
+  // them instead of stepping with it. Drawn antialiased at its zero, in every look.
+  const wetAt = (xx, yy) => { const k = at(xx, yy), dk = select(inChannel(k), float(0), depth.element(k)); return select(dk.greaterThan(select(MAP_LOOK.greaterThan(0.5), float(LOOK_SHORE_M), float(WATER_EDGE_M[0]))), float(1), float(0)); };
+  let share = float(0);
+  for (let oj = -1; oj <= 1; oj++) for (let oi = -1; oi <= 1; oi++) share = share.add(wetAt(x.add(oi), y.add(oj)));
+  const vShore = varying(max(share.div(9), wetAt(x, y).mul(SHORE_OWN)).sub(0.5), 'vWaterShore');
   const vel = velocity.element(i).xy;
   const vVel = varying(vel, 'vWaterVel');
   const vSpeed = varying(vel.length(), 'vWaterSpeed');
@@ -427,8 +434,13 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     const prussianCol = mix(mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7), v3(rgb(PRUSSIAN_STREAK)), lookStreak.mul(LOOK_STREAK_SHARE));
     const inLook = select(MAP_LOOK.equal(1), veniceCol, select(MAP_LOOK.equal(3), prussianCol, cyanCol));
     const col = select(overlay.equal(0), select(MAP_LOOK.greaterThan(0.5), inLook, lookCol), select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
-    const feather = select(inStrip, float(1), smoothstep(0, FLOOD_FEATHER, vWet));
-    const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88)), float(0.9)).mul(feather);
+    const fwS = max(fwidth(vShore), 1e-5);
+    const soft = max(fwS.mul(0.5), float(SHORE_SOFT));
+    const feather = select(inStrip, float(1), smoothstep(soft.negate(), soft, vShore));
+    // In the looks the shoreline alone gives the film's edge: the fade by depth hugs each dry vertex
+    // and draws the cells' steps (stage C2).
+    const edgeFade = select(MAP_LOOK.greaterThan(0.5), float(1), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow));
+    const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), edgeFade.mul(0.88)), float(0.9)).mul(feather);
     return vec4(col, throughCanopy ? alpha.mul(CANOPY_STRIP_ALPHA) : alpha);
   })();
   mat.colorNode = look.xyz;
@@ -923,7 +935,9 @@ export class TerrainView {
       // The map looks (decision 125): the ground in greys by height (Venice) or near black lit faintly
       // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
       // to the edge, its lines alone at LOOK_TIME_MARKS_S in LOOK_TIME_LINE (labelled by view/annotations.js).
-      If(MAP_LOOK.greaterThan(0.5), () => {
+      // On the water and the time to the edge; the other overlays keep their own colours (stage C2: the
+      // cyanotype is the page's default, and the overlays must still read).
+      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.equal(0).or(this.overlay.equal(12))), () => {
         const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
         const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
         const th = th0.mul(LOOK_VALUE_MIX[0]).add(ridge.mul(LOOK_VALUE_MIX[1]));

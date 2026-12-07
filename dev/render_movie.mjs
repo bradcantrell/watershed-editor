@@ -60,7 +60,7 @@
 //   ],                                       // the map view uses "target" and "widthKm" (the width shown)
 //   "panel": true,                           // the section panel drawn in, bottom left
 //   "furniture": true,                       // on the map: the scale bar, north arrow and legend drawn in
-//   "look": "venice" | "cyanotype" | "prussian",   // a map look (decision 125, a study; as ?look=)
+//   "look": "venice" | "cyanotype" | "prussian",   // a map look (decision 125; as ?look=); without one, the editor's own colours (?look=colour)
 //   "annotations": { "flowAt": [0.45, 0.6], "clock": true }   // in a look: its annotations drawn in (view/annotations.js
 //                                            // through the page's drawLookAnnotations); flowAt: the live flow callout on the
 //                                            // stream nearest there, read again every readingEvery frames; clock: the date
@@ -162,7 +162,7 @@ try {
   page.on('pageerror', (e) => console.error(`page error: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') console.error(`console: ${m.text()}`); });
   // ?start=noise: no opening spin-up of its own; the shot's landscape is made below.
-  const q = new URLSearchParams({ start: 'noise', ...(spec.power ? { power: spec.power } : {}), ...(spec.grid ? { grid: String(spec.grid) } : {}) });
+  const q = new URLSearchParams({ start: 'noise', look: 'colour', ...(spec.power ? { power: spec.power } : {}), ...(spec.grid ? { grid: String(spec.grid) } : {}) });
   await page.goto(`${base}/index.html?${q}`);
   await page.waitForFunction(() => window.watershedReady || window.watershedError || window.watershedNoGpu, null, { timeout: READY_TIMEOUT_MS });
   const err = await page.evaluate(() => window.watershedError || (window.watershedNoGpu ? `no WebGPU: ${window.watershedNoGpu}` : null));
