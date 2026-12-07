@@ -120,6 +120,9 @@ const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
 const DEFAULT_LOOK = 'cyanotype';       // the page's look (Brad's pick, 2026-12-07)
+const TIME_BAND_SMOOTH_M = 60;          // m; the time bands' edges smoothed over this either side before their lines are drawn (Claude (hub) 2026-12-07: the lines read as scattered bits); chosen
+const TIME_LINE_MIN_M = 2000;           // m; time lines shorter than this left out; chosen
+const TIME_LINE_WIDTH = 2.2;            // px per 1000 of height; chosen (heavier than the 1.4 before)
 const FLOW_SNAP_CELLS = 5;               // cells searched round a flow callout's point for the one draining the most, so it lands on the main stem; chosen (Claude (hub) 2026-12-07)
 const LOOK_CREDIT = 'Names from GNIS and NHDPlus HR, ground from 3DEP (USGS)';
 // Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
@@ -468,13 +471,13 @@ async function start() {
       // map (in 3D the ground draws them, view/terrainView.js), each mark labelled once, on one of
       // its longer lines where the label fits in the frame.
       const N = terrain.size, dx = terrain.cellSize;
-      R.contourLines ??= LOOK_TIME_MARKS_S.map((m) => contourPolylines(R.time, N, dx, state.lookGround, m));
+      R.contourLines ??= LOOK_TIME_MARKS_S.map((m) => contourPolylines(R.time, N, dx, state.lookGround, m, { bandCells: Math.max(1, Math.round(TIME_BAND_SMOOTH_M / dx)), minLengthM: TIME_LINE_MIN_M }));
       const colour = ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine;
       R.contourLines.forEach((lines, m) => {
         // Places to try along the five longest lines: each one's middle first, then out from it.
         const along = [];
         for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) for (const l of lines.slice(0, 5)) along.push(l[Math.floor(f * (l.length - 1))]);
-        contours.push({ lines: plan ? lines : [], colour, width: 1.4, label: LOOK_TIME_WORDS[m], labelAlong: along });
+        contours.push({ lines: plan ? lines : [], colour, width: TIME_LINE_WIDTH, label: LOOK_TIME_WORDS[m], labelAlong: along });
       });
     }
     // North on the screen: the map's north is up; in 3D, the screen direction of a step north from the target.

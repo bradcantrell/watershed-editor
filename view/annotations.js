@@ -394,8 +394,21 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
 // corner cutting (passes, as the inked streams) and set on the ground (a cell's height).
 // Returns [[[x, y, z], ...], ...], longest first.
 const CONTOUR_MIN_M = 1000;   // m; time lines shorter than this are left out (Claude (hub) 2026-12-07: the fragments read as scribbles); chosen
-export function contourPolylines(field, N, dx, ground, mark, { minLengthM = CONTOUR_MIN_M, passes = 2 } = {}) {
-  const lv = Math.log10(mark), val = (k) => { const t = field[k]; return Number.isFinite(t) && t > 0 ? Math.log10(t) : NaN; };
+export function contourPolylines(field, N, dx, ground, mark, { minLengthM = CONTOUR_MIN_M, passes = 2, bandCells = 0 } = {}) {
+  let lv = Math.log10(mark), val = (k) => { const t = field[k]; return Number.isFinite(t) && t > 0 ? Math.log10(t) : NaN; };
+  if (bandCells > 0) {
+    // The band's boundary smoothed: whether each cell's water reaches the edge within the mark (1)
+    // or not (0: later, or no way out), averaged over the (2 bandCells + 1)^2 cells round it; the
+    // line where that average is a half. The times are not blurred; the band's edge is.
+    const S = new Float64Array((N + 1) * (N + 1));
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const t = field[j * N + i]; S[(j + 1) * (N + 1) + i + 1] = (Number.isFinite(t) && t <= mark ? 1 : 0) + S[j * (N + 1) + i + 1] + S[(j + 1) * (N + 1) + i] - S[j * (N + 1) + i]; }
+    const R = bandCells, band = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const i0 = Math.max(0, i - R), i1 = Math.min(N, i + R + 1), j0 = Math.max(0, j - R), j1 = Math.min(N, j + R + 1);
+      band[j * N + i] = (S[j1 * (N + 1) + i1] - S[j0 * (N + 1) + i1] - S[j1 * (N + 1) + i0] + S[j0 * (N + 1) + i0]) / ((i1 - i0) * (j1 - j0));
+    }
+    lv = 0.5; val = (k) => band[k];
+  }
   const hId = (i, j) => 2 * (j * N + i), vId = (i, j) => 2 * (j * N + i) + 1;
   const pt = new Map(), segs = [];
   const at = (id, x0, z0, x1, z1, a, b) => { if (!pt.has(id)) { const t = (lv - a) / (b - a); pt.set(id, [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]); } return id; };

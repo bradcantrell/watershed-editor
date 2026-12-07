@@ -16,7 +16,12 @@
     }
   }
   </script>
-  <link rel="stylesheet" href="interface/style.css">
+  <!-- The release: bumped each release, and carried on the stylesheet and the entry module below as
+       ?v=, so a browser holding an older copy fetches them again (decision 125: the amber CSS stayed
+       cached after the cyanotype went live). Check 108 holds the three in step. The modules main.js
+       imports are not versioned (an import map cannot add a query); they are revalidated as usual. -->
+  <meta name="release" content="2026-12-07-c2">
+  <link rel="stylesheet" href="interface/style.css?v=2026-12-07-c2">
   <script>
     // Phones and small tablets (a touch screen under 900 px, or any window under 900 px wide) get
     // the compact layout: a top bar and a drawer (decision 64). Set before the page draws.
@@ -329,6 +334,6 @@
     <input id="open-file" type="file" accept=".zip,application/zip" hidden>
   </aside>
 
-  <script type="module" src="main.js"></script>
+  <script type="module" src="main.js?v=2026-12-07-c2"></script>
 </body>
 </html>
