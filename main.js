@@ -802,10 +802,13 @@ async function start() {
     const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
     return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * p;
   }
+  // The ground's years: the long term's in that mode, else erosion's.
+  function groundYearsNow() { return state.groundMode === 'longterm' ? longTerm.years ?? 0 : erosion.years ?? 0; }
   // Cut/fill drawn at full colour at the 98th percentile of |change| (a probe of every 16th cell).
+  // Over a moving window (view.setCutFillWindow) the change since its baseline.
   async function updateCutFillScale() {
-    const z = await terrain.readChange(), cut = [], fill = [];
-    for (let k = 0; k < z.length; k += 16) { if (z[k] < 0) cut.push(-z[k]); else if (z[k] > 0) fill.push(z[k]); }
+    const z = await terrain.readChange(), base = await view.readCutFillBase(), cut = [], fill = [];
+    for (let k = 0; k < z.length; k += 16) { const c = base ? z[k] - base[k] : z[k]; if (c < 0) cut.push(-c); else if (c > 0) fill.push(c); }
     const p98 = (a) => { a.sort((p, q) => p - q); return Math.max(a[Math.floor(a.length * 0.98)] || 0, 0.01); };
     state.cutFillScale = p98(cut); state.fillScale = p98(fill);
     view.setCutFillScale(state.cutFillScale, state.fillScale);
@@ -1849,6 +1852,7 @@ async function start() {
       if (awake || pointer.stroking) frame(dt);   // a stroke uses its tool even with the water paused
       else { if (CURSOR_TOOLS.has(state.tool)) pick(); view.render(); }
       updateSection(now);
+      view.tickCutFill(groundYearsNow());   // cut and fill over a moving window, when one is on
       if (view.overlayName === 'cutfill' && !state.cutFillBusy && now - state.cutFillAt > CUTFILL_SCALE_MS) {
         state.cutFillAt = now; state.cutFillBusy = true;
         guarded('cutfill', updateCutFillScale()).catch(skipTimeout).finally(() => { state.cutFillBusy = false; });
@@ -1925,7 +1929,7 @@ async function start() {
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
-    activity, setPower, setTrees, setMapLook, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, setMapLook, updateCutFillScale, groundYearsNow, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

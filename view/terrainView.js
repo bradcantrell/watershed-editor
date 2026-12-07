@@ -10,7 +10,7 @@ import {
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float, If,
-  attribute, cameraProjectionMatrix, cameraViewMatrix,
+  attribute, cameraProjectionMatrix, cameraViewMatrix, instancedArray, instanceIndex,
 } from 'three/tsl';
 import { PIPES } from '../model/pipes.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -82,6 +82,7 @@ const SITE_LINE_PX = 3;                                  // px, the width stream
 
 const LANDUSE_COLOURS = { natural: [0.55, 0.64, 0.50], managed: [0.90, 0.75, 0.32], developed: [0.62, 0.60, 0.60] };
 const MAP_PAPER_MIX_PLANTS = 0.22;           // with plant cover on, the map keeps more of its colour, so the communities read and print; chosen
+const CUTFILL_RING = 5;                     // snapshots kept for cut and fill over a moving window (V2b); chosen
 const CUTFILL_SMOOTH_CELLS = 1;                  // the change is averaged over (2 x this + 1)^2 cells for display (not the data); chosen
 const BACKGROUND = 0x080810;             // the sediment interfaces' page colour
 export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 'moisture', 'heat', 'landuse', 'under', 'beavers', 'ponds', 'edgetime', 'order', 'channels'];   // 5-8: plant overlays (stage 2 part 5); 9: water under the ground (decision 82); 12-13: reading the watershed (stage 4 part 2); 14: the channel cells (decision 112)
@@ -528,6 +529,12 @@ export class TerrainView {
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
     for (const m of [this.waterMesh, this.stripMesh]) if (m) { this.scene.remove(m); m.material.dispose(); }
     this.waterMesh = this.stripMesh = null;
+    // Cut and fill over a moving window (V2b): the change since a baseline taken that many ground
+    // years ago (setCutFillWindow); its buffers are made with the landscape, used only with a window.
+    this._cfDispose?.();
+    this.cfBase = instancedArray(terrain.size * terrain.size, 'float');
+    this.cfWindowOn ??= uniform(0);
+    this.cfWindow = null; this.cfWindowOn.value = 0;
     this.mesh = this._buildMesh(terrain);
     this.scene.add(this.mesh);
     if (water) {
@@ -648,7 +655,10 @@ export class TerrainView {
     this.inkMesh = mesh;
     this.scene.add(mesh);
   }
-  setOverlay(name) {
+  // opts.cutfillWindowYears (with opts.groundYears, now): cut and fill over a moving window (V2b);
+  // 0 or null takes it off.
+  setOverlay(name, opts = {}) {
+    if (opts.cutfillWindowYears !== undefined) this.setCutFillWindow(opts.cutfillWindowYears, opts.groundYears ?? 0);
     const k = OVERLAYS.indexOf(name);
     if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
     this.overlay.value = k;
@@ -892,8 +902,14 @@ export class TerrainView {
       // Full colour at this.cutFillScale (set from the run: the 98th percentile of the change), a
       // square-root ramp so small changes show, and a pale neutral below a fiftieth of it.
       // Cut and fill each at full colour at their own 98th percentile (deposits are smaller than cuts).
-      const tcf = abs(vChangeSmooth).div(max(select(vChangeSmooth.lessThan(0), this.cutFillScale, this.fillScale), 1e-4));
-      const isCut = vChangeSmooth.lessThan(0);
+      // Over a moving window (V2b) the baseline is taken off here, in the fragment, read from the four
+      // cells round it (the vertex stage has no storage buffer to spare: its limit is 8).
+      const CB = this.cfBase, bfx = vWorld.x.div(dx).sub(0.5), bfz = vWorld.z.div(dx).sub(0.5), bx0 = int(floor(bfx)), bz0 = int(floor(bfz)), btx = fract(bfx), btz = fract(bfz);
+      const bAt = (a, b) => CB.element(at(bx0.add(a), bz0.add(b)));
+      const baseHere = mix(mix(bAt(0, 0), bAt(1, 0), btx), mix(bAt(0, 1), bAt(1, 1), btx), btz);
+      const changeShown = vChangeSmooth.sub(baseHere.mul(this.cfWindowOn));
+      const tcf = abs(changeShown).div(max(select(changeShown.lessThan(0), this.cutFillScale, this.fillScale), 1e-4));
+      const isCut = changeShown.lessThan(0);
       let cutFill = v3(CUTFILL_NEUTRAL);
       for (let k = 0; k < 4; k++) {
         // Each step blends in over a short range at its start (crisp bands, no aliasing); the
@@ -1148,6 +1164,33 @@ export class TerrainView {
 
   setPlants(on) { this.plantsOn.value = on ? 1 : 0; }
   setContours(intervalM) { this.contours.value = Math.max(0, intervalM); }
+  // Cut and fill over a moving window (V2b, Claude (hub): over long runs the change since the start
+  // saturates): the change since a baseline taken `years` ground-years ago (null or 0: since the
+  // landscape was made, the page's meaning). A ring of CUTFILL_RING snapshots of the ground's change,
+  // one every years / (CUTFILL_RING - 1); the baseline the newest at least `years` old (the oldest
+  // until then). tickCutFill(groundYears) each frame keeps it.
+  setCutFillWindow(years, groundYears = 0) {
+    this._cfDispose?.();
+    if (!(years > 0) || !this.terrain) { this.cfWindow = null; this.cfWindowOn.value = 0; return; }
+    const n = this.terrain.size * this.terrain.size, Z = this.terrain.change;
+    const ring = Array.from({ length: CUTFILL_RING }, () => ({ buf: instancedArray(n, 'float'), at: groundYears }));
+    const copy = (src, dst) => Fn(() => { const i = instanceIndex; If(i.lessThan(n), () => { dst.element(i).assign(src.element(i)); }); })().compute(n);
+    const w = { years, every: years / (CUTFILL_RING - 1), ring, last: groundYears, next: 0, base: -1,
+      snap: ring.map((r) => copy(Z, r.buf)), use: ring.map((r) => copy(r.buf, this.cfBase)) };
+    for (const k of w.snap) this.renderer.compute(k);
+    this.cfWindow = w; this.cfWindowOn.value = 1;
+    this._cfDispose = () => { for (const r of ring) r.buf.value.dispose?.(); this._cfDispose = null; };
+    this.tickCutFill(groundYears);
+  }
+  tickCutFill(groundYears) {
+    const w = this.cfWindow; if (!w) return;
+    if (groundYears - w.last >= w.every) { w.ring[w.next].at = groundYears; this.renderer.compute(w.snap[w.next]); w.next = (w.next + 1) % w.ring.length; w.last = groundYears; }
+    let pick = -1, at = -Infinity, oldest = 0;
+    w.ring.forEach((r, q) => { if (r.at <= groundYears - w.years && r.at > at) { at = r.at; pick = q; } if (r.at < w.ring[oldest].at) oldest = q; });
+    if (pick < 0) pick = oldest;
+    if (pick !== w.base) { this.renderer.compute(w.use[pick]); w.base = pick; }
+  }
+  async readCutFillBase() { return this.cfWindow ? new Float32Array(await this.renderer.getArrayBufferAsync(this.cfBase.value)) : null; }
   setCutFillScale(cut, fill = cut) { this.cutFillScale.value = Math.max(1e-3, cut); this.fillScale.value = Math.max(1e-3, fill); }
   // Metres of ground per CSS pixel in the map view (for the scale bar).
   // The map showing widthM metres across a frame of this aspect (null: the whole fit, zoom 1), from

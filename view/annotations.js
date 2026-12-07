@@ -27,6 +27,7 @@ const ALONG_TURN = 0.35;     // rad, the most a name along a line turns from one
 const ALONG_TILT = 1.5;      // rad, the steepest a name along a line may sit from level (a river running up the frame is named up it); chosen
 const ALONG_SMOOTH = 3;      // samples (half a letter's height apart) averaged each side: the name follows the valley, not each meander; chosen
 const STROKE_MIN_PX = 8;     // px per 1000 of height, a stroke's least length (a dam seen from far); chosen
+const CAPTION_SHARE = 0.8;   // of the frame's width, a caption's lines at most (V2b); chosen (Claude (hub))
 const LABEL_K_MAX = 0.9;     // the type's scale at most, a device pixel (a 1000 px tall frame's sizes at 0.9); chosen
 const ALONG_STEP_PX = 6;     // px per 1000 of height between the places tried along a line; chosen
 
@@ -187,27 +188,36 @@ export function drawAnnotations(g, W, H, opts) {
   g.save();
   g.textBaseline = 'alphabetic';
 
-  // A caption, top left in the look's type, a size above the minor names, faded by its alpha (0-1);
-  // kept clear before anything else is placed. Under the legend's place: the legend moves below it.
-  let captionBottom = 0;
-  if (opts.caption?.text && (opts.caption.alpha ?? 1) > 0) {
-    setType(g, st, 'caption', k);
-    const h = st.tiers.caption.size * k, x = 30 * k, y = 30 * k + h;
-    g.save(); g.globalAlpha = Math.min(1, Math.max(0, opts.caption.alpha ?? 1));
-    haloText(g, st, opts.caption.text, x, y, k);
-    g.restore();
-    const w = g.measureText(opts.caption.text).width;
-    placed.push({ x0: 0, x1: x + w + MARGIN_PX * k, y0: 0, y1: y + MARGIN_PX * k * 2 });
-    captionBottom = y + 10 * k;
-    drawn.caption = opts.caption.text;
-  }
   // The date, top right in the look's type: kept clear before anything else is placed.
+  let clockW = 0;
   if (opts.clock) {
     setType(g, st, 'clock', k);
     const s = textOf(st, 'clock', opts.clock), w = g.measureText(s).width, h = st.tiers.clock.size * k, x = W - 30 * k - w, y = 30 * k + h;
     haloText(g, st, s, x, y, k);
     placed.push({ x0: x - MARGIN_PX * k, x1: W, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    clockW = w + 30 * k;
     drawn.clock = s;
+  }
+  // A caption, top left in the look's type, a size above the minor names, faded by its alpha (0-1);
+  // wrapped to CAPTION_SHARE of the frame's width, and short of the clock (V2b: in the tall reel a
+  // caption ran off the frame); kept clear before anything else is placed. The legend moves below it.
+  let captionBottom = 0;
+  if (opts.caption?.text && (opts.caption.alpha ?? 1) > 0) {
+    setType(g, st, 'caption', k);
+    const h = st.tiers.caption.size * k, x = 30 * k, room = Math.min(CAPTION_SHARE * W, W - x - clockW - 20 * k);
+    const lines = [];
+    for (const word of opts.caption.text.split(/\s+/)) {
+      const tryLine = lines.length ? `${lines[lines.length - 1]} ${word}` : word;
+      if (lines.length && g.measureText(tryLine).width <= room) lines[lines.length - 1] = tryLine; else if (!lines.length) lines.push(word); else lines.push(word);
+    }
+    g.save(); g.globalAlpha = Math.min(1, Math.max(0, opts.caption.alpha ?? 1));
+    let w = 0;
+    lines.forEach((ln, q) => { haloText(g, st, ln, x, 30 * k + h + q * h * 1.3, k); w = Math.max(w, g.measureText(ln).width); });
+    g.restore();
+    const y = 30 * k + h + (lines.length - 1) * h * 1.3;
+    placed.push({ x0: 0, x1: x + w + MARGIN_PX * k, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    captionBottom = y + 10 * k;
+    drawn.caption = opts.caption.text; drawn.captionLines = lines.length;
   }
   // Strokes (the dams on the ponds overlay): short white lines on a dark halo, under the labels.
   for (const sk of opts.strokes ?? []) {
@@ -255,7 +265,9 @@ export function drawAnnotations(g, W, H, opts) {
     }
     const a = project(it.at);
     if (!a) continue;
-    const edge = EDGE_PX * k;   // anchors near the frame's edge are left out (their dot would sit on it)
+    // Labels anchored near the frame's edge are left out (their dot would sit on it); a callout is
+    // drawn while its anchor is in the frame at all (V2b), its box moved inside below.
+    const edge = it.must ? 0 : EDGE_PX * k;
     if (a[0] < edge || a[1] < edge || a[0] > W - edge || a[1] > H - edge) continue;
     setType(g, st, it.tier, k);
     const s = textOf(st, it.tier, it.text);
@@ -267,14 +279,25 @@ export function drawAnnotations(g, W, H, opts) {
     // Region names sit on their anchor; the rest try places round it on a leader.
     const tries = it.tier === 'region' ? [[0, 0]] : (it.marker === false ? [[0, 0], ...LEADER_TRIES] : LEADER_TRIES);
     let box = null, at = null;
-    for (const [ox, oy] of tries) {
+    // Every place round the anchor: the first inside the frame and clear of the rest; a callout (never
+    // dropped) takes the first inside the frame however crowded, and failing that the first place
+    // moved back inside it (V2b: a callout ran off the tall reel's right edge).
+    const cands = tries.map(([ox, oy]) => {
       const cx = a[0] + ox * lead, cy = a[1] + oy * lead;
       const x0 = ox > 0.3 ? cx : ox < -0.3 ? cx - bw : cx - bw / 2;
       const y0 = oy > 0.3 ? cy : oy < -0.3 ? cy - bh : cy - bh / 2;
       const b = { x0: x0 - MARGIN_PX * k, x1: x0 + bw + MARGIN_PX * k, y0: y0 - MARGIN_PX * k, y1: y0 + bh + MARGIN_PX * k };
-      const inside = b.x0 >= 0 && b.y0 >= 0 && b.x1 <= W && b.y1 <= H;
-      if ((it.must || !placed.some((p) => overlaps(p, b))) && (inside || it.must)) { box = b; at = { x0, y0, cx, cy, ox, oy }; break; }
+      return { b, at: { x0, y0, cx, cy, ox, oy }, inside: b.x0 >= 0 && b.y0 >= 0 && b.x1 <= W && b.y1 <= H, clear: !placed.some((p) => overlaps(p, b)) };
+    });
+    let pick = cands.find((c) => c.inside && c.clear) ?? (it.must ? cands.find((c) => c.inside) : null);
+    if (!pick && it.must) {
+      const c = cands[0], m = MARGIN_PX * k;
+      const sx = Math.min(0, W - c.b.x1) + Math.max(0, -c.b.x0), sy = Math.min(0, H - c.b.y1) + Math.max(0, -c.b.y0);
+      const x0 = c.at.x0 + sx, y0 = c.at.y0 + sy;
+      pick = { b: { x0: x0 - m, x1: x0 + bw + m, y0: y0 - m, y1: y0 + bh + m },
+        at: { ...c.at, x0, y0, cx: Math.min(Math.max(a[0], x0), x0 + bw), cy: Math.min(Math.max(a[1], y0), y0 + bh) } };
     }
+    if (pick) { box = pick.b; at = pick.at; }
     if (!box) { drawn.dropped++; continue; }
     placed.push(box);
     // Leader from the anchor to the label's near corner, and the anchor's dot.
@@ -334,12 +357,15 @@ export function drawAnnotations(g, W, H, opts) {
   }
   if (opts.credit) {
     g.font = `400 ${8.5 * k}px ${st.font}`; g.fillStyle = st.credit;
-    g.fillText(opts.credit, W - 24 * k - g.measureText(opts.credit).width, H - 16 * k);
+    const cw = g.measureText(opts.credit).width;
+    g.fillText(opts.credit, W - 24 * k - cw, H - 16 * k);
+    placed.push({ x0: W - 24 * k - cw, x1: W - 24 * k, y0: H - 16 * k - 8.5 * k, y1: H - 16 * k });
   }
   if (opts.frame) {   // the flume's construction lines: a thin frame inset from the edge
     g.strokeStyle = st.line; g.lineWidth = 1 * k; g.strokeRect(12 * k, 12 * k, W - 24 * k, H - 24 * k);
   }
   g.restore();
+  drawn.boxes = placed;   // everything placed, for the checks (V2b: nothing crosses the frame)
   return drawn;
 }
 

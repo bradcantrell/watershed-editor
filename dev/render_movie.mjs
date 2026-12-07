@@ -50,6 +50,8 @@
 //     { "frame": 0, "profile": [0.4, 0.6] }   // the long profile from there down, drawn in the panel's place, its path drawn in 3D as the leaf's line ("profile": null takes it away)
 //   ],
 //   "streams": true,                         // the streams drawn by their flow on the map (the page's "streams" button); also an event field
+//   "cutfillWindowYears": 10000,             // cut and fill as the change over the last this many ground years, at full
+//                                            // strength at that window's 98th percentile each frame (also an event field)
 //   "anchors": { "Doyles River": [0.45, 0.6] },   // points for labels added later: each one's place on the output, in pixels, logged every frame
 //                                            // (the ground there, drawn, plus "anchorHeightM"; null while behind the camera)
 // Every frame written is logged in shot.json's "log": the water time (s), the date, the ground years,
@@ -229,6 +231,7 @@ async function renderShot({ spec, only }) {
   if (spec.trees !== undefined) view.plantsDrawn = !!spec.trees;   // not setTrees: that times them and remembers the choice
   w.setView(spec.view === 'map' ? 'plan' : 'orbit');
   if (spec.overlay) view.setOverlay(spec.overlay);
+  if (spec.cutfillWindowYears) view.setCutFillWindow(spec.cutfillWindowYears, w.groundYearsNow());
   const contours = (c) => { state.contours = c === true ? w.contourInterval() : +c || 0; view.setContours(state.contours); };
   if (spec.contours) contours(spec.contours);
   if (spec.streams !== undefined) w.setStreams(!!spec.streams);
@@ -286,6 +289,7 @@ async function renderShot({ spec, only }) {
     }
     if (e.drain) w.water.reset();
     if (e.overlay) view.setOverlay(e.overlay);
+    if (e.cutfillWindowYears !== undefined) view.setCutFillWindow(e.cutfillWindowYears, w.groundYearsNow());
     if (e.contours !== undefined) contours(e.contours);
     if (e.view) w.setView(e.view === 'map' ? 'plan' : 'orbit');
     if (e.trees !== undefined) view.plantsDrawn = !!e.trees;
@@ -518,8 +522,10 @@ async function renderShot({ spec, only }) {
     const inWarm = f < 0;
     await advance(inWarm ? (warm.stepsPerFrame ?? spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME) : (spec.stepsPerFrame ?? C.WATER_STEPS_PER_FRAME),
       inWarm ? (warm.yearsPerFrame ?? spec.longTerm?.yearsPerFrame ?? 0) : (spec.longTerm?.yearsPerFrame ?? 0));
+    view.tickCutFill(w.groundYearsNow());
     if (!inWarm && (!only || only.includes(f))) {
       await freshReading(f);
+      if (view.cfWindow && view.overlayName === 'cutfill') await w.updateCutFillScale();   // the window's 98th percentile, a frame
       written.push(await writeFrame(f));
       log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: dateNow().text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
     }
