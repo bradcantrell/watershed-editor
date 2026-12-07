@@ -111,6 +111,8 @@ const LOOK_CUTFILL_MAX = 0.9;               // their strength at full scale; cho
 const LOOK_BARE_COVER = 0.2;                // plant cover under this reads as bare ground in the looks; chosen (Claude (hub), V2: about 0.2)
 const LOOK_BARE_GREY = [0.13, 0.14, 0.15];  // bare ground's lift: lighter and greyer; chosen
 const LOOK_BARE_SHARE = 0.7;                // how far bare ground goes to it; chosen
+const LOOK_HATCH_M = 6;                     // m between a meadow's hatch lines in the looks (they fade where they would crowd); chosen
+const LOOK_MEADOW_HATCH = 0.45;             // a young meadow's hatch strength; chosen (faint)
 const LOOK_LIGHT_DIM = 0.55;                // the looks' depth and speed: the shallowest, slowest water's light against the flood's dimmest; chosen
 const LOOK_ORDER_DIM = 0.45;                // the looks' stream order: a first-order stream's light against the largest's; chosen
 const LOOK_STREAK_SHARE = 0.6;              // how far a streak's middle goes to its colour in the looks; chosen
@@ -926,6 +928,8 @@ export class TerrainView {
       // edge is a smooth line through the cells rather than the triangles' 10 m steps (Brad
       // 2026-12-06); their ages from the oldest of the four.
       let pondsCol = select(ov.z.lessThan(-0.5), pondCol, select(ov.z.greaterThan(0.5), meadowCol, paleGround));
+      // The same, for the looks (V2b): the pond's and meadow's shares here and their ages.
+      let lookPond = select(ov.z.lessThan(-0.5), float(1), float(0)), lookMeadow = select(ov.z.greaterThan(0.5), float(1), float(0)), lookPondYears = pondYears, lookMeadowYears = my;
       if (ovNode) {
         const fx = vWorld.x.div(dx).sub(0.5), fz = vWorld.z.div(dx).sub(0.5), x0 = int(floor(fx)), z0 = int(floor(fz)), tx = fract(fx), tz = fract(fz);
         const zs = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => ovNode.element(at(x0.add(a), z0.add(b))).z);
@@ -937,6 +941,7 @@ export class TerrainView {
         const mc = select(mY.lessThan(MEADOW_AGE_YR[0]), v3(MEADOW_AGES[0]), select(mY.lessThan(MEADOW_AGE_YR[1]), v3(MEADOW_AGES[1]), select(mY.lessThan(MEADOW_AGE_YR[2]), v3(MEADOW_AGES[2]), v3(MEADOW_AGES[3]))));
         const edge = (q) => smoothstep(0.5 - POND_EDGE_SOFT, 0.5 + POND_EDGE_SOFT, q);
         pondsCol = mix(mix(paleGround, mc, edge(isMeadow)), pc, edge(isPond));
+        lookPond = edge(isPond); lookMeadow = edge(isMeadow); lookPondYears = py; lookMeadowYears = mY;
       }
       // Time to the edge (x, s) on a log scale, with thin lines at the marks; grey where there is no
       // way out; the ground, paled, until it has been worked out. Stream order (y) in blues.
@@ -977,7 +982,7 @@ export class TerrainView {
       // to the edge, its lines alone at LOOK_TIME_MARKS_S in LOOK_TIME_LINE (labelled by view/annotations.js).
       // On the water, its depth and speed, cut and fill, the time to the edge and the stream order; the
       // other overlays keep their own colours (stage C2: the cyanotype is the page's default, and they must still read).
-      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.lessThanEqual(3).or(this.overlay.equal(12)).or(this.overlay.equal(13))), () => {
+      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.lessThanEqual(3).or(this.overlay.equal(11)).or(this.overlay.equal(12)).or(this.overlay.equal(13))), () => {
         const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
         const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
         const th = th0.mul(LOOK_VALUE_MIX[0]).add(ridge.mul(LOOK_VALUE_MIX[1]));
@@ -1013,6 +1018,15 @@ export class TerrainView {
         // more the ground changed (the editor's scale: full at the run's 98th percentile).
         const cfOn = smoothstep(CUTFILL_FIRST_FADE, 1, tcf).mul(select(this.overlay.equal(3), float(1), float(0)));
         lk.assign(mix(lk, select(isCut, v3(rgb(LOOK_CUT)), v3(rgb(LOOK_FILL))), cfOn.mul(LOOK_CUTFILL_MAX)));
+        // Beaver ponds and meadows (V2b): a pond as pale-blue light the way water is (dimmer as it ages),
+        // a meadow a faint near-white hatch (fainter as it ages), no other hue; the dams are strokes
+        // on the annotations' canvas (main.js).
+        const onPonds = select(this.overlay.equal(11), float(1), float(0));
+        const hT = vWorld.x.add(vWorld.z).div(LOOK_HATCH_M), fwH = max(fwidth(hT), 1e-6);
+        const hatchLine = float(1).sub(smoothstep(0.5, 1.2, abs(fract(hT.add(0.5)).sub(0.5)).div(fwH))).mul(float(1).sub(smoothstep(0.15, 0.35, fwH)));
+        const meadowAge = select(lookMeadowYears.lessThan(MEADOW_AGE_YR[0]), float(1), select(lookMeadowYears.lessThan(MEADOW_AGE_YR[1]), float(0.8), select(lookMeadowYears.lessThan(MEADOW_AGE_YR[2]), float(0.6), float(0.45))));
+        lk.assign(mix(lk, v3(rgb(LOOK_FILL)), hatchLine.mul(lookMeadow).mul(meadowAge).mul(LOOK_MEADOW_HATCH).mul(onPonds)));
+        lk.assign(mix(lk, mix(v3(rgb(CYAN_FLOOD[1])), v3(rgb(CYAN_FLOOD[0])), smoothstep(0, POND_OLD_YR, lookPondYears)), lookPond.mul(onPonds)));
         // Stream order (V1): the streams as light, brighter by order; drawn here where the look has no
         // ink (made-up hills), else the ink draws them by order (setInkedStreams).
         const ordT = clamp(ord.sub(1).div(5), 0, 1);
@@ -1196,7 +1210,13 @@ export class TerrainView {
   // the look's light (as the shaders draw them); null for the others.
   lookLegend() {
     const k = this.overlay.value;
-    if (!this.mapLook || !(k === 1 || k === 2 || k === 3 || k === 13)) return null;
+    if (!this.mapLook || !(k === 1 || k === 2 || k === 3 || k === 11 || k === 13)) return null;
+    if (k === 11) {   // the editor's words; the meadows' hatch as a line, fainter with age
+      const fill = rgb(LOOK_FILL), faint = (a) => fill.map((c) => c * a);
+      return { title: 'beaver ponds and meadows', entries: [{ name: 'pond, new', rgb: rgb(CYAN_FLOOD[1]) }, { name: `pond, ${POND_OLD_YR} years or more`, rgb: rgb(CYAN_FLOOD[0]) },
+        { name: `meadow, drained under ${MEADOW_AGE_YR[0]} years ago`, rgb: faint(1) }, { name: `meadow, ${MEADOW_AGE_YR[0]} to ${MEADOW_AGE_YR[1]} years`, rgb: faint(0.8) },
+        { name: `meadow, ${MEADOW_AGE_YR[1]} to ${MEADOW_AGE_YR[2]} years`, rgb: faint(0.6) }, { name: `meadow, over ${MEADOW_AGE_YR[2]} years`, rgb: faint(0.45) }] };
+    }
     if (k === 3) return { title: 'cut and fill', entries: [{ name: 'worn away', rgb: rgb(LOOK_CUT) }, { name: 'laid down', rgb: rgb(LOOK_FILL) }] };
     const dim = rgb(CYAN_FLOOD[0]).map((c) => c * LOOK_LIGHT_DIM), light = (t) => dim.map((c) => c + (1 - c) * Math.min(1, Math.max(0, t)));
     if (k === 1) return { title: 'water depth', entries: [['1 mm', 1e-3], ['1 cm', 1e-2], ['10 cm', 0.1], ['1 m', 1], ['10 m or more', 10]].map(([name, d]) => ({ name, rgb: light((Math.log10(d) - DEPTH_RAMP_LOG10[0]) / (DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0])) })) };

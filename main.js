@@ -524,12 +524,22 @@ async function start() {
         contours.push({ lines: plan ? lines : [], colour, width: TIME_LINE_WIDTH, label: LOOK_TIME_WORDS[m], labelAlong: along });
       });
     }
+    // The dams on the ponds overlay (V2b): a short white stroke across the stream at each standing dam.
+    const strokes = [];
+    if (view.overlayName === 'ponds' && beaver) {
+      const dx = terrain.cellSize;
+      for (const d of beaver.dams) {
+        if (!d.standing) continue;
+        const cx = (d.x + 0.5) * dx, cz = (d.y + 0.5) * dx, ax = -d.fz * d.half, az = d.fx * d.half;
+        strokes.push({ a: [cx - ax, d.crest, cz - az], b: [cx + ax, d.crest, cz + az] });
+      }
+    }
     // North on the screen: the map's north is up; in 3D, the screen direction of a step north from the target.
     let north = 0;
     if (!plan) { const t = view.orbitControls.target, a = project([t.x, t.y / ex, t.z]), b = project([t.x, t.y / ex, t.z - 100]); if (a && b) north = Math.atan2(b[0] - a[0], a[1] - b[1]); }
     const mpp = plan ? view.mapMetresPerPixel(w) : (() => { const t = view.orbitControls.target; return 2 * t.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / h; })();
     const drawn = drawAnnotations(g, w, h, {
-      style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: hidden.has('streams') ? [] : state.streamNames ?? [], labels, contours,
+      style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: hidden.has('streams') ? [] : state.streamNames ?? [], labels, contours, strokes,
       legend: hidden.has('legend') ? null : contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : lookLegendEntries(),
       metresPerPixel: mpp, north, credit: !hidden.has('credit') && (state.inkedStreams?.length || state.landforms?.length) ? LOOK_CREDIT : null, frame: !page && !hidden.has('frame') && state.mapLook !== 'venice',
       clock: typeof clock === 'string' ? clock : clock ? clockDate(state.clockStart, water.time).text : null, caption, typeScale, captionScale: captionScale ?? undefined,
@@ -1446,7 +1456,7 @@ async function start() {
   function drawFurniture() {
     const furniture = document.getElementById('map-furniture');
     if (!furniture || !view) return;
-    const lookOn = !!state.mapLook && ['water', 'depth', 'speed', 'cutfill', 'edgetime', 'order'].includes(view.overlayName);
+    const lookOn = !!state.mapLook && ['water', 'depth', 'speed', 'cutfill', 'ponds', 'edgetime', 'order'].includes(view.overlayName);
     const show = view.mode === 'plan' || lookOn;
     furniture.hidden = !show;
     if (!show) return;

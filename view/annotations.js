@@ -26,6 +26,7 @@ const EDGE_PX = 24;          // px per 1000 of height: no anchor nearer the fram
 const ALONG_TURN = 0.35;     // rad, the most a name along a line turns from one letter to the next; chosen
 const ALONG_TILT = 1.5;      // rad, the steepest a name along a line may sit from level (a river running up the frame is named up it); chosen
 const ALONG_SMOOTH = 3;      // samples (half a letter's height apart) averaged each side: the name follows the valley, not each meander; chosen
+const STROKE_MIN_PX = 8;     // px per 1000 of height, a stroke's least length (a dam seen from far); chosen
 const LABEL_K_MAX = 0.9;     // the type's scale at most, a device pixel (a 1000 px tall frame's sizes at 0.9); chosen
 const ALONG_STEP_PX = 6;     // px per 1000 of height between the places tried along a line; chosen
 
@@ -207,6 +208,16 @@ export function drawAnnotations(g, W, H, opts) {
     haloText(g, st, s, x, y, k);
     placed.push({ x0: x - MARGIN_PX * k, x1: W, y0: 0, y1: y + MARGIN_PX * k * 2 });
     drawn.clock = s;
+  }
+  // Strokes (the dams on the ponds overlay): short white lines on a dark halo, under the labels.
+  for (const sk of opts.strokes ?? []) {
+    const a = project(sk.a), b = project(sk.b);
+    if (!a || !b) continue;
+    const lenPx = Math.max(STROKE_MIN_PX * k, Math.hypot(b[0] - a[0], b[1] - a[1])), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const ex = Math.cos(ang) * lenPx / 2, ey = Math.sin(ang) * lenPx / 2;
+    g.lineCap = 'round';
+    for (const [col, wd] of [[st.halo, 5], [st.text, 2.5]]) { g.strokeStyle = col; g.lineWidth = wd * k; g.beginPath(); g.moveTo(mx - ex, my - ey); g.lineTo(mx + ex, my + ey); g.stroke(); }
+    drawn.strokes = (drawn.strokes ?? 0) + 1;
   }
   // Contours first, under the labels: lines with their label at the longest straight run.
   for (const c of opts.contours ?? []) {
