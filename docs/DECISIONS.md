@@ -2158,3 +2158,16 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - with rain on and the water running for 90 frames (0.25 h of water): before, 375 trees appeared or went (30 by the stream's depth, 345 by the strip's clearance); after, no tree's size changed faster than the ease allows, and 12-13 came or went eased;
   - pulling out from 1.2 to 2.4 km over 300 frames: before, 473 crowns on the screen changed between the near and far mesh (6,219 in all); after, none.
 - **Revisit:** the near square's anchor on the target (revisable; the cross-fade is the fallback). In low views with the camera more than about 540 m from its target, the trees nearest the camera now have the coarser crowns (open item 3).
+
+### 125. A visual study of two map looks with annotations (a study: nothing is the default until Brad picks)
+- **Date:** 2026-12-06. **Who:** Brad (asked for the study: his Venice archipelago maps and the flume's films as the two references); Claude (hub) (the looks' brief, the flume's look as it renders with a Prussian-blue variant, a 2D canvas so stills and films carry the labels); Claude (build).
+- **What, part 1.**
+  - **Names:** the scenes' GNIS landforms (summits, ridges, gaps, valleys), from The National Map's geonames service, layer 5 Landforms, fetched for each scene's square (`tools/gnis_landforms.py`, `scenes/<name>/gnis-landforms.json`, the source and date in scene.json). The stream names were already there (decision 111's names from NHDPlus HR).
+  - **The looks,** behind `?look=venice|cyanotype|prussian` (and `w.setMapLook`), off by default:
+    - Venice: the ground in Brad's greys by height (charcoal low, off-white high), shaded; forest a darker mottled grey, not drawn trees; the one accent, cyan, for water only;
+    - cyanotype (the flume's films): near-black ground lit faintly in steel blue; water as blue light, brighter where fast or deep, streaks white;
+    - Prussian: the cyanotype on Prussian blue, the water the print's white.
+    - In the looks the drawn trees and grass are left out, the background and haze take the look's colour, and the time to the edge shows its lines alone at 1 h, 6 h, 1 day and 3 days.
+  - **Annotations** (`view/annotations.js`): a 2D canvas layer drawn over the view or onto a still at its own size. It holds labels in tiers with leader lines and notes, placed so they do not overlap or leave the frame; callouts that follow their anchor; contour lines with labels; a legend, a scale bar, a north arrow, a credit line; one style per look.
+- **Check 103:** each look in 3D and as a map, with stream and GNIS labels: Venice at least 80 % grey, the cyanotypes dark, Prussian bluer than black, labels placed, the look put back.
+- **Revisit:** all of it, when Brad picks from the study sheet.

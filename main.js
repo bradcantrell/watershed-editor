@@ -19,7 +19,7 @@ import { SUB_START_RECHARGE_MM_PER_YR, SECONDS_PER_YEAR, BEAVER_Q2_EQ, M2_PER_MI
 import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
-import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION } from './view/terrainView.js';
+import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS } from './view/terrainView.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -251,6 +251,8 @@ async function start() {
   state.power = POWER_MODES[query0.get('power')] ? query0.get('power') : POWER_MODES[savedPower] ? savedPower : state.device.defaultPower;
   state.gridOverride = gridOverride;
   state.gridCap = gridCap(state.device, state.power, gridOverride);
+  // A map look for the visual study (decision 125): ?look=venice|cyanotype|prussian. Off by default.
+  state.mapLook = MAP_LOOKS.includes(query0.get('look')) ? query0.get('look') : '';
 
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
@@ -333,6 +335,19 @@ async function start() {
   // kind: generated | flat | scene (a URL) | heights (from a saved file: { heights, size, cellSize }).
   // plants: 'nlcd' (real scenes with land cover: today's cover; the default there), 'suitability'
   // (each cell's best-suited community, settled; the default elsewhere) or 'bare' (bare ground).
+  // Put a map look on (decision 125; '' for the editor's own): its greys need the ground's range
+  // (read back once each time).
+  async function setMapLook(name) {
+    state.mapLook = name ?? '';
+    let lowHigh = null;
+    if (state.mapLook && terrain) {
+      const g = await terrain.readGround();
+      let lo = Infinity, hi = -Infinity; for (const v of g) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      lowHigh = [lo, hi];
+    }
+    view.setMapLook(state.mapLook, lowHigh);
+  }
+
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {
     let loaded = null, cellSize = C.CELL_SIZE_M;
     const askedSize = size;
@@ -383,6 +398,7 @@ async function start() {
       view.attach(terrain, water, ecology);
       view.setBrushRadius(terrain.brush.radius);
     }
+    if (state.mapLook) await setMapLook(state.mapLook);
     setWalls({});   // a new landscape starts with every edge open
     let range = null;
     terrain.setSoilStart(loaded?.meta?.soilStart ?? null);   // a scene may say how its soil starts (decision 66)
@@ -1697,7 +1713,7 @@ async function start() {
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
-    activity, setPower, setTrees, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, setMapLook, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

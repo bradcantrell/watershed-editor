@@ -1,0 +1,101 @@
+// The map looks of the visual study (decision 125, behind ?look=, off by default): on Doyles River,
+// each look drawn in 3D and as a map, with the scene's GNIS summits labelled by view/annotations.js
+// on the still at its own size. Judged:
+// - Venice: the ground grey (Brad's palette carries one accent, cyan, for water only): at least
+//   GREY_SHARE of the pixels have their channels within GREY_SPREAD of each other;
+// - the cyanotypes: dark (mean of the channels under DARK_MEAN), the Prussian variant bluer than
+//   the black one;
+// - some labels placed, and the look put back to the editor's own afterwards.
+// The pictures are saved to out/ (look-<look>-<view>.png) for a person to look at.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const name = 'the map looks: grey Venice, dark cyanotypes, labels on the still';
+const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'out');
+const W = 960, H = 540;          // px, the stills; chosen (small: a check, not the study)
+const GREY_SHARE = 0.8;          // chosen
+const GREY_SPREAD = 24;          // of 255, chosen
+const DARK_MEAN = 60;            // of 255, chosen
+
+export async function run(page) {
+  const r = await page.evaluate(async ({ W, H }) => {
+    const w = window.watershed, v = w.view, keep = { gridCap: w.state.gridCap, mode: v.mode };
+    const { drawAnnotations, streamLabels } = await import('/view/annotations.js');
+    w.state.gridCap = 512;
+    const out = {};
+    try {
+      await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
+      const meta = await (await fetch('scenes/rivanna-doyles/scene.json')).json();
+      if (!meta.gnisLandforms) throw new Error('the scene has no GNIS landforms');
+      const lf = (await (await fetch(`scenes/rivanna-doyles/${meta.gnisLandforms.file}`)).json()).landforms;
+      const T = w.terrain, N = T.size, dx = T.cellSize, L = T.extent, scale = meta.cellSize_m * meta.size / L;
+      const g = await T.readGround();
+      const summits = lf.filter((e) => e.class === 'Summit' || e.class === 'Gap').map((e) => {
+        const [x, y] = e.points_m[0], gx = (x - meta.northWest_m[0]) / scale, gz = (meta.northWest_m[1] - y) / scale;
+        const k = Math.min(N - 1, Math.max(0, Math.floor(gz / dx))) * N + Math.min(N - 1, Math.max(0, Math.floor(gx / dx)));
+        return { text: e.name, tier: 'minor', at: [gx, g[k], gz] };
+      });
+      if (summits.length < 3) throw new Error(`only ${summits.length} summits to label`);
+      if (!w.names) throw new Error('the scene has no stream names');
+      const streams = streamLabels(w.names.grid, w.names.table, N, dx, g);
+      if (streams.length < 2) throw new Error(`only ${streams.length} named streams`);
+      const labels = [...streams, ...summits];
+      v.setCursorVisible(false);
+      const project = (cam, ex) => (p) => {
+        const q = new (v.orbitCamera.position.constructor)(p[0], p[1] * ex, p[2]);
+        if (v.mode !== 'plan' && q.clone().sub(cam.position).dot(cam.getWorldDirection(q.clone())) <= 0) return null;
+        q.project(cam);
+        return [(q.x + 1) / 2 * W, (1 - q.y) / 2 * H];
+      };
+      for (const look of ['venice', 'cyanotype', 'prussian']) {
+        await w.setMapLook(look);
+        for (const mode of ['orbit', 'plan']) {
+          w.setView(mode);
+          const px = await v.renderToPixels(W, H);
+          let grey = 0, sum = [0, 0, 0], n = 0;
+          for (let k = 0; k < px.length; k += 4 * 5) {
+            const a = px[k], b = px[k + 1], c = px[k + 2];
+            if (Math.max(a, b, c) - Math.min(a, b, c) <= 24) grey++;
+            sum[0] += a; sum[1] += b; sum[2] += c; n++;
+          }
+          const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+          const cx = cv.getContext('2d');
+          cx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, W * H * 4), W, H), 0, 0);
+          v._fitCameras(W / H);
+          const drawn = drawAnnotations(cx, W, H, { style: look === 'prussian' ? 'cyanotype' : look, project: project(v.camera, v.exaggeration.value), labels,
+            metresPerPixel: mode === 'plan' ? v.mapMetresPerPixel(W) : null, north: 0, credit: 'Names: GNIS (USGS). Ground: 3DEP (USGS).', frame: look !== 'venice' });
+          v._fitCameras(v._w / v._h);
+          out[`${look}-${mode}`] = { grey: grey / n, mean: sum.map((s) => s / n), drawn, png: cv.toDataURL('image/png') };
+        }
+      }
+    } finally {
+      await w.setMapLook('');
+      w.setView(keep.mode);
+      v.setCursorVisible(w.state.tool !== 'look');
+      w.state.gridCap = keep.gridCap;
+      await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
+    }
+    out.after = { look: w.state.mapLook, viewLook: v.mapLook };
+    return out;
+  }, { W, H });
+
+  if (r.after.look !== '' || r.after.viewLook !== '') throw new Error(`the look was not put back: ${JSON.stringify(r.after)}`);
+  await fs.mkdir(OUT, { recursive: true });
+  const res = {}, problems = [];
+  for (const [key, s] of Object.entries(r)) {
+    if (key === 'after') continue;
+    await fs.writeFile(path.join(OUT, `look-${key}.png`), Buffer.from(s.png.split(',')[1], 'base64'));
+    const m = s.mean.map((c) => c.toFixed(0)).join(',');
+    res[key] = `grey ${(100 * s.grey).toFixed(0)} %, mean rgb ${m}, ${s.drawn.labels} labels (${s.drawn.dropped} left out for room)`;
+    if (key.startsWith('venice') && !(s.grey >= GREY_SHARE)) problems.push(`${key}: only ${(100 * s.grey).toFixed(0)} % grey`);
+    if (!key.startsWith('venice') && !((s.mean[0] + s.mean[1] + s.mean[2]) / 3 < DARK_MEAN)) problems.push(`${key}: mean ${m}, not dark`);
+    if (!(s.drawn.labels > 0)) problems.push(`${key}: no label placed`);
+  }
+  for (const mode of ['orbit', 'plan']) {
+    const a = r[`cyanotype-${mode}`].mean, b = r[`prussian-${mode}`].mean;
+    if (!(b[2] - b[0] > a[2] - a[0])) problems.push(`${mode}: the Prussian ground is not bluer than the black (${a} against ${b})`);
+  }
+  if (problems.length) throw new Error(problems.join('; '));
+  return res;
+}

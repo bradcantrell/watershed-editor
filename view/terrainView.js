@@ -90,6 +90,22 @@ export const OVERLAYS = ['water', 'depth', 'speed', 'cutfill', 'soil', 'suits', 
 // streams by their flow, STREAM_PX[0] to [1] px wide. All chosen.
 const TIME_RAMP_S = [600, 604800];                       // s: 10 minutes to a week
 const TIME_MARKS_S = [3600, 6 * 3600, 86400];            // s: 1 hour, 6 hours, 1 day
+// The map looks (decision 125, a study behind ?look=, off by default). 0 the editor's own look;
+// 1 Venice (Brad's archipelago maps: grey ground by height, one accent, cyan, for water only); 2
+// cyanotype (the flume's films: near black, the water as blue light); 3 the cyanotype on Prussian
+// blue. Colours 0-255 as authored (the canvas draws without sRGB conversion).
+export const MAP_LOOKS = ['', 'venice', 'cyanotype', 'prussian'];
+const MAP_LOOK = uniform(0);
+const LOOK_HEIGHTS = uniform(new Vector2(0, 1000));   // m, the landscape's lowest and highest ground, for the grey ramp
+const VENICE_GREYS = [[0, [42, 47, 51]], [0.18, [59, 65, 70]], [0.45, [78, 85, 91]], [0.72, [128, 135, 141]], [1, [240, 240, 237]]];   // (share of the height range, colour); Brad's palette, stops chosen
+const VENICE_WATER = [64, 170, 190], VENICE_ACCENT = [95, 208, 224];   // Brad's palette
+const VENICE_FOREST_DARKEN = 0.22;     // forest drawn this much darker than open ground, mottled; chosen
+const CYAN_GROUND = [[7, 9, 13], [0, 40, 70]];   // the cyanotype's ground: near black (the flume's), Prussian blue (the variant); chosen from the reference
+const CYAN_RELIEF = [60, 110, 140];    // the light on the ground's sunlit slopes in the cyanotype, faint; chosen (the flume's steel blue)
+const CYAN_WATER = [[60, 110, 140], [175, 215, 238]];   // the water as light: still and shallow, fast or deep; chosen from the reference
+const LOOK_BACKGROUND = { venice: 0x2a2f33, cyanotype: 0x07090d, prussian: 0x002846 };
+const LOOK_TIME_MARKS_S = [3600, 6 * 3600, 86400, 3 * 86400];   // s: the time-to-the-edge lines in the looks (1 h, 6 h, 1 day, 3 days)
+const rgb = (c) => [c[0] / 255, c[1] / 255, c[2] / 255];
 const NO_WAY_OUT = [0.62, 0.60, 0.58];                   // where the water never reaches the edge
 const ORDER_COLOURS = [[0.62, 0.80, 0.92], [0.40, 0.66, 0.88], [0.20, 0.50, 0.80], [0.10, 0.36, 0.70], [0.06, 0.24, 0.56], [0.04, 0.14, 0.42], [0.02, 0.06, 0.28]];   // order 1 to 7 and over
 const STREAM_LOW = [0.36, 0.62, 0.86], STREAM_HIGH = [0.04, 0.20, 0.52];   // a small stream, the largest flow
@@ -118,7 +134,7 @@ const SPRING_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(
 // which is lost at 4K): three.js's wide line, a quad a segment set out across the line on screen.
 const LEAF_LINE_PX = 3;                  // px; chosen
 const LEAF_COLOUR = 0xffd166;
-const LEAF_RIBBON = { head: uniform(0), res: uniform(new Vector2(1600, 900)), scale: uniform(1) };   // the leaf's distance along its path (m); the drawing's size (px); its pixel scale
+const LEAF_RIBBON = { head: uniform(0), res: uniform(new Vector2(1600, 900)), scale: uniform(1), colour: uniform(new Vector3()) };   // the leaf's distance along its path (m); the drawing's size (px); its pixel scale
 // A ribbon through a path's segments (wideLine's geometry, with each end's distance along the path):
 // half its width at each end the larger of the world width (projected) and the pixel floor; behind
 // the leaf it narrows and fades over LEAF_TRAIL_FADE_M to its tail; ahead of the leaf nothing.
@@ -140,11 +156,11 @@ function ribbonMaterial(ghost) {
   const off = side.mul(P.x).add(dir.mul(cap)).mul(half).mul(vec2(float(1).div(aspect), 1));
   m.vertexNode = vec4(c.xy.add(off.mul(c.w)), c.z, c.w);
   const vAlong = varying(along, 'vLeafAlong'), vT = varying(t, 'vLeafT');
-  const colour = displayColour(LEAF_COLOUR);
-  m.colorNode = vec3(colour.r, colour.g, colour.b);
+  m.colorNode = LEAF_RIBBON.colour;
   m.opacityNode = ghost ? float(LEAF_GHOST_OPACITY) : select(vAlong.greaterThan(R.head), float(0), mix(float(1), float(LEAF_TRAIL_TAIL[1]), vT));
   return m;
 }
+{ const c = displayColour(LEAF_COLOUR); LEAF_RIBBON.colour.value.set(c.r, c.g, c.b); }
 const LEAF_MATERIAL = ribbonMaterial(false);
 const LEAF_GHOST_MATERIAL = ribbonMaterial(true);
 const SEG_POSITION = [-1, 2, 0, 1, 2, 0, -1, 1, 0, 1, 1, 0, -1, 0, 0, 1, 0, 0, -1, -1, 0, 1, -1, 0];   // as three.js's LineSegmentsGeometry
@@ -308,7 +324,15 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     lookCol = lookCol.add(vec3(1.0, 0.95, 0.85).mul(glint));
     const tDepth = log2(max(dShow, 1e-6)).div(Math.log2(10)).sub(DEPTH_RAMP_LOG10[0]).div(DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0]);
     const tSpeed = speedShow.div(SPEED_RAMP_MAX_M_PER_S);
-    const col = select(overlay.equal(0), lookCol, select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    // The map looks: Venice's one cyan, a little deeper where the water is; the cyanotype's water
+    // as light, brighter where it is fast or deep, its streaks and foam white.
+    const veniceCol = mix(v3(rgb(VENICE_WATER)), v3(rgb(VENICE_WATER)).mul(0.78), smoothstep(0, WATER_DEEP_AT_M, dShow));
+    const cyanCol = mix(v3(rgb(CYAN_WATER[0])), v3(rgb(CYAN_WATER[1])), clamp(smoothstep(0, WATER_DEEP_AT_M, dShow).mul(0.5).add(smoothstep(0.1, FOAM_SPEED[1], speedShow).mul(0.6)), 0, 1))
+      .add(vec3(0.9, 0.95, 1).mul(max(foam.mul(0.5), streak.mul(0.45))));
+    // On Prussian blue the water is the print's white (a cyanotype's light parts), shaded a little.
+    const prussianCol = mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7);
+    const inLook = select(MAP_LOOK.equal(1), veniceCol, select(MAP_LOOK.equal(3), prussianCol, cyanCol));
+    const col = select(overlay.equal(0), select(MAP_LOOK.greaterThan(0.5), inLook, lookCol), select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
     const feather = select(inStrip, float(1), smoothstep(0, FLOOD_FEATHER, vWet));
     const alpha = select(overlay.equal(0), select(inStrip, float(WATER_STREAM_ALPHA), smoothstep(WATER_EDGE_M[0], WATER_EDGE_M[1], dShow).mul(0.88)), float(0.9)).mul(feather);
     return vec4(col, throughCanopy ? alpha.mul(CANOPY_STRIP_ALPHA) : alpha);
@@ -347,6 +371,8 @@ export class TerrainView {
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.streamsShown = uniform(0); // 1 on the map with streams on: streams drawn by their flow (stage 4 part 2)
+    this.lookHaze = uniform(new Vector3(...HAZE_COLOUR));   // the haze's colour in a map look (its background)
+    this.mapLook = '';
     this.streamsOn = false;
     this.reading = null;
     this.mode = 'orbit';
@@ -388,6 +414,22 @@ export class TerrainView {
 
   // Colouring: the water as it looks ('water'), by 'depth' or 'speed'; or the ground by
   // 'cutfill' (erosion and deposition) or 'soil' thickness, with the water hidden.
+  // A map look (decision 125): '' the editor's own, or one of MAP_LOOKS. lowHigh: the ground's
+  // lowest and highest heights (m), for Venice's greys. The drawn trees and grass are left out in
+  // the looks (forest is a texture on the ground).
+  setMapLook(name, lowHigh) {
+    const k = MAP_LOOKS.indexOf(name ?? '');
+    if (k < 0) throw new Error(`TerrainView: unknown map look "${name}"`);
+    this.mapLook = name ?? '';
+    MAP_LOOK.value = k;
+    if (lowHigh) LOOK_HEIGHTS.value.set(lowHigh[0], lowHigh[1]);
+    const bg = k ? LOOK_BACKGROUND[name] : BACKGROUND;
+    this.scene.background = displayColour(bg);
+    const c = displayColour(bg); this.lookHaze.value.set(c.r, c.g, c.b);
+    const leaf = k === 1 ? displayColour((VENICE_ACCENT[0] << 16) | (VENICE_ACCENT[1] << 8) | VENICE_ACCENT[2]) : k ? displayColour(0xffffff) : displayColour(LEAF_COLOUR);
+    LEAF_RIBBON.colour.value.set(leaf.r, leaf.g, leaf.b);
+    LEAF_MARKER_MATERIAL.color.copy(leaf);
+  }
   setOverlay(name) {
     const k = OVERLAYS.indexOf(name);
     if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
@@ -697,10 +739,32 @@ export class TerrainView {
       const indexLine = float(1).sub(smoothstep(0.8, 1.3, dIndex)).mul(0.85);  // about 1.6 px
       const ink = vec3(0.36, 0.25, 0.16);
       lit.assign(mix(lit, ink, max(minorLine, indexLine).mul(select(this.contours.greaterThan(0), float(1), float(0)))));
+      // The map looks (decision 125): the ground in greys by height (Venice) or near black lit faintly
+      // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
+      // to the edge, its lines alone at LOOK_TIME_MARKS_S in the accent (labelled by view/annotations.js).
+      If(MAP_LOOK.greaterThan(0.5), () => {
+        const th = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
+        let grey = v3(rgb(VENICE_GREYS[0][1]));
+        for (let q = 1; q < VENICE_GREYS.length; q++) grey = mix(grey, v3(rgb(VENICE_GREYS[q][1])), smoothstep(VENICE_GREYS[q - 1][0], VENICE_GREYS[q][0], th));
+        const forestShare = select(this.plantsOn.greaterThan(0.5), treeCover, smoothstep(MEADOW_SLOPE[0], MEADOW_SLOPE[1], vSlope));
+        const shade = mix(float(1), light.x, 0.75);
+        const venice = grey.mul(shade).mul(float(1).sub(forestShare.mul(VENICE_FOREST_DARKEN).mul(m.mul(0.6).add(1))));
+        const base = select(MAP_LOOK.equal(3), v3(rgb(CYAN_GROUND[1])), v3(rgb(CYAN_GROUND[0])));
+        const relief = v3(rgb(CYAN_RELIEF)).mul(pow(max(light.x.sub(0.35), 0), 1.5)).mul(0.55).mul(float(1).sub(forestShare.mul(0.35).mul(m.add(1))));
+        const cyan = base.add(relief);
+        const lk = select(MAP_LOOK.equal(1), venice, cyan).toVar();
+        // Time to the edge: lines only.
+        const tE = ov.x, ltE = log2(max(tE, 1)).mul(Math.log10(2)), fwE = max(fwidth(ltE), 1e-6);
+        let mk = float(0);
+        for (const t of LOOK_TIME_MARKS_S) mk = max(mk, float(1).sub(smoothstep(0.6, 1.4, abs(ltE.sub(Math.log10(t))).div(fwE))));
+        const accent = select(MAP_LOOK.equal(1), v3(rgb(VENICE_ACCENT)), v3(rgb(CYAN_WATER[1])));
+        lk.assign(mix(lk, accent, mk.mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
+        lit.assign(lk);
+      });
       // Aerial haze with distance in the 3D view.
       const dist = vDrawn.sub(cameraPosition).length();
       const haze = float(1).sub(exp(max(dist.sub(this.hazeStart), 0).div(this.hazeDistance.negate()))).mul(HAZE_MAX).mul(this.hazeOn);
-      lit.assign(mix(lit, vec3(HAZE_COLOUR[0], HAZE_COLOUR[1], HAZE_COLOUR[2]), haze));
+      lit.assign(mix(lit, select(MAP_LOOK.greaterThan(0.5), this.lookHaze, vec3(HAZE_COLOUR[0], HAZE_COLOUR[1], HAZE_COLOUR[2])), haze));
       // Brush cursor: a thin ring at the radius and a faint tint inside.
       const d = vWorld.xz.sub(pick.xz).length();
       const r = this.brushRadius;
@@ -909,13 +973,13 @@ export class TerrainView {
       this.beaver.updateOverlay(this.overlay.value === 11 ? 'ponds' : 'sites', dilate);
     }
     if (this.plants) {
-      const show = this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
+      const show = this.mode === 'orbit' && !this.mapLook && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false
         && this.plants.inReach(this.orbitControls.target, this.orbitCamera.position);
       this.plants.group.visible = show;
       this.treesShown.value = show ? 1 : 0;
       if (show) this.plants.update(this.orbitControls.target, this.orbitCamera.position);
       // Grass and reeds with the trees, and only with the camera near the ground (decision 71).
-      const grass = this.grass && this.mode === 'orbit' && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false && this.grass.inReach(this.orbitControls.target, this.orbitCamera.position);
+      const grass = this.grass && this.mode === 'orbit' && !this.mapLook && this.plantsOn.value > 0.5 && this.overlay.value <= 2 && this.plantsDrawn !== false && this.grass.inReach(this.orbitControls.target, this.orbitCamera.position);
       if (this.grass) { this.grass.mesh.visible = !!grass; if (grass) this.grass.update(this.orbitCamera.position); }
     }
   }
