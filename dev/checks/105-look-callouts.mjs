@@ -1,10 +1,11 @@
 // The map looks' live parts (decision 125, part 2), on Doyles River:
 // - the flow callout lands on the main stem (the cell it reads drains at least FLOW_AREA_SHARE of
-//   the NHD line's area there) and says its flow against normal, in the card's own words;
+//   the NHD line's area there, and its card names the main stem, not a tributary) and says its flow
+//   against normal, in the card's own words;
 // - the leaf's callout follows the leaf: half way along, its distance is half the path's and its
 //   time between the start's and the end's; at the end, the trip's time and distance;
 // - the annotations drawn in a still carry both callouts, the date (the page's clock) and, on the
-//   time to the edge, labels on its lines;
+//   time to the edge on the map, its lines traced (at least 4) and labelled;
 // - in a storm, the looks' water moves: Venice's and the Prussian print's streaks change at least
 //   STREAK_SHARE of the water's pixels between two times of the shimmer's clock 20 s apart (a
 //   streak at 0.5 m/s moves 10 m, a pixel of the map at this size);
@@ -115,6 +116,7 @@ export async function run(page) {
   const f = r.flow;
   if (!f.text) problems.push(`no flow callout on ${f.name} (card: ${JSON.stringify(f.card)})`);
   else if (!/m³\/s, |dry now/.test(f.text)) problems.push(`the flow callout says "${f.text}"`);
+  if (f.card && f.card[0] !== f.name) problems.push(`the flow callout reads "${f.card[0]}", not ${f.name}'s main stem`);
   if (!(f.areaKm2 >= FLOW_AREA_SHARE * f.nhdKm2)) problems.push(`the flow callout reads a cell draining ${f.areaKm2?.toFixed(2)} km², the main stem there ${f.nhdKm2.toFixed(1)} km²`);
   const l = r.leaf;
   if (!l.half || !l.end) problems.push('the leaf has no head');
@@ -128,6 +130,7 @@ export async function run(page) {
   if (!(d?.callouts === 2)) problems.push(`${d?.callouts} callouts drawn in 3D (the flow and the leaf wanted)`);
   if (!(d?.clock && d.clock === r.orbit.clockWanted.toUpperCase())) problems.push(`the clock says "${d?.clock}", the page's "${r.orbit.clockWanted}"`);
   if (!(r.plan.drawn?.contourLabels >= 2)) problems.push(`${r.plan.drawn?.contourLabels ?? 0} labels on the time-to-the-edge lines`);
+  if (!(r.plan.drawn?.contourLines >= 4)) problems.push(`${r.plan.drawn?.contourLines ?? 0} time-to-the-edge lines traced on the map`);
   if (r.overlay.hidden || !(r.overlay.inked > 0.002 * r.overlay.of)) problems.push(`the page's overlay canvas drew ${r.overlay.inked} px (hidden: ${r.overlay.hidden})`);
   for (const look of ['venice', 'prussian']) {
     const s = r[`streaks-${look}`];
@@ -140,7 +143,7 @@ export async function run(page) {
     flow: `${f.name}: "${f.text}" (the cell drains ${f.areaKm2.toFixed(1)} km², NHD ${f.nhdKm2.toFixed(1)} km²)`,
     leaf: `half way ${l.half.metres.toFixed(0)} m in ${l.half.seconds.toFixed(0)} s; end ${l.end.metres.toFixed(0)} m in ${l.end.seconds.toFixed(0)} s (trip ${l.trip.metres.toFixed(0)} m, ${l.trip.seconds.toFixed(0)} s, ${l.trip.end})`,
     orbit: `${d.callouts} callouts, ${d.streams} stream names, ${d.labels} labels (${d.dropped} left out), clock "${d.clock}"`,
-    plan: `${r.plan.drawn.contourLabels} time labels, ${r.plan.drawn.streams} stream names, ${r.plan.drawn.labels} labels`,
+    plan: `${r.plan.drawn.contourLines} time lines traced, ${r.plan.drawn.contourLabels} labelled, ${r.plan.drawn.streams} stream names, ${r.plan.drawn.labels} labels`,
     overlay: `${r.overlay.inked} px inked in the page's overlay, ${r.overlay.ms?.toFixed(2)} ms to draw`,
     streaks: ['venice', 'prussian'].map((k) => `${k} ${r[`streaks-${k}`].moved} of ${r[`streaks-${k}`].water} water px moved`).join(', '),
   };

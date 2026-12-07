@@ -20,7 +20,7 @@ import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS, LOOK_TIME_MARKS_S } from './view/terrainView.js';
-import { inkLines, streamPaths, drawAnnotations, contourLabels, ANNOTATION_STYLES } from './view/annotations.js';
+import { inkLines, streamPaths, drawAnnotations, contourPolylines, ANNOTATION_STYLES } from './view/annotations.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -114,13 +114,13 @@ const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
 // and the furniture. Prose-linted by Claude (hub) before the study's stills.
 const LOOK_FLOW = (q, against) => `${q} m³/s, ${against}`;            // the main stem's flow, live
 const LOOK_FLOW_DRY = 'dry now';
-const LOOK_LEAF = (t, d) => `the leaf: ${t}, ${d}`;                   // the leaf's time and distance so far, live
+const LOOK_LEAF = (t, d) => `the leaf, ${t} and ${d} so far`;          // the leaf's time and distance so far, live
 const LOOK_OUTLET = 'outlet';
 const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
-const FLOW_SNAP_CELLS = 3;               // cells searched round a flow callout's point for the one draining the most; chosen
-const LOOK_CREDIT = 'Names: GNIS and NHDPlus HR (USGS). Ground: 3DEP (USGS).';
+const FLOW_SNAP_CELLS = 5;               // cells searched round a flow callout's point for the one draining the most, so it lands on the main stem; chosen (Claude (hub) 2026-12-07)
+const LOOK_CREDIT = 'Names from GNIS and NHDPlus HR, ground from 3DEP (USGS)';
 // Reading the watershed on the map (stage 4 part 2): the time to the edge and the stream order are
 // worked out off the page's thread (model/readingWorker.js) over one readback. The time to the edge
 // when its overlay is chosen and then every READING_REFRESH_MS while the water runs; the stream
@@ -387,16 +387,29 @@ async function start() {
     state.flowCallout = null;
     drawFurniture();
   }
-  // The live callout of a stream's flow (the looks): the stream card's reading at the cell draining
-  // the most within FLOW_SNAP_CELLS of (x, z), so it lands on the channel; null takes it away.
-  async function setFlowCallout(xz) {
+  // The live callout of a stream's flow (the looks): the stream card's reading on the named stream
+  // (the model's channel named from NHD, decision 111) at its cell nearest (x, z) within
+  // FLOW_SNAP_CELLS, so it lands on the main stem and not a side channel; with no name, or none
+  // there, the cell draining the most within FLOW_SNAP_CELLS. null takes it away.
+  async function setFlowCallout(xz, name = state.streamNames?.[0]?.text ?? null) {
     if (!xz) { state.flowCallout = null; return null; }
-    const N = terrain.size, dx = terrain.cellSize, qa = await guarded('flow', longTerm.readDischarge());
-    const i0 = Math.floor(xz[0] / dx), j0 = Math.floor(xz[1] / dx);
+    const N = terrain.size, dx = terrain.cellSize;
+    const i0 = Math.floor(xz[0] / dx), j0 = Math.floor(xz[1] / dx), R = FLOW_SNAP_CELLS;
+    const id = name && state.names?.grid.length === N * N ? state.names.table.indexOf(name) + 1 : 0;
     let best = -1, bq = -Infinity;
-    for (let j = j0 - FLOW_SNAP_CELLS; j <= j0 + FLOW_SNAP_CELLS; j++) for (let i = i0 - FLOW_SNAP_CELLS; i <= i0 + FLOW_SNAP_CELLS; i++) {
-      if (i < 0 || j < 0 || i >= N || j >= N) continue;
-      if (qa[j * N + i] > bq) { bq = qa[j * N + i]; best = j * N + i; }
+    if (id > 0) {
+      for (let j = j0 - R; j <= j0 + R; j++) for (let i = i0 - R; i <= i0 + R; i++) {
+        if (i < 0 || j < 0 || i >= N || j >= N || state.names.grid[j * N + i] !== id) continue;
+        const d = -((i - i0) ** 2 + (j - j0) ** 2);
+        if (d > bq) { bq = d; best = j * N + i; }
+      }
+    }
+    if (best < 0) {
+      const qa = await guarded('flow', longTerm.readDischarge());
+      for (let j = j0 - R; j <= j0 + R; j++) for (let i = i0 - R; i <= i0 + R; i++) {
+        if (i < 0 || j < 0 || i >= N || j >= N) continue;
+        if (qa[j * N + i] > bq) { bq = qa[j * N + i]; best = j * N + i; }
+      }
     }
     if (best < 0) return null;
     const x = (best % N + 0.5) * dx, z = (Math.floor(best / N) + 0.5) * dx, c = await cardAt(x, z);
@@ -435,8 +448,18 @@ async function start() {
     let contours = [];
     const R = state.reading;
     if (view.overlayName === 'edgetime' && R.time && R.timeN === terrain.size) {
-      R.contourLabels ??= contourLabels(R.time, terrain.size, terrain.cellSize, LOOK_TIME_MARKS_S, LOOK_TIME_WORDS, { ground: state.lookGround });
-      contours = R.contourLabels.map((c) => ({ lines: [], label: c.text, labelAt: c.at }));
+      // The lines traced once per working-out (view/annotations.js contourPolylines); drawn here on the
+      // map (in 3D the ground draws them, view/terrainView.js), labelled at the middle of the
+      // longest of each and of the next longest where that is well away.
+      const N = terrain.size, dx = terrain.cellSize, far = (N * dx / 8) ** 2;
+      R.contourLines ??= LOOK_TIME_MARKS_S.map((m) => contourPolylines(R.time, N, dx, state.lookGround, m));
+      const colour = ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine;
+      R.contourLines.forEach((lines, m) => {
+        const mid = (l) => l[Math.floor(l.length / 2)], first = lines[0] ? mid(lines[0]) : null;
+        contours.push({ lines: plan ? lines : [], colour, width: 1.4, label: LOOK_TIME_WORDS[m], labelAt: first });
+        const second = lines.slice(1).map(mid).find((p) => first && (p[0] - first[0]) ** 2 + (p[2] - first[2]) ** 2 > far);
+        if (second) contours.push({ lines: [], colour, label: LOOK_TIME_WORDS[m], labelAt: second });
+      });
     }
     // North on the screen: the map's north is up; in 3D, the screen direction of a step north from the target.
     let north = 0;
@@ -847,7 +870,7 @@ async function start() {
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
-    if (times) { R.time = out.time; R.timeN = N; R.contourLabels = null; }   // for the looks' labels on the time-to-the-edge lines
+    if (times) { R.time = out.time; R.timeN = N; R.contourLines = null; }   // for the looks' labels on the time-to-the-edge lines
     await nextFrame();   // the upload's frame, then the readout's sums
     const maxOrder = out.order.reduce((a, b) => Math.max(a, b), 0);
     if (!times) return { ms: out.ms, maxOrder };

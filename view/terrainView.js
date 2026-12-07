@@ -418,6 +418,7 @@ export class TerrainView {
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.streamsShown = uniform(0); // 1 on the map with streams on: streams drawn by their flow (stage 4 part 2)
+    this.lookTimeLines = uniform(1);   // the looks' time-to-the-edge lines drawn by the ground (3D); 0 on the map, where the annotations draw them
     this.lookHaze = uniform(new Vector3(...HAZE_COLOUR));   // the haze's colour in a map look (its background)
     this.mapLook = '';
     this.streamsOn = false;
@@ -855,9 +856,10 @@ export class TerrainView {
         const tE = ov.x, ltE = log2(max(tE, 1)).mul(Math.log10(2)), fwE = max(fwidth(ltE), 1e-6);
         let mk = float(0);
         for (const t of LOOK_TIME_MARKS_S) mk = max(mk, float(1).sub(smoothstep(0.6, 1.4, abs(ltE.sub(Math.log10(t))).div(fwE))));
-        // Not in the water's colour (it keeps the one accent): white in Venice, the cyanotypes' magenta construction lines.
+        // Not in the water's colour (it keeps the one accent): white in Venice, the cyanotypes' magenta
+        // construction lines. In 3D only: on the map view/annotations.js draws them as smoothed lines.
         const accent = select(MAP_LOOK.equal(1), v3(rgb(LOOK_TIME_LINE[0])), v3(rgb(LOOK_TIME_LINE[1])));
-        lk.assign(mix(lk, accent, mk.mul(0.85).mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
+        lk.assign(mix(lk, accent, mk.mul(0.85).mul(this.lookTimeLines).mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
         lit.assign(lk);
       });
       // Aerial haze with distance in the 3D view.
@@ -1049,6 +1051,7 @@ export class TerrainView {
   }
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
   _preparePlants() {
+    this.lookTimeLines.value = this.mode === 'plan' ? 0 : 1;
     if (this.orbitCamera) {
       const d = this.orbitCamera.position.distanceTo(this.orbitControls.target);
       this.hazeStart.value = d + Math.min(HAZE_BEYOND_TARGET_M, HAZE_BEYOND_SHARE * d);

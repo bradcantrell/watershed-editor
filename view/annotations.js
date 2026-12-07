@@ -11,7 +11,7 @@
 //           water's colour), on the stretch that bends least and lies nearest level;
 //   markers: dots at named points;
 //   contours: polylines with a label at their middle, or labels alone on lines the view draws
-//           (the time to the edge, W2: contourLabels);
+//           (the time to the edge, W2: contourPolylines);
 //   the clock: the date, top right;
 // and the furniture in screen space: a legend, a scale bar, a north arrow and a credit line.
 // Labels that would overlap a label already placed try other places round their anchor, then are
@@ -183,6 +183,7 @@ export function drawAnnotations(g, W, H, opts) {
   for (const c of opts.contours ?? []) {
     g.strokeStyle = c.colour ?? st.accent; g.lineWidth = (c.width ?? 1.2) * k; g.setLineDash(c.dash ? c.dash.map((d) => d * k) : []);
     for (const line of c.lines) {
+      drawn.contourLines = (drawn.contourLines ?? 0) + 1;
       g.beginPath(); let on = false;
       for (const p of line) { const q = project(p); if (!q) { on = false; continue; } if (on) g.lineTo(q[0], q[1]); else { g.moveTo(q[0], q[1]); on = true; } }
       g.stroke();
@@ -381,37 +382,60 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
   return out;
 }
 
-// Places for the labels of lines drawn at marks of a field (the time to the edge, s; NaN or
-// Infinity where water has no way out): for each mark, up to perMark cells on its line (a cell at
-// or under the mark with a neighbour over it), spread apart (each the farthest from those already
-// chosen, the first the nearest the middle), kept edge cells in from the map's edge.
-export function contourLabels(field, N, dx, marks, words, { ground = null, perMark = 2, edge = 8 } = {}) {
-  const out = [];
-  for (let m = 0; m < marks.length; m++) {
-    const v = marks[m], cells = [];
-    for (let j = edge; j < N - edge; j++) for (let i = edge; i < N - edge; i++) {
-      const k = j * N + i, a = field[k];
-      if (!(a <= v)) continue;
-      const b = [field[k + 1], field[k - 1], field[k + N], field[k - N]];
-      if (b.some((x) => Number.isFinite(x) && x > v)) cells.push(k);
+// The lines of a field at a mark (the time to the edge, s; NaN, Infinity or 0 where it has none):
+// traced cell centre to cell centre by marching squares on log10 of the field (so a line sits
+// where the field crosses its mark, within a cell, the field itself not blurred), joined into
+// polylines, those shorter than minPoints left out (the field's specks), then smoothed by Chaikin's
+// corner cutting (passes, as the inked streams) and set on the ground (a cell's height).
+// Returns [[[x, y, z], ...], ...], longest first.
+export function contourPolylines(field, N, dx, ground, mark, { minPoints = 24, passes = 2 } = {}) {
+  const lv = Math.log10(mark), val = (k) => { const t = field[k]; return Number.isFinite(t) && t > 0 ? Math.log10(t) : NaN; };
+  const hId = (i, j) => 2 * (j * N + i), vId = (i, j) => 2 * (j * N + i) + 1;
+  const pt = new Map(), segs = [];
+  const at = (id, x0, z0, x1, z1, a, b) => { if (!pt.has(id)) { const t = (lv - a) / (b - a); pt.set(id, [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]); } return id; };
+  for (let j = 0; j + 1 < N; j++) for (let i = 0; i + 1 < N; i++) {
+    const a = val(j * N + i), b = val(j * N + i + 1), c = val((j + 1) * N + i + 1), d = val((j + 1) * N + i);
+    if (Number.isNaN(a + b + c + d)) continue;
+    const ia = a >= lv, ib = b >= lv, ic = c >= lv, id = d >= lv;
+    if (ia === ib && ib === ic && ic === id) continue;
+    const X = (q) => (q + 0.5) * dx, e = [];
+    if (ia !== ib) e[0] = at(hId(i, j), X(i), X(j), X(i + 1), X(j), a, b);
+    if (ib !== ic) e[1] = at(vId(i + 1, j), X(i + 1), X(j), X(i + 1), X(j + 1), b, c);
+    if (id !== ic) e[2] = at(hId(i, j + 1), X(i), X(j + 1), X(i + 1), X(j + 1), d, c);
+    if (ia !== id) e[3] = at(vId(i, j), X(i), X(j), X(i), X(j + 1), a, d);
+    const got = [0, 1, 2, 3].filter((q) => e[q] !== undefined);
+    if (got.length === 2) segs.push([e[got[0]], e[got[1]]]);
+    else if (got.length === 4) {   // a saddle: the centre decides which corners join
+      if (((a + b + c + d) / 4 >= lv) === ia) { segs.push([e[0], e[1]], [e[2], e[3]]); } else { segs.push([e[0], e[3]], [e[1], e[2]]); }
     }
-    if (!cells.length) continue;
-    const chosen = [];
-    const xy = (k) => [k % N, Math.floor(k / N)];
-    let first = cells[0], fd = Infinity;
-    for (const k of cells) { const [i, j] = xy(k), d = (i - N / 2) ** 2 + (j - N / 2) ** 2; if (d < fd) { fd = d; first = k; } }
-    chosen.push(first);
-    while (chosen.length < perMark) {
-      let best = -1, bd = -1;
-      for (let q = 0; q < cells.length; q += 3) {
-        const [i, j] = xy(cells[q]); let d = Infinity;
-        for (const c of chosen) { const [ci, cj] = xy(c); d = Math.min(d, (i - ci) ** 2 + (j - cj) ** 2); }
-        if (d > bd) { bd = d; best = cells[q]; }
-      }
-      if (best < 0 || bd < (N / 8) ** 2) break;
-      chosen.push(best);
-    }
-    for (const k of chosen) { const [i, j] = xy(k); out.push({ text: words[m], mark: v, at: [(i + 0.5) * dx, ground ? ground[k] : 0, (j + 0.5) * dx] }); }
   }
-  return out;
+  const by = new Map();
+  segs.forEach((s, n) => { for (const id of s) { const l = by.get(id); if (l) l.push(n); else by.set(id, [n]); } });
+  const used = new Uint8Array(segs.length), lines = [];
+  const walk = (n, from) => {
+    const ids = [from];
+    let cur = n, id = from;
+    while (cur !== undefined && !used[cur]) {
+      used[cur] = 1;
+      const s = segs[cur], next = s[0] === id ? s[1] : s[0];
+      ids.push(next); id = next;
+      cur = (by.get(id) ?? []).find((m) => !used[m]);
+    }
+    return ids;
+  };
+  // Open lines from their ends first, then the closed ones.
+  for (const [id, l] of by) if (l.length === 1 && !used[l[0]]) lines.push(walk(l[0], id));
+  segs.forEach((s, n) => { if (!used[n]) lines.push(walk(n, s[0])); });
+  const out = [];
+  for (const ids of lines) {
+    if (ids.length < minPoints) continue;
+    let p = ids.map((id) => pt.get(id));
+    for (let q = 0; q < passes; q++) {
+      const r = [p[0]];
+      for (let m = 0; m + 1 < p.length; m++) { const a = p[m], b = p[m + 1]; r.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]); }
+      r.push(p[p.length - 1]); p = r;
+    }
+    out.push(p.map(([x, z]) => { const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx))); return [x, ground ? ground[j * N + i] : 0, z]; }));
+  }
+  return out.sort((u, v) => v.length - u.length);
 }
