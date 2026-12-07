@@ -26,7 +26,6 @@ const ONLY = opt('only', null)?.split(',') ?? null;
 
 // Places as fractions of Doyles' square (x east, y south), from its NHD lines: the main stem runs
 // from (0.43, 0) to the outlet at (0.72, 1).
-const MAIN_STEM_MID = [0.62, 0.605];      // the main stem, 60 % of the way down
 const LEAF_FROM = [0.70, 0.575];          // the hillside east of it, about 800 m away
 const FLOOD_AT = [0.65, 0.78];            // the main stem's floodplain, 80 % of the way down
 
@@ -34,9 +33,9 @@ const base = { landscape: 'doyles', power: 'full', grid: 1024, size: [W, H], fps
 const VIEWS = {
   w1: {
     frames: 50, last: 49,
-    events: [{ frame: 0, leaf: LEAF_FROM, frames: 70 }],
-    camera: [{ frame: 0, target: [0.672, 0.585], azimuth: 80, elevation: 30, distanceKm: 1.2, fov: 40 }],   // from the stream's side, looking east up the hillside
-    annotations: { flowAt: MAIN_STEM_MID, clock: true },
+    events: [{ frame: 0, leaf: LEAF_FROM, frames: 400 }],   // the still at 1/8 of its trip: still on the hillside (the trip runs 7 km to the map's edge)
+    camera: [{ frame: 0, target: [0.66, 0.585], azimuth: 80, elevation: 35, distanceKm: 1.2, fov: 40 }],   // from the stream's side, looking east up the hillside
+    annotations: { flowAt: [0.635, 0.59], clock: true },   // the main stem below the hillside, in the frame
   },
   w5: {
     frames: 1, last: 0,

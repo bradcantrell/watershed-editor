@@ -181,21 +181,26 @@ export function drawAnnotations(g, W, H, opts) {
   }
   // Contours first, under the labels: lines with their label at the longest straight run.
   for (const c of opts.contours ?? []) {
-    g.strokeStyle = c.colour ?? st.accent; g.lineWidth = (c.width ?? 1.2) * k; g.setLineDash(c.dash ? c.dash.map((d) => d * k) : []);
+    g.setLineDash(c.dash ? c.dash.map((d) => d * k) : []); g.lineJoin = 'round';
     for (const line of c.lines) {
       drawn.contourLines = (drawn.contourLines ?? 0) + 1;
       g.beginPath(); let on = false;
       for (const p of line) { const q = project(p); if (!q) { on = false; continue; } if (on) g.lineTo(q[0], q[1]); else { g.moveTo(q[0], q[1]); on = true; } }
-      g.stroke();
+      // A thin halo under the line, so it holds on the pale ridges as on the dark valleys.
+      g.strokeStyle = st.halo; g.lineWidth = ((c.width ?? 1.2) + 1.6) * k; g.stroke();
+      g.strokeStyle = c.colour ?? st.accent; g.lineWidth = (c.width ?? 1.2) * k; g.stroke();
     }
     g.setLineDash([]);
-    if (c.label && c.labelAt) {
-      const q = project(c.labelAt); if (!q) continue;
-      setType(g, st, 'contour', k);
+    // Its label at labelAt, or at the first of labelAlong (points along its lines, the likeliest
+    // first) where it fits inside the frame and hits nothing already placed.
+    const cands = c.label ? (c.labelAt ? [c.labelAt] : c.labelAlong ?? []) : [];
+    if (cands.length) setType(g, st, 'contour', k);
+    for (const at of cands) {
+      const q = project(at); if (!q) continue;
       const s = textOf(st, 'contour', c.label), w = g.measureText(s).width, h = st.tiers.contour.size * k;
       const box = { x0: q[0] - w / 2 - MARGIN_PX * k, x1: q[0] + w / 2 + MARGIN_PX * k, y0: q[1] - h, y1: q[1] + MARGIN_PX * k };
       const inside = box.x0 >= EDGE_PX * k && box.y0 >= EDGE_PX * k && box.x1 <= W - EDGE_PX * k && box.y1 <= H - EDGE_PX * k;
-      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.colour ?? st.contourLine); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; }
+      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.colour ?? st.contourLine); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; break; }
     }
   }
 

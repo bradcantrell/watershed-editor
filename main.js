@@ -388,12 +388,16 @@ async function start() {
     drawFurniture();
   }
   // The live callout of a stream's flow (the looks): the stream card's reading on the named stream
-  // (the model's channel named from NHD, decision 111) at its cell nearest (x, z) within
+  // (the main stem unless named), taken first to the nearest point of its inked line, then to the
+  // model's channel of that name (decision 111) at its cell nearest there within
   // FLOW_SNAP_CELLS, so it lands on the main stem and not a side channel; with no name, or none
   // there, the cell draining the most within FLOW_SNAP_CELLS. null takes it away.
   async function setFlowCallout(xz, name = state.streamNames?.[0]?.text ?? null) {
     if (!xz) { state.flowCallout = null; return null; }
     const N = terrain.size, dx = terrain.cellSize;
+    // First onto the named stream's inked line (its nearest point), then onto the model's channel.
+    const line = state.streamNames?.find((e) => e.text === name);
+    if (line) { let bd = Infinity, bp = xz; for (const p of line.path) { const d = (p[0] - xz[0]) ** 2 + (p[2] - xz[1]) ** 2; if (d < bd) { bd = d; bp = [p[0], p[2]]; } } xz = bp; }
     const i0 = Math.floor(xz[0] / dx), j0 = Math.floor(xz[1] / dx), R = FLOW_SNAP_CELLS;
     const id = name && state.names?.grid.length === N * N ? state.names.table.indexOf(name) + 1 : 0;
     let best = -1, bq = -Infinity;
@@ -449,16 +453,16 @@ async function start() {
     const R = state.reading;
     if (view.overlayName === 'edgetime' && R.time && R.timeN === terrain.size) {
       // The lines traced once per working-out (view/annotations.js contourPolylines); drawn here on the
-      // map (in 3D the ground draws them, view/terrainView.js), labelled at the middle of the
-      // longest of each and of the next longest where that is well away.
-      const N = terrain.size, dx = terrain.cellSize, far = (N * dx / 8) ** 2;
+      // map (in 3D the ground draws them, view/terrainView.js), each mark labelled once, on one of
+      // its longer lines where the label fits in the frame.
+      const N = terrain.size, dx = terrain.cellSize;
       R.contourLines ??= LOOK_TIME_MARKS_S.map((m) => contourPolylines(R.time, N, dx, state.lookGround, m));
       const colour = ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine;
       R.contourLines.forEach((lines, m) => {
-        const mid = (l) => l[Math.floor(l.length / 2)], first = lines[0] ? mid(lines[0]) : null;
-        contours.push({ lines: plan ? lines : [], colour, width: 1.4, label: LOOK_TIME_WORDS[m], labelAt: first });
-        const second = lines.slice(1).map(mid).find((p) => first && (p[0] - first[0]) ** 2 + (p[2] - first[2]) ** 2 > far);
-        if (second) contours.push({ lines: [], colour, label: LOOK_TIME_WORDS[m], labelAt: second });
+        // Places to try along the five longest lines: each one's middle first, then out from it.
+        const along = [];
+        for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) for (const l of lines.slice(0, 5)) along.push(l[Math.floor(f * (l.length - 1))]);
+        contours.push({ lines: plan ? lines : [], colour, width: 1.4, label: LOOK_TIME_WORDS[m], labelAlong: along });
       });
     }
     // North on the screen: the map's north is up; in 3D, the screen direction of a step north from the target.

@@ -85,7 +85,7 @@ def main(manifest_path):
                                                 "byLook": summary, "shots": costs}, indent=2))
     print(f"wrote {out / 'sheet.png'} ({sheet.width} x {sheet.height})")
     for look, s in summary.items():
-        print(f"  {look:10} look +{s['lookCostMs']} ms a frame (the editor's own {s['plainMs']} ms), annotations {s['annotateMs']} ms")
+        print(f"  {look:10} look {s['lookCostMs']:+.1f} ms a frame (the editor's own {s['plainMs']} ms), annotations {s['annotateMs']} ms")
 
 
 if __name__ == "__main__":
