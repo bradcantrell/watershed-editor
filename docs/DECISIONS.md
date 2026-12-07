@@ -2169,5 +2169,11 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
     - Prussian: the cyanotype on Prussian blue, the water the print's white.
     - In the looks the drawn trees and grass are left out, the background and haze take the look's colour, and the time to the edge shows its lines alone at 1 h, 6 h, 1 day and 3 days.
   - **Annotations** (`view/annotations.js`): a 2D canvas layer drawn over the view or onto a still at its own size. It holds labels in tiers with leader lines and notes, placed so they do not overlap or leave the frame; callouts that follow their anchor; contour lines with labels; a legend, a scale bar, a north arrow, a credit line; one style per look.
-- **Check 103:** each look in 3D and as a map, with stream and GNIS labels: Venice at least 80 % grey, the cyanotypes dark, Prussian bluer than black, labels placed, the look put back.
+- **Check 103:** each look in 3D and as a map, with stream and GNIS labels: Venice at least 80 % grey, the cyanotype dark, Prussian bluer than it, the NHD flowlines inked, labels placed, the look put back.
+- **Part 1b** (Claude (hub)'s review of check 103's pictures):
+  - the streams inked as continuous lines in the looks: the scene's NHD flowlines, each joined to the line it runs into and smoothed (Chaikin), drawn as ribbons draped on the ground, width by Strahler order in metres with a floor in pixels, in the look's water colour; the channel strips are left out in the looks, floods and ponds stay the live water. Generated landscapes have none (open item 40);
+  - Venice's value from the height and from the ground's height above its surroundings over 400 m (ridges off-white, valley floors charcoal), the hillshade at a third;
+  - the label tiers sized by the frame's height (major names 30 px a 1000), anchors kept off the frame's edge;
+  - the cyanotype's relief light brought up; the map fills the frame in the looks.
+  - **Found on the way:** the leaf's trail (decision 124, cfa0c06) drew nothing: its quads, set out in clip space, were culled where they faced away. Both ribbons are now drawn two-sided, and check 104 judges that the trail and the inked streams put pixels on the screen.
 - **Revisit:** all of it, when Brad picks from the study sheet.

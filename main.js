@@ -20,6 +20,7 @@ import { Reading } from './model/reading.js';
 import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from './interface/compact.js';
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS } from './view/terrainView.js';
+import { inkLines } from './view/annotations.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -339,13 +340,20 @@ async function start() {
   // (read back once each time).
   async function setMapLook(name) {
     state.mapLook = name ?? '';
-    let lowHigh = null;
+    let lowHigh = null, ink = null;
     if (state.mapLook && terrain) {
       const g = await terrain.readGround();
       let lo = Infinity, hi = -Infinity; for (const v of g) { if (v < lo) lo = v; if (v > hi) hi = v; }
       lowHigh = [lo, hi];
+      // A scene's NHD flowlines, inked (generated landscapes have none: open item).
+      const sc = state.scene, file = sc?.meta.nhdFlowlines?.file;
+      if (file) {
+        const fl = await (await fetch(new URL(file, new URL(sc.url, location.href)))).json();
+        ink = inkLines(fl, sc.meta.downsampled?.from ?? sc.meta.size, terrain.size, terrain.cellSize, g);
+      }
     }
     view.setMapLook(state.mapLook, lowHigh);
+    view.setInkedStreams(ink);
   }
 
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {
@@ -361,6 +369,7 @@ async function start() {
     // the seeds in GROWN_SEEDS (decision 60); loaded like a real scene.
     if (kind === 'grown') { if (!GROWN_SEEDS.includes(seed)) throw new Error(`no grown landscape for seed ${seed}`); scene = `scenes/grown-${seed}/scene.json`; }
     if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
+    state.scene = kind === 'scene' && loaded ? { url: scene, meta: loaded.meta } : null;   // for the map looks' inked streams (decision 125)
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
     if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater) {
       const brush = terrain?.brush;

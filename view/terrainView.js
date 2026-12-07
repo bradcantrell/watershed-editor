@@ -5,7 +5,7 @@
 import {
   Scene, Color, Mesh, BufferGeometry, BufferAttribute, MeshBasicNodeMaterial,
   PerspectiveCamera, OrthographicCamera, Vector2, Vector3, Raycaster, RenderTarget, MOUSE, TOUCH, Group, CylinderGeometry, SphereGeometry, LinearSRGBColorSpace,
-  InstancedBufferGeometry, InstancedInterleavedBuffer, InterleavedBufferAttribute, Float32BufferAttribute,
+  InstancedBufferGeometry, InstancedInterleavedBuffer, DoubleSide, InterleavedBufferAttribute, Float32BufferAttribute,
 } from 'three';
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
@@ -97,10 +97,16 @@ const TIME_MARKS_S = [3600, 6 * 3600, 86400];            // s: 1 hour, 6 hours, 
 export const MAP_LOOKS = ['', 'venice', 'cyanotype', 'prussian'];
 const MAP_LOOK = uniform(0);
 const LOOK_HEIGHTS = uniform(new Vector2(0, 1000));   // m, the landscape's lowest and highest ground, for the grey ramp
-const VENICE_GREYS = [[0, [42, 47, 51]], [0.18, [59, 65, 70]], [0.45, [78, 85, 91]], [0.72, [128, 135, 141]], [1, [240, 240, 237]]];   // (share of the height range, colour); Brad's palette, stops chosen
+const VENICE_GREYS = [[0.08, [42, 47, 51]], [0.3, [59, 65, 70]], [0.48, [78, 85, 91]], [0.64, [128, 135, 141]], [0.84, [240, 240, 237]]];   // (value, colour): Brad's palette, stops chosen (Claude (hub) 2026-12-06: ridges and high ground toward off-white, valley floors charcoal)
+const LOOK_RELIEF_M = 400;             // m, the radius over which a ridge or valley floor is judged; chosen (a hillside's length here)
+const LOOK_RELIEF_SPAN_M = 120;        // m above or below that mean that takes the value fully to off-white or charcoal; chosen
+const LOOK_VALUE_MIX = [0.45, 0.55];   // the value's shares from the height and from the ridge or valley; chosen
+const LOOK_HILLSHADE = 0.35;           // share of the hillshade in Venice's value (subtle); chosen
 const VENICE_WATER = [64, 170, 190], VENICE_ACCENT = [95, 208, 224];   // Brad's palette
 const VENICE_FOREST_DARKEN = 0.22;     // forest drawn this much darker than open ground, mottled; chosen
 const CYAN_GROUND = [[7, 9, 13], [0, 40, 70]];   // the cyanotype's ground: near black (the flume's), Prussian blue (the variant); chosen from the reference
+const CYAN_RELIEF_GAIN = 0.75;         // the relief light's strength (Claude (hub) 2026-12-06: the ridges vanished at 0.55); chosen
+const CYAN_RIDGE_LIGHT = 0.18;         // and a little more on ridges, so their lines read against the black; chosen
 const CYAN_RELIEF = [60, 110, 140];    // the light on the ground's sunlit slopes in the cyanotype, faint; chosen (the flume's steel blue)
 const CYAN_WATER = [[60, 110, 140], [175, 215, 238]];   // the water as light: still and shallow, fast or deep; chosen from the reference
 const LOOK_BACKGROUND = { venice: 0x2a2f33, cyanotype: 0x07090d, prussian: 0x002846 };
@@ -139,7 +145,8 @@ const LEAF_RIBBON = { head: uniform(0), res: uniform(new Vector2(1600, 900)), sc
 // half its width at each end the larger of the world width (projected) and the pixel floor; behind
 // the leaf it narrows and fades over LEAF_TRAIL_FADE_M to its tail; ahead of the leaf nothing.
 function ribbonMaterial(ghost) {
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  // Both sides: the quads are set out in clip space, so their winding turns with the line's direction.
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });
   const R = LEAF_RIBBON, P = attribute('position', 'vec3'), A = attribute('instanceAlong', 'vec2');
   const vp = cameraProjectionMatrix.mul(cameraViewMatrix);
   const cs = vp.mul(vec4(attribute('instanceStart', 'vec3'), 1)), ce = vp.mul(vec4(attribute('instanceEnd', 'vec3'), 1));
@@ -181,6 +188,33 @@ function wideLine(n, material) {
   g.setAttribute('instanceAlong', new InterleavedBufferAttribute(al, 2, 0));
   g.userData.along = al;
   const m = new Mesh(g, material); m.frustumCulled = false;
+  return m;
+}
+// The inked streams of the map looks (decision 125): ribbons through each line's segments, their
+// half width at each end the larger of their width in metres (projected) and a floor in pixels,
+// by Strahler order; draped on the ground (heights unexaggerated in the attribute, lifted INK_LIFT_M).
+const INK_WIDTH_M = [5, 7, 10, 14, 18, 22];       // m, drawn width by order 1-6+; chosen (wider than the channels, as a map's line is)
+const INK_MIN_PX = [1.6, 2.2, 3.0, 4.2, 5.6, 7.0]; // px per 1000 px of height, the least width by order; chosen (the Venice map's channels: 2-3 px for the least, 6-8 for the main ones at 900 px tall)
+const INK_LIFT_M = 3;                             // m above the ground, so the ribbon is not lost in it; chosen
+function inkMaterial(ex, res, colour) {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });   // both sides, as the leaf's
+  m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -16;
+  const P = attribute('position', 'vec3'), W = attribute('instanceInk', 'vec2');
+  const lift = (a) => vec3(a.x, a.y.add(INK_LIFT_M).mul(ex), a.z);
+  const vp = cameraProjectionMatrix.mul(cameraViewMatrix);
+  const cs = vp.mul(vec4(lift(attribute('instanceStart', 'vec3')), 1)), ce = vp.mul(vec4(lift(attribute('instanceEnd', 'vec3')), 1));
+  const isEnd = P.y.greaterThan(0.5), c = select(isEnd, ce, cs);
+  const aspect = res.x.div(res.y);
+  const dir = normalize(ce.xy.div(ce.w).sub(cs.xy.div(cs.w)).mul(vec2(aspect, 1)).add(vec2(1e-6, 0)));
+  const side = vec2(dir.y.negate(), dir.x);
+  const halfWorld = cameraProjectionMatrix.element(1).y.mul(W.x.mul(0.5)).div(c.w);
+  const halfPx = W.y.mul(res.y.div(1000)).div(res.y);   // W.y px per 1000 of height, as NDC (2 over the height) halved
+  const half = max(halfWorld, halfPx);
+  const cap = select(P.y.greaterThan(1.5), float(1), select(P.y.lessThan(-0.5), float(-1), float(0)));
+  const off = side.mul(P.x).add(dir.mul(cap)).mul(half).mul(vec2(float(1).div(aspect), 1));
+  m.vertexNode = vec4(c.xy.add(off.mul(c.w)), c.z, c.w);
+  m.colorNode = colour;
+  m.opacityNode = float(1);
   return m;
 }
 const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
@@ -304,6 +338,7 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
   const look = Fn(() => {
     const s = strip(), inStrip = s.found.greaterThan(0.5);
     if (throughCanopy) inStrip.not().discard();   // the second pass: the strips alone
+    inStrip.and(MAP_LOOK.greaterThan(0.5)).discard();   // the map looks ink the streams instead (decision 125)
     const dShow = select(inStrip, s.h, vDepth).toVar(), velShow = select(inStrip, s.v, vVel).toVar(), speedShow = velShow.length().toVar();
     dShow.lessThan(WATER_DRAW_MIN_DEPTH_M).discard();
     const n = normalize(vN);
@@ -429,6 +464,36 @@ export class TerrainView {
     const leaf = k === 1 ? displayColour((VENICE_ACCENT[0] << 16) | (VENICE_ACCENT[1] << 8) | VENICE_ACCENT[2]) : k ? displayColour(0xffffff) : displayColour(LEAF_COLOUR);
     LEAF_RIBBON.colour.value.set(leaf.r, leaf.g, leaf.b);
     LEAF_MARKER_MATERIAL.color.copy(leaf);
+    if (this.inkColour) this.inkColour.value.set(...(k === 1 ? rgb(VENICE_WATER) : k === 3 ? [0.93, 0.96, 1.0] : rgb(CYAN_WATER[1])));
+    if (this.inkMesh) this.inkMesh.visible = !!k;
+    if (this._w > 0 && this._h > 0) this._fitCameras(this._w / this._h);
+  }
+  // The streams inked in the map looks: lines [{ order, pts: [[x, ground m, z], ...] }] (view/annotations.js
+  // inkLines), or null to clear. Drawn only while a look is on.
+  setInkedStreams(lines) {
+    if (this.inkMesh) { this.scene.remove(this.inkMesh); this.inkMesh.geometry.dispose(); this.inkMesh = null; }
+    if (!lines?.length) return;
+    const segs = lines.reduce((n, l) => n + l.pts.length - 1, 0);
+    this.inkRes ??= uniform(new Vector2(1600, 900));
+    this.inkColour ??= uniform(new Vector3(...rgb(VENICE_WATER)));
+    this.inkMaterial ??= inkMaterial(this.exaggeration, this.inkRes, this.inkColour);
+    const mesh = wideLine(segs + 1, this.inkMaterial), g = mesh.geometry, e = g.userData.ends.array;
+    const ink = new InstancedInterleavedBuffer(new Float32Array(2 * segs), 2, 1);
+    g.setAttribute('instanceInk', new InterleavedBufferAttribute(ink, 2, 0));
+    let k = 0;
+    for (const l of lines) {
+      const o = Math.min(INK_WIDTH_M.length, Math.max(1, l.order)) - 1;
+      for (let q = 0; q + 1 < l.pts.length; q++, k++) {
+        const a = l.pts[q], b = l.pts[q + 1];
+        e.set([a[0], a[1], a[2], b[0], b[1], b[2]], 6 * k);
+        ink.array[2 * k] = INK_WIDTH_M[o]; ink.array[2 * k + 1] = INK_MIN_PX[o];
+      }
+    }
+    g.instanceCount = segs;
+    mesh.renderOrder = 3;
+    mesh.visible = !!this.mapLook;
+    this.inkMesh = mesh;
+    this.scene.add(mesh);
   }
   setOverlay(name) {
     const k = OVERLAYS.indexOf(name);
@@ -511,6 +576,7 @@ export class TerrainView {
   // each frame, as the camera moves. wPx, hPx: the drawing's size (the canvas's, or a still's).
   _sizeLeafMarker(wPx = this.renderer.domElement.width || 1600, hPx = this.renderer.domElement.height || 900) {
     LEAF_RIBBON.res.value.set(wPx, hPx);
+    this.inkRes?.value.set(wPx, hPx);
     const L = this._leaf; if (!L?.at || !this.leafMarker) return;
     const e = this.exaggeration.value, cam = this.camera, p = new Vector3(L.at.x, (L.at.y + LEAF_LIFT_M) * e, L.at.z);
     const mPerPx = cam.isPerspectiveCamera ? 2 * p.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / hPx : (cam.top - cam.bottom) / cam.zoom / hPx;
@@ -586,6 +652,12 @@ export class TerrainView {
     const R = AO_RADIUS_CELLS, Rm = R * dx;
     const curv = hAt(x.add(R), y).add(hAt(x.sub(R), y)).add(hAt(x, y.add(R))).add(hAt(x, y.sub(R))).sub(h.mul(4)).div(Rm * Rm);
     const vCurv = varying(curv, 'vTerrainCurv');
+    // For the map looks: the ground's height above the mean of eight points LOOK_RELIEF_M round it
+    // (m; positive on ridges and spurs, negative on valley floors), for Venice's figure and ground.
+    const Rr = Math.max(1, Math.round(LOOK_RELIEF_M / dx)), Rd = Math.max(1, Math.round(LOOK_RELIEF_M / dx / Math.SQRT2));
+    const ring = hAt(x.add(Rr), y).add(hAt(x.sub(Rr), y)).add(hAt(x, y.add(Rr))).add(hAt(x, y.sub(Rr)))
+      .add(hAt(x.add(Rd), y.add(Rd))).add(hAt(x.sub(Rd), y.add(Rd))).add(hAt(x.add(Rd), y.sub(Rd))).add(hAt(x.sub(Rd), y.sub(Rd)));
+    const vRelief = varying(h.sub(ring.div(8)), 'vTerrainRelief');
     // Damp ground darker, but not on a channel cell (sources.w, its soaking-in multiplier, is >= 0
     // only there; model/channel.js): its water stands in the channel, drawn as a strip by the water's
     // mesh, and over bankfull the mesh covers the cell. (This shader is at WebGPU's 8 storage buffers
@@ -743,14 +815,16 @@ export class TerrainView {
       // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
       // to the edge, its lines alone at LOOK_TIME_MARKS_S in the accent (labelled by view/annotations.js).
       If(MAP_LOOK.greaterThan(0.5), () => {
-        const th = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
+        const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
+        const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
+        const th = th0.mul(LOOK_VALUE_MIX[0]).add(ridge.mul(LOOK_VALUE_MIX[1]));
         let grey = v3(rgb(VENICE_GREYS[0][1]));
         for (let q = 1; q < VENICE_GREYS.length; q++) grey = mix(grey, v3(rgb(VENICE_GREYS[q][1])), smoothstep(VENICE_GREYS[q - 1][0], VENICE_GREYS[q][0], th));
         const forestShare = select(this.plantsOn.greaterThan(0.5), treeCover, smoothstep(MEADOW_SLOPE[0], MEADOW_SLOPE[1], vSlope));
-        const shade = mix(float(1), light.x, 0.75);
+        const shade = mix(float(1), light.x, LOOK_HILLSHADE);
         const venice = grey.mul(shade).mul(float(1).sub(forestShare.mul(VENICE_FOREST_DARKEN).mul(m.mul(0.6).add(1))));
         const base = select(MAP_LOOK.equal(3), v3(rgb(CYAN_GROUND[1])), v3(rgb(CYAN_GROUND[0])));
-        const relief = v3(rgb(CYAN_RELIEF)).mul(pow(max(light.x.sub(0.35), 0), 1.5)).mul(0.55).mul(float(1).sub(forestShare.mul(0.35).mul(m.add(1))));
+        const relief = v3(rgb(CYAN_RELIEF)).mul(pow(max(light.x.sub(0.35), 0), 1.3).mul(CYAN_RELIEF_GAIN).add(ridge.mul(CYAN_RIDGE_LIGHT))).mul(float(1).sub(forestShare.mul(0.25).mul(m.mul(0.5).add(1))));
         const cyan = base.add(relief);
         const lk = select(MAP_LOOK.equal(1), venice, cyan).toVar();
         // Time to the edge: lines only.
@@ -904,8 +978,11 @@ export class TerrainView {
     if (!this.orbitCamera) return;
     this.orbitCamera.aspect = aspect;
     this.orbitCamera.updateProjectionMatrix();
-    const half = this._extent / 2 * 1.04;         // a little margin round the map
-    const hw = aspect >= 1 ? half * aspect : half, hh = aspect >= 1 ? half : half / aspect;
+    // The map looks fill the frame with the ground (cover); the editor's own shows the whole square
+    // with a little margin round it.
+    const cover = !!this.mapLook;
+    const half = this._extent / 2 * (cover ? 1 : 1.04);
+    const hw = (aspect >= 1) !== cover ? half * aspect : half, hh = (aspect >= 1) !== cover ? half : half / aspect;
     Object.assign(this.planCamera, { left: -hw, right: hw, top: hh, bottom: -hh });
     this.planCamera.updateProjectionMatrix();
   }

@@ -3,8 +3,8 @@
 // on the still at its own size. Judged:
 // - Venice: the ground grey (Brad's palette carries one accent, cyan, for water only): at least
 //   GREY_SHARE of the pixels have their channels within GREY_SPREAD of each other;
-// - the cyanotypes: dark (mean of the channels under DARK_MEAN), the Prussian variant bluer than
-//   the black one;
+// - the cyanotype: dark (mean of the channels under DARK_MEAN); the Prussian variant bluer than it;
+// - the scene's NHD flowlines inked as lines (decision 125);
 // - some labels placed, and the look put back to the editor's own afterwards.
 // The pictures are saved to out/ (look-<look>-<view>.png) for a person to look at.
 import fs from 'node:fs/promises';
@@ -50,6 +50,7 @@ export async function run(page) {
       };
       for (const look of ['venice', 'cyanotype', 'prussian']) {
         await w.setMapLook(look);
+        out.ink = Math.max(out.ink ?? 0, v.inkMesh?.visible ? v.inkMesh.geometry.instanceCount : 0);
         for (const mode of ['orbit', 'plan']) {
           w.setView(mode);
           const px = await v.renderToPixels(W, H);
@@ -76,20 +77,21 @@ export async function run(page) {
       w.state.gridCap = keep.gridCap;
       await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
     }
-    out.after = { look: w.state.mapLook, viewLook: v.mapLook };
+    out.after = { look: w.state.mapLook, viewLook: v.mapLook, inkShown: !!v.inkMesh?.visible };
     return out;
   }, { W, H });
 
-  if (r.after.look !== '' || r.after.viewLook !== '') throw new Error(`the look was not put back: ${JSON.stringify(r.after)}`);
+  if (!(r.ink > 1000)) throw new Error(`the streams were not inked (${r.ink} segments)`);
+  if (r.after.look !== '' || r.after.viewLook !== '' || r.after.inkShown) throw new Error(`the look was not put back: ${JSON.stringify(r.after)}`);
   await fs.mkdir(OUT, { recursive: true });
   const res = {}, problems = [];
   for (const [key, s] of Object.entries(r)) {
-    if (key === 'after') continue;
+    if (key === 'after' || key === 'ink') continue;
     await fs.writeFile(path.join(OUT, `look-${key}.png`), Buffer.from(s.png.split(',')[1], 'base64'));
     const m = s.mean.map((c) => c.toFixed(0)).join(',');
     res[key] = `grey ${(100 * s.grey).toFixed(0)} %, mean rgb ${m}, ${s.drawn.labels} labels (${s.drawn.dropped} left out for room)`;
     if (key.startsWith('venice') && !(s.grey >= GREY_SHARE)) problems.push(`${key}: only ${(100 * s.grey).toFixed(0)} % grey`);
-    if (!key.startsWith('venice') && !((s.mean[0] + s.mean[1] + s.mean[2]) / 3 < DARK_MEAN)) problems.push(`${key}: mean ${m}, not dark`);
+    if (key.startsWith('cyanotype') && !((s.mean[0] + s.mean[1] + s.mean[2]) / 3 < DARK_MEAN)) problems.push(`${key}: mean ${m}, not dark`);
     if (!(s.drawn.labels > 0)) problems.push(`${key}: no label placed`);
   }
   for (const mode of ['orbit', 'plan']) {
@@ -97,5 +99,6 @@ export async function run(page) {
     if (!(b[2] - b[0] > a[2] - a[0])) problems.push(`${mode}: the Prussian ground is not bluer than the black (${a} against ${b})`);
   }
   if (problems.length) throw new Error(problems.join('; '));
+  res.ink = `${r.ink} segments of NHD flowlines inked`;
   return res;
 }

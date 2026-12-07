@@ -16,10 +16,12 @@
 // No DOM and no water: the caller gives the items, the projection and the scale.
 
 const LEADER_TRIES = [[1, -1], [1, 1], [-1, -1], [-1, 1], [0, -1.4], [0, 1.4], [1.6, 0], [-1.6, 0]];   // offsets round the anchor, in leader lengths; chosen
-const LEADER_PX = 18;        // px (on a screen 1600 px wide), a leader's length; chosen
-const MARGIN_PX = 4;         // px kept clear round a label; chosen
+const LEADER_PX = 20;        // px per 1000 px of the frame's height, a leader's length; chosen
+const MARGIN_PX = 5;         // px per 1000 of height kept clear round a label; chosen
+const EDGE_PX = 24;          // px per 1000 of height: no anchor nearer the frame's edge; chosen
 
-// Each look's type and colours. rgb as css strings. Sizes in px on a screen 1600 px wide.
+// Each look's type and colours. rgb as css strings. Sizes in px per 1000 px of the frame's height,
+// so the tiers hold at 1080 and at 4K (Claude (hub) 2026-12-06).
 export const ANNOTATION_STYLES = {
   // Brad's Venice archipelago maps: grey ground, one accent (cyan) for water only, white labels
   // with a dark halo, letter-spaced italic caps for regions, short cyan italic notes.
@@ -27,9 +29,9 @@ export const ANNOTATION_STYLES = {
     font: "'Helvetica Neue', Arial, sans-serif",
     text: 'rgb(255,255,255)', halo: 'rgb(38,42,46)', haloPx: 3,
     accent: 'rgb(95,208,224)', water: 'rgb(64,170,190)', line: 'rgba(255,255,255,0.85)',
-    tiers: { region: { size: 15, weight: 400, italic: true, caps: true, spacing: 0.32 },
-      major: { size: 17, weight: 700, caps: true }, minor: { size: 11, weight: 500, caps: true },
-      callout: { size: 13, weight: 600 }, note: { size: 11, weight: 400, italic: true } },
+    tiers: { region: { size: 21, weight: 400, italic: true, caps: true, spacing: 0.32 },
+      major: { size: 30, weight: 700, caps: true }, minor: { size: 14, weight: 600, caps: true },
+      callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true } },
     noteColour: 'rgb(95,208,224)', dot: 'rgb(95,208,224)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
@@ -39,9 +41,9 @@ export const ANNOTATION_STYLES = {
     font: "'Courier New', monospace",
     text: 'rgb(236,242,246)', halo: 'rgba(0,0,0,0.85)', haloPx: 2,
     accent: 'rgb(232,62,160)', water: 'rgb(120,170,200)', line: 'rgb(232,62,160)',
-    tiers: { region: { size: 14, weight: 400, caps: true, spacing: 0.4 },
-      major: { size: 16, weight: 700, caps: true }, minor: { size: 11, weight: 400, caps: true },
-      callout: { size: 13, weight: 700 }, note: { size: 11, weight: 400, italic: true } },
+    tiers: { region: { size: 20, weight: 400, caps: true, spacing: 0.4 },
+      major: { size: 27, weight: 700, caps: true }, minor: { size: 14, weight: 400, caps: true },
+      callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true } },
     noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
@@ -64,13 +66,13 @@ function haloText(g, st, s, x, y, k, colour) {
 const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 // g: a 2D context W x H. opts: { style (a key of ANNOTATION_STYLES or a style), project(at) ->
-// [x, y] in px or null, k (px scale against 1600 wide), labels, callouts, contours, legend,
+// [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
 // credit }.
 export function drawAnnotations(g, W, H, opts) {
   const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st) throw new Error(`no annotation style ${opts.style}`);
-  const k = opts.k ?? W / 1600, project = opts.project;
+  const k = opts.k ?? H / 1000, project = opts.project;
   const placed = [], drawn = { labels: 0, dropped: 0, callouts: 0 };
   g.save();
   g.textBaseline = 'alphabetic';
@@ -98,7 +100,8 @@ export function drawAnnotations(g, W, H, opts) {
   for (const it of items) {
     const a = project(it.at);
     if (!a) continue;
-    if (a[0] < -50 * k || a[1] < -50 * k || a[0] > W + 50 * k || a[1] > H + 50 * k) continue;
+    const edge = EDGE_PX * k;   // anchors near the frame's edge are left out (their dot would sit on it)
+    if (a[0] < edge || a[1] < edge || a[0] > W - edge || a[1] > H - edge) continue;
     setType(g, st, it.tier, k);
     const s = textOf(st, it.tier, it.text);
     const w = g.measureText(s).width, h = (st.tiers[it.tier] ?? st.tiers.minor).size * k;
@@ -205,4 +208,47 @@ export function streamLabels(grid, table, N, dx, ground, { minCells = 30 } = {})
     out.push({ text: table[id - 1], tier: a.n === biggest ? 'major' : 'minor', at: [(i + 0.5) * dx, ground[best], (j + 0.5) * dx], cells: a.n });
   }
   return out.sort((p, q) => q.cells - p.cells);
+}
+
+// The streams inked for the map looks (Claude (hub) 2026-12-06: continuous lines, not the wet
+// cells): a scene's NHD flowlines (scenes/<name>/nhd-flowlines.json, cells on the scene's grid)
+// on the model's grid (N cells of dx m; the scene's grid sceneN), each smoothed by Chaikin's corner
+// cutting (SMOOTH_PASSES) and set on the ground (bilinear), with its Strahler order.
+const SMOOTH_PASSES = 3;   // chosen: rounds the cells' steps into curves
+const JOIN_CELLS = 2;      // scene cells searched round a line's end for the line it joins; chosen
+export function inkLines(flowlines, sceneN, N, dx, ground) {
+  const f = N / sceneN, H = (x, z) => {
+    const fx = Math.min(N - 1.001, Math.max(0, x / dx - 0.5)), fz = Math.min(N - 1.001, Math.max(0, z / dx - 0.5));
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, a = ground[j * N + i], b = ground[j * N + i + 1], c = ground[(j + 1) * N + i], d = ground[(j + 1) * N + i + 1];
+    return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+  };
+  // Each line's downstream end joined to the line it runs into: the nearest cell of another line
+  // within JOIN_CELLS of its last cell (NHD's lines meet at a node the cells do not share).
+  const owner = new Map();
+  flowlines.lines.forEach((l, n) => { for (let q = 0; q + 1 < l.cells.length; q += 2) owner.set(l.cells[q + 1] * sceneN + l.cells[q], n); });
+  const out = [];
+  flowlines.lines.forEach((l, n) => {
+    const cells = l.cells.slice(), ei = cells[cells.length - 2], ej = cells[cells.length - 1];
+    let best = null, bd = Infinity;
+    for (let dj = -JOIN_CELLS; dj <= JOIN_CELLS; dj++) for (let di = -JOIN_CELLS; di <= JOIN_CELLS; di++) {
+      const o = owner.get((ej + dj) * sceneN + ei + di), d = di * di + dj * dj;
+      if (o !== undefined && o !== n && d > 0 && d < bd) { bd = d; best = [ei + di, ej + dj]; }
+    }
+    if (best) cells.push(best[0], best[1]);
+    l = { ...l, cells };
+    let p = [];
+    for (let q = 0; q + 1 < l.cells.length; q += 2) {
+      const xm = (l.cells[q] + 0.5) * f * dx, zm = (l.cells[q + 1] + 0.5) * f * dx;
+      const last = p[p.length - 1];
+      if (!last || Math.hypot(last[0] - xm, last[1] - zm) >= dx * 0.75) p.push([xm, zm]);
+    }
+    if (p.length < 2) return;
+    for (let s = 0; s < SMOOTH_PASSES; s++) {
+      const r = [p[0]];
+      for (let q = 0; q + 1 < p.length; q++) { const a = p[q], b = p[q + 1]; r.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]); }
+      r.push(p[p.length - 1]); p = r;
+    }
+    out.push({ order: l.order ?? 1, pts: p.map(([x, z]) => [x, H(x, z), z]) });
+  });
+  return out;
 }
