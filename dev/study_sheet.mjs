@@ -6,7 +6,7 @@
 //   W5  the flood at its peak, 3D, the water's streaks moving, the main stem's flow and the date
 //   W2  the time for water to reach the edge, on the map, its lines at 1 h, 6 h, 1 day, 3 days
 //
-//   node dev/study_sheet.mjs [--size=1920x1080] [--timing=9] [--only=w1-venice,...] [--no-render]
+//   node dev/study_sheet.mjs [--size=1920x1080] [--timing=9] [--looks=cyanotype,...] [--only=w1-venice,...] [--no-render]
 //
 // Each shot's frames and shot.json go to out/frames/study-<view>-<look>/; the specs to out/study/;
 // the sheet to out/study/sheet.png and the costs to out/study/costs.json. A long GPU run: take the
@@ -50,11 +50,13 @@ const VIEWS = {
     annotations: { clock: false },
   },
 };
-const SHOTS = [
+const ALL_SHOTS = [
   ['w1', 'venice'], ['w5', 'venice'], ['w2', 'venice'],
   ['w1', 'cyanotype'], ['w5', 'cyanotype'], ['w2', 'cyanotype'],
   ['w5', 'prussian'],
 ];
+const LOOKS = opt('looks', null)?.split(',') ?? null;   // only these looks' rows (the C3 sheet: cyanotype)
+const SHOTS = ALL_SHOTS.filter(([, look]) => !LOOKS || LOOKS.includes(look));
 
 await fs.mkdir(OUT, { recursive: true });
 const manifest = { size: [W, H], timing: TIMING, shots: [] };
