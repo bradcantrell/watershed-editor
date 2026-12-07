@@ -116,7 +116,9 @@ const LOOK_FLOW = (q, against) => `${q} m³/s, ${against}`;            // the ma
 const LOOK_FLOW_DRY = 'dry now';
 const LOOK_LEAF = (t, d) => `the leaf, ${t} and ${d} so far`;          // the leaf's time and distance so far, live
 const LOOK_OUTLET = 'outlet';
-const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
+const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;          // a proper name as it stands: "where Doyles River leaves the map"
+const LOOK_OUTLET_MEETS = (n, m) => `where the ${n} meets the ${m}`;   // the river's own name without "River": "where the Rivanna meets the James" (Claude (hub) 2026-12-07)
+const riverShort = (n) => n.replace(/ River$/, '');
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
 const LARGE_SQUARE_M = 30000;           // m across: a square this large (the basin's overview) gets fewer names; chosen
@@ -422,7 +424,13 @@ async function start() {
     }
     // The outlet: where the line draining the most (in the basin, where there is one) leaves the map.
     const main = ink?.filter((l) => inBasin(l.pts[Math.floor(l.pts.length / 2)])).reduce((a, l) => (!a || l.area > a.area ? l : a), null);
-    state.outlet = main ? { at: main.pts[main.pts.length - 1], name: main.name ?? state.streamNames[0]?.text ?? null } : null;
+    // Where the basin's river joins a larger named one inside the square, the outlet is that meeting.
+    let meets = null;
+    if (main?.name) {
+      const byId = new Map(ink.map((l) => [l.id, l])), seen = new Set();
+      for (let c = byId.get(main.next); c && !seen.has(c); c = byId.get(c.next)) { seen.add(c); if (c.name && c.name !== main.name) { if (c.area > main.area) meets = c.name; break; } }
+    }
+    state.outlet = main ? { at: main.pts[main.pts.length - 1], name: main.name ?? state.streamNames[0]?.text ?? null, meets } : null;
     state.flowCallout = null;
     drawFurniture();
   }
@@ -497,7 +505,7 @@ async function start() {
       callouts.push({ text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at });
     }
     const labels = [];
-    if (state.outlet && !hidden.has('outlet')) labels.push({ text: LOOK_OUTLET, note: state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
+    if (state.outlet && !hidden.has('outlet')) labels.push({ text: LOOK_OUTLET, note: state.outlet.meets ? LOOK_OUTLET_MEETS(riverShort(state.outlet.name), riverShort(state.outlet.meets)) : state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
     if (!hidden.has('landforms')) labels.push(...(state.landforms ?? []));
     let contours = [];
     const R = state.reading;

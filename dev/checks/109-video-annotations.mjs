@@ -10,7 +10,8 @@
 //   ink by order (the highest order brighter than the first);
 // - the basin's overview scene has its NHD flowlines and GNIS landforms: the Rivanna named and inked,
 //   first of the names and the outlet's (the James beyond its mouth is larger but outside the basin);
-//   on that large square its ridges and ranges alone (at least 10).
+//   on that large square its ridges and ranges alone (at least 10); its outlet where the Rivanna meets
+//   the James, Doyles River's where it leaves the map.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +40,7 @@ export async function run(page) {
       const mid = st.streamNames[0].path[Math.floor(st.streamNames[0].path.length / 2)];
       w.water.step(200); await w.renderer.backend.device.queue.onSubmittedWorkDone();   // the flow is known after a step
       await w.setFlowCallout([mid[0], mid[2]]);
+      out.doyles = { meets: st.outlet?.meets ?? null, name: st.outlet?.name };   // Doyles River leaves the map: no meeting
       const all = still({ clock: 'year 1,000', caption: { text: 'a caption', alpha: 0.5 } });
       const none = still({ clock: false, hide: ['streams', 'landforms', 'outlet', 'callouts', 'credit', 'leaf', 'legend', 'frame'] });
       out.drawn = { all, none };
@@ -71,7 +73,7 @@ export async function run(page) {
       out.order.changed = changed(o0, o1);
       // The basin.
       await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-overview/scene.json' });
-      out.basin = { names: st.streamNames.map((e) => e.text), outlet: st.outlet?.name, segs: v.inkMesh?.geometry.userData.segments ?? 0, landforms: st.landforms?.length ?? 0 };
+      out.basin = { names: st.streamNames.map((e) => e.text), outlet: st.outlet?.name, meets: st.outlet?.meets, segs: v.inkMesh?.geometry.userData.segments ?? 0, landforms: st.landforms?.length ?? 0 };
     } finally {
       st.flowCallout = null; v.setLeafPaths(null);
       await w.setMapLook('');
@@ -97,7 +99,7 @@ export async function run(page) {
   if (r.easeStep !== undefined && !(Math.abs(r.easeStep - r.easeWant) < 1e-6)) problems.push(`the trees' ease stepped ${r.easeStep} on a 30 frames/s clock, not ${r.easeWant}`);
   if (!(r.speed.lit > 500) || !(r.speed.hued <= 0.01 * r.speed.lit) || r.speed.legend !== 'water speed') problems.push(`speed in the cyanotype: ${JSON.stringify(r.speed)}`);
   if (r.order.byOrder !== 1 || r.order.legend !== 'stream order' || !(r.order.changed > 500)) problems.push(`order in the cyanotype: ${JSON.stringify(r.order)}`);
-  if (r.basin.names[0] !== 'Rivanna River' || r.basin.outlet !== 'Rivanna River' || !(r.basin.segs > 1000) || !(r.basin.landforms >= 10)) problems.push(`the basin: ${JSON.stringify({ ...r.basin, names: r.basin.names.slice(0, 8) })}`);
+  if (r.basin.names[0] !== 'Rivanna River' || r.basin.outlet !== 'Rivanna River' || r.basin.meets !== 'James River' || r.doyles?.meets !== null || !(r.basin.segs > 1000) || !(r.basin.landforms >= 10)) problems.push(`the basin: ${JSON.stringify({ ...r.basin, names: r.basin.names.slice(0, 8) })}`);
   if (problems.length) throw new Error(problems.join('; '));
   return {
     counters: `${r.years.join(', ')}; the season's date ${r.season.got}`,
