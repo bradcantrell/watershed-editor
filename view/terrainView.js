@@ -10,7 +10,7 @@ import {
 import {
   int, float, vec3, uniform, varying, normalize, dot, max, min, mix, smoothstep, clamp, abs, select, Fn, log2,
   vertexIndex, cameraPosition, exp, fract, fwidth, sqrt, pow, reflect, sin, floor, vec2, vec4, mx_noise_float, If,
-  attribute, cameraProjectionMatrix, cameraViewMatrix, instancedArray, instanceIndex,
+  attribute, cameraProjectionMatrix, cameraViewMatrix, instancedArray, instanceIndex, positionWorld, normalWorld,
 } from 'three/tsl';
 import { PIPES } from '../model/pipes.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -296,7 +296,21 @@ function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1, byOrder = flo
 }
 const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
 const LODGE_GEOMETRY = new SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);   // a dome, scaled to LODGE_RADIUS_M and LODGE_HEIGHT_M
-const LODGE_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0x6b4a2b) });
+const LODGE_COLOUR = 0x6b4a2b;      // sticks and mud; chosen
+const LODGE_RIM = [0.60, 0.78, 0.90];   // the lodge's pale rim in the looks (linear rgb): the crowns' BLUEPRINT_LINE (view/plants.js); chosen
+const LODGE_RIM_POWER = 1.6;         // how thin the rim (higher: thinner); the crowns' value, chosen
+const LODGE_RIM_GAIN = 1.4;          // the rim's strength; the crowns' value, chosen
+const LODGE_LOOK_BASE = uniform(new Vector3());   // the look's dark ground under the dome (its background)
+// In a map look the lodge is drawn as the crowns are (decision 125, V2b): the dark ground with a pale
+// rim where the dome turns from the eye, so no brown is left on the map.
+const LODGE_MATERIAL = new MeshBasicNodeMaterial();
+LODGE_MATERIAL.colorNode = Fn(() => {
+  const own = displayColour(LODGE_COLOUR);
+  const eye = normalize(cameraPosition.sub(positionWorld));
+  const rim = pow(float(1).sub(clamp(abs(dot(normalWorld, eye)), 0, 1)), LODGE_RIM_POWER);
+  const drawn = LODGE_LOOK_BASE.add(vec3(LODGE_RIM[0], LODGE_RIM[1], LODGE_RIM[2]).mul(rim.mul(LODGE_RIM_GAIN)));
+  return select(MAP_LOOK.greaterThan(0.5), drawn, vec3(own.r, own.g, own.b));
+})();
 
 // Five-stop colour ramp (close to viridis), t in 0..1; rampRgb is the same on the CPU, for legends.
 const RAMP_STOPS = [[0.27, 0.00, 0.33], [0.23, 0.32, 0.55], [0.13, 0.57, 0.55], [0.37, 0.79, 0.38], [0.99, 0.91, 0.14]];
@@ -574,6 +588,7 @@ export class TerrainView {
     const bg = k ? LOOK_BACKGROUND[name] : BACKGROUND;
     this.scene.background = displayColour(bg);
     const c = displayColour(bg); this.lookHaze.value.set(c.r, c.g, c.b);
+    LODGE_LOOK_BASE.value.set(c.r, c.g, c.b);
     const leaf = k ? displayColour(0xffffff) : displayColour(LEAF_COLOUR);   // white in every look: cyan is water's alone (Claude (hub) 2026-12-07)
     LEAF_RIBBON.colour.value.set(leaf.r, leaf.g, leaf.b);
     LEAF_MARKER_MATERIAL.color.copy(leaf);
