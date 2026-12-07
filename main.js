@@ -354,6 +354,7 @@ async function start() {
     }
     view.setMapLook(state.mapLook, lowHigh);
     view.setInkedStreams(ink);
+    state.inkedStreams = ink;   // for the names set along them (view/annotations.js streamPaths)
   }
 
   async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {

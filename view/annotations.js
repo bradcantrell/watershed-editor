@@ -7,6 +7,8 @@
 //           in tiers (region: letter-spaced italic caps; major and minor names: bold sans), each with
 //           an optional short note under it;
 //   callouts: live readings that follow their anchor (always drawn, never dropped for room);
+//   streams: names set along a line, letter by letter round its curve (rivers and streams, in
+//           water's colour), on the stretch that bends least and lies nearest level;
 //   markers: dots at named points;
 //   contours: polylines with a label at their middle (the time to the edge, W2);
 // and the furniture in screen space: a legend, a scale bar, a north arrow and a credit line.
@@ -19,6 +21,10 @@ const LEADER_TRIES = [[1, -1], [1, 1], [-1, -1], [-1, 1], [0, -1.4], [0, 1.4], [
 const LEADER_PX = 20;        // px per 1000 px of the frame's height, a leader's length; chosen
 const MARGIN_PX = 5;         // px per 1000 of height kept clear round a label; chosen
 const EDGE_PX = 24;          // px per 1000 of height: no anchor nearer the frame's edge; chosen
+const ALONG_TURN = 0.35;     // rad, the most a name along a line turns from one letter to the next; chosen
+const ALONG_TILT = 1.5;      // rad, the steepest a name along a line may sit from level (a river running up the frame is named up it); chosen
+const ALONG_SMOOTH = 3;      // samples (half a letter's height apart) averaged each side: the name follows the valley, not each meander; chosen
+const ALONG_STEP_PX = 6;     // px per 1000 of height between the places tried along a line; chosen
 
 // Each look's type and colours. rgb as css strings. Sizes in px per 1000 px of the frame's height,
 // so the tiers hold at 1080 and at 4K (Claude (hub) 2026-12-06).
@@ -31,8 +37,9 @@ export const ANNOTATION_STYLES = {
     accent: 'rgb(95,208,224)', water: 'rgb(64,170,190)', line: 'rgba(255,255,255,0.85)',
     tiers: { region: { size: 21, weight: 400, italic: true, caps: true, spacing: 0.32 },
       major: { size: 30, weight: 700, caps: true }, minor: { size: 14, weight: 600, caps: true },
-      callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true } },
-    noteColour: 'rgb(95,208,224)', dot: 'rgb(95,208,224)', dotRing: 'rgb(38,42,46)',
+      callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true },
+      river: { size: 24, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 15, weight: 600, italic: true, spacing: 0.1 } },
+    waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(95,208,224)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
   // The flume's films: near black, the water as blue light, white type, thin magenta construction
@@ -43,8 +50,9 @@ export const ANNOTATION_STYLES = {
     accent: 'rgb(232,62,160)', water: 'rgb(120,170,200)', line: 'rgb(232,62,160)',
     tiers: { region: { size: 20, weight: 400, caps: true, spacing: 0.4 },
       major: { size: 27, weight: 700, caps: true }, minor: { size: 14, weight: 400, caps: true },
-      callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true } },
-    noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
+      callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true },
+      river: { size: 22, weight: 700, spacing: 0.18 }, stream: { size: 14, weight: 400, spacing: 0.12 } },
+    waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
 };
@@ -65,15 +73,97 @@ function haloText(g, st, s, x, y, k, colour) {
 }
 const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
+// A name set along a line: the line projected, cut where it leaves the frame, walked in either
+// direction (the one that reads left to right); each place along it scored by how much the letters
+// turn and how far from level they sit, the best that hits nothing already placed drawn letter by
+// letter. Returns whether it was placed.
+function placeAlong(g, st, it, project, k, W, H, placed) {
+  const tier = st.tiers[it.tier] ?? st.tiers.stream;
+  setType(g, st, it.tier, k);
+  g.letterSpacing = '0px';
+  const s = tier.caps ? it.text.toUpperCase() : it.text, sp = (tier.spacing ?? 0) * tier.size * k, h = tier.size * k;
+  const cw = [...s].map((c) => g.measureText(c).width), total = cw.reduce((a, b) => a + b, 0) + sp * (cw.length - 1);
+  const edge = EDGE_PX * k, runs = [];
+  let run = [];
+  for (const p of it.path) {
+    const q = project(p);
+    if (q && q[0] > edge && q[1] > edge && q[0] < W - edge && q[1] < H - edge) run.push(q);
+    else { if (run.length > 1) runs.push(run); run = []; }
+  }
+  if (run.length > 1) runs.push(run);
+  // Each run resampled every half a letter's height and averaged, so the letters follow the line's
+  // course rather than every bend in it.
+  for (let n = 0; n < runs.length; n++) {
+    const r = runs[n], step = h / 2, u = [r[0]];
+    let carry = 0;
+    for (let q = 1; q < r.length; q++) {
+      const ax = r[q - 1][0], ay = r[q - 1][1], L = Math.hypot(r[q][0] - ax, r[q][1] - ay);
+      for (let d = step - carry; d <= L; d += step) u.push([ax + (r[q][0] - ax) * d / L, ay + (r[q][1] - ay) * d / L]);
+      carry = (carry + L) % step;
+    }
+    runs[n] = u.map((_, q) => {
+      let x = 0, y = 0, c = 0;
+      for (let o = Math.max(0, q - ALONG_SMOOTH); o <= Math.min(u.length - 1, q + ALONG_SMOOTH); o++) { x += u[o][0]; y += u[o][1]; c++; }
+      return [x / c, y / c];
+    });
+  }
+  let best = null;
+  for (const r0 of runs) for (const r of [r0, r0.slice().reverse()]) {
+    const acc = [0]; for (let q = 1; q < r.length; q++) acc.push(acc[q - 1] + Math.hypot(r[q][0] - r[q - 1][0], r[q][1] - r[q - 1][1]));
+    const len = acc[acc.length - 1]; if (len < total * 1.05) continue;
+    let seg = 0;
+    const at = (d) => {   // the point at distance d along r
+      d = Math.min(len, Math.max(0, d));
+      if (d < acc[seg]) seg = 0;
+      while (seg < r.length - 2 && acc[seg + 1] < d) seg++;
+      const t = (d - acc[seg]) / Math.max(1e-6, acc[seg + 1] - acc[seg]);
+      return [r[seg][0] + (r[seg + 1][0] - r[seg][0]) * t, r[seg][1] + (r[seg + 1][1] - r[seg][1]) * t];
+    };
+    for (let d0 = 0; d0 + total <= len; d0 += ALONG_STEP_PX * k) {
+      const a0 = at(d0), a1 = at(d0 + total);
+      // Read left to right; up the frame where it runs nearly upright (the other direction has the rest).
+      if (Math.abs(a1[0] - a0[0]) > 0.2 * total ? a1[0] < a0[0] : a1[1] > a0[1]) continue;
+      const glyphs = []; let d = d0, turn = 0, tilt = 0, ok = true, prev = null;
+      for (let c = 0; c < cw.length; c++) {
+        seg = 0;
+        const p = at(d), e = at(d + cw[c]), ang = Math.atan2(e[1] - p[1], e[0] - p[0]);
+        if (Math.abs(ang) > ALONG_TILT) { ok = false; break; }
+        if (prev !== null) { const dt = Math.abs(ang - prev); if (dt > ALONG_TURN) { ok = false; break; } turn += dt; }
+        tilt += Math.abs(ang); prev = ang;
+        const mx = (p[0] + e[0]) / 2, my = (p[1] + e[1]) / 2;
+        const hx = Math.abs(Math.cos(ang)) * cw[c] / 2 + Math.abs(Math.sin(ang)) * h / 2, hy = Math.abs(Math.sin(ang)) * cw[c] / 2 + Math.abs(Math.cos(ang)) * h / 2;
+        glyphs.push({ ch: s[c], w: cw[c], x: p[0], y: p[1], ang, box: { x0: mx - hx - MARGIN_PX * k * 0.5, x1: mx + hx + MARGIN_PX * k * 0.5, y0: my - hy - MARGIN_PX * k * 0.5, y1: my + hy + MARGIN_PX * k * 0.5 } });
+        d += cw[c] + sp;
+      }
+      if (!ok || glyphs.some((gl) => placed.some((b) => overlaps(b, gl.box)))) continue;
+      const mid = Math.abs((d0 + total / 2) / len - 0.5);
+      const score = turn + 0.5 * tilt / cw.length + 0.3 * mid;
+      if (!best || score < best.score) best = { score, glyphs };
+    }
+  }
+  if (!best) return false;
+  // Halo under every letter first, then the letters, so no halo covers its neighbour.
+  const colour = st.waterText ?? st.text;
+  for (const pass of ['halo', 'fill']) for (const gl of best.glyphs) {
+    g.save(); g.translate(gl.x, gl.y); g.rotate(gl.ang);
+    if (pass === 'halo') { g.lineJoin = 'round'; g.lineWidth = st.haloPx * 2 * k; g.strokeStyle = st.halo; g.strokeText(gl.ch, 0, h * 0.35); }
+    else { g.fillStyle = colour; g.fillText(gl.ch, 0, h * 0.35); }
+    g.restore();
+  }
+  for (const gl of best.glyphs) placed.push(gl.box);
+  return true;
+}
+
 // g: a 2D context W x H. opts: { style (a key of ANNOTATION_STYLES or a style), project(at) ->
-// [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, contours, legend,
+// [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, streams
+// ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
 // credit }.
 export function drawAnnotations(g, W, H, opts) {
   const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st) throw new Error(`no annotation style ${opts.style}`);
   const k = opts.k ?? H / 1000, project = opts.project;
-  const placed = [], drawn = { labels: 0, dropped: 0, callouts: 0 };
+  const placed = [], drawn = { labels: 0, dropped: 0, callouts: 0, streams: 0, streamsDropped: 0 };
   g.save();
   g.textBaseline = 'alphabetic';
 
@@ -95,9 +185,14 @@ export function drawAnnotations(g, W, H, opts) {
     }
   }
 
-  // Callouts, then labels (callouts are never dropped).
-  const items = [...(opts.callouts ?? []).map((c) => ({ ...c, tier: 'callout', must: true })), ...(opts.labels ?? [])];
+  // Callouts, then the names along streams, then labels (callouts are never dropped).
+  const callouts = (opts.callouts ?? []).map((c) => ({ ...c, tier: 'callout', must: true }));
+  const items = [...callouts, { streams: true }, ...(opts.labels ?? [])];
   for (const it of items) {
+    if (it.streams) {
+      for (const sn of opts.streams ?? []) { if (placeAlong(g, st, sn, project, k, W, H, placed)) drawn.streams++; else drawn.streamsDropped++; }
+      continue;
+    }
     const a = project(it.at);
     if (!a) continue;
     const edge = EDGE_PX * k;   // anchors near the frame's edge are left out (their dot would sit on it)
@@ -187,33 +282,52 @@ export function drawAnnotations(g, W, H, opts) {
   return drawn;
 }
 
-// Labels for a scene's named streams (its names grid: a u16 a cell, 0 none, k the k-th of table),
-// each at its cell nearest the middle of its cells (so on the stream), the one with the most cells
-// (the main stem) in the major tier. ground: the ground's heights (m) a cell; dx: m a cell.
-export function streamLabels(grid, table, N, dx, ground, { minCells = 30 } = {}) {
-  const acc = new Map();
-  for (let k = 0; k < grid.length; k++) {
-    const id = grid[k]; if (!id) continue;
-    let a = acc.get(id); if (!a) acc.set(id, a = { n: 0, sx: 0, sz: 0, cells: [] });
-    const i = k % N, j = (k - i) / N; a.n++; a.sx += i; a.sz += j; a.cells.push(k);
+// The names of a scene's streams, each set along its inked line (Claude (hub) 2026-12-07: a dot and a
+// leader suit summits, not rivers): a name's lines (inkLines) chained downstream into paths, the
+// longest kept. Names draining at least RIVER_SHARE of the most are the river tier, the rest the
+// stream tier; largest first, so the rivers are placed first.
+const RIVER_SHARE = 0.25;   // of the largest drainage area; chosen
+export function streamPaths(lines, { minLengthM = 600, joinM = 80 } = {}) {
+  // Each line's next of the same name: the line it runs into if that has its name, else the line of
+  // its name that starts nearest its end, within joinM (NHD's lines meet where the cells may not).
+  const byId = new Map(lines.map((l) => [l.id, l])), into = new Set(), nextOf = new Map();
+  for (const l of lines) {
+    if (!l.name) continue;
+    let n = byId.get(l.next);
+    if (!(n && n.name === l.name)) {
+      n = null; const e = l.pts[l.pts.length - 1]; let bd = joinM;
+      for (const m of lines) {
+        if (m === l || m.name !== l.name) continue;
+        const d = Math.hypot(m.pts[0][0] - e[0], m.pts[0][2] - e[2]);
+        if (d < bd) { bd = d; n = m; }
+      }
+    }
+    if (n) { nextOf.set(l.id, n); into.add(n.id); }
   }
-  const out = [];
-  let biggest = 0; for (const a of acc.values()) biggest = Math.max(biggest, a.n);
-  for (const [id, a] of acc) {
-    if (a.n < minCells) continue;
-    const mx = a.sx / a.n, mz = a.sz / a.n;
-    let best = a.cells[0], bd = Infinity;
-    for (const k of a.cells) { const i = k % N, j = (k - i) / N, d = (i - mx) ** 2 + (j - mz) ** 2; if (d < bd) { bd = d; best = k; } }
-    const i = best % N, j = (best - i) / N;
-    out.push({ text: table[id - 1], tier: a.n === biggest ? 'major' : 'minor', at: [(i + 0.5) * dx, ground[best], (j + 0.5) * dx], cells: a.n });
+  const best = new Map();
+  for (const l of lines) {
+    if (!l.name || into.has(l.id)) continue;   // start at the head of each run of a name
+    const pts = [], seen = new Set();
+    let area = 0;
+    for (let c = l; c && !seen.has(c.id); c = nextOf.get(c.id)) {
+      seen.add(c.id); area = Math.max(area, c.area);
+      for (const p of c.pts) { const q = pts[pts.length - 1]; if (!q || Math.hypot(q[0] - p[0], q[2] - p[2]) > 1e-3) pts.push(p); }
+    }
+    let len = 0; for (let q = 1; q < pts.length; q++) len += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][2] - pts[q - 1][2]);
+    const b = best.get(l.name);
+    if (len >= minLengthM && (!b || len > b.length)) best.set(l.name, { text: l.name, path: pts, length: len, area: Math.max(area, b?.area ?? 0) });
+    else if (b) b.area = Math.max(b.area, area);
   }
-  return out.sort((p, q) => q.cells - p.cells);
+  const out = [...best.values()].sort((p, q) => q.area - p.area);
+  out.forEach((e) => { e.tier = e.area >= RIVER_SHARE * out[0].area ? 'river' : 'stream'; });
+  return out;
 }
 
 // The streams inked for the map looks (Claude (hub) 2026-12-06: continuous lines, not the wet
 // cells): a scene's NHD flowlines (scenes/<name>/nhd-flowlines.json, cells on the scene's grid)
 // on the model's grid (N cells of dx m; the scene's grid sceneN), each smoothed by Chaikin's corner
-// cutting (SMOOTH_PASSES) and set on the ground (bilinear), with its Strahler order.
+// cutting (SMOOTH_PASSES) and set on the ground (bilinear), with its name, Strahler order, drainage
+// area (km²) and the line it runs into (next: the id, a flowline's index, or null).
 const SMOOTH_PASSES = 3;   // chosen: rounds the cells' steps into curves
 const JOIN_CELLS = 2;      // scene cells searched round a line's end for the line it joins; chosen
 export function inkLines(flowlines, sceneN, N, dx, ground) {
@@ -234,6 +348,7 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
       const o = owner.get((ej + dj) * sceneN + ei + di), d = di * di + dj * dj;
       if (o !== undefined && o !== n && d > 0 && d < bd) { bd = d; best = [ei + di, ej + dj]; }
     }
+    const next = best ? owner.get(best[1] * sceneN + best[0]) : null;
     if (best) cells.push(best[0], best[1]);
     l = { ...l, cells };
     let p = [];
@@ -248,7 +363,7 @@ export function inkLines(flowlines, sceneN, N, dx, ground) {
       for (let q = 0; q + 1 < p.length; q++) { const a = p[q], b = p[q + 1]; r.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]); }
       r.push(p[p.length - 1]); p = r;
     }
-    out.push({ order: l.order ?? 1, pts: p.map(([x, z]) => [x, H(x, z), z]) });
+    out.push({ id: n, next, name: l.name ?? null, order: l.order ?? 1, area: l.areaKm2 ?? 0, pts: p.map(([x, z]) => [x, H(x, z), z]) });
   });
   return out;
 }

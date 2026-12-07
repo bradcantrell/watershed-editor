@@ -192,9 +192,12 @@ function wideLine(n, material) {
 }
 // The inked streams of the map looks (decision 125): ribbons through each line's segments, their
 // half width at each end the larger of their width in metres (projected) and a floor in pixels,
-// by Strahler order; draped on the ground (heights unexaggerated in the attribute, lifted INK_LIFT_M).
-const INK_WIDTH_M = [5, 7, 10, 14, 18, 22];       // m, drawn width by order 1-6+; chosen (wider than the channels, as a map's line is)
-const INK_MIN_PX = [1.6, 2.2, 3.0, 4.2, 5.6, 7.0]; // px per 1000 px of height, the least width by order; chosen (the Venice map's channels: 2-3 px for the least, 6-8 for the main ones at 900 px tall)
+// by drainage area; draped on the ground (heights unexaggerated in the attribute, lifted INK_LIFT_M).
+// Width by drainage area, as a share of the scene's largest (the square root of it, so the steps between
+// a first-order line and the main stem read at a glance; Claude (hub) 2026-12-07: the Venice map's
+// main channels are bold bands, the least ones hairlines, several times thinner).
+const INK_WIDTH_M = [2, 24];      // m, drawn width from the least share to the main stem; chosen
+const INK_MIN_PX = [0.9, 10];     // px per 1000 px of height, the least width likewise; chosen (Venice at 900 px tall: hairlines of 1 px, main channels 8-10 px)
 const INK_LIFT_M = 3;                             // m above the ground, so the ribbon is not lost in it; chosen
 function inkMaterial(ex, res, colour) {
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });   // both sides, as the leaf's
@@ -468,7 +471,7 @@ export class TerrainView {
     if (this.inkMesh) this.inkMesh.visible = !!k;
     if (this._w > 0 && this._h > 0) this._fitCameras(this._w / this._h);
   }
-  // The streams inked in the map looks: lines [{ order, pts: [[x, ground m, z], ...] }] (view/annotations.js
+  // The streams inked in the map looks: lines [{ area (km²), pts: [[x, ground m, z], ...] }] (view/annotations.js
   // inkLines), or null to clear. Drawn only while a look is on.
   setInkedStreams(lines) {
     if (this.inkMesh) { this.scene.remove(this.inkMesh); this.inkMesh.geometry.dispose(); this.inkMesh = null; }
@@ -480,13 +483,15 @@ export class TerrainView {
     const mesh = wideLine(segs + 1, this.inkMaterial), g = mesh.geometry, e = g.userData.ends.array;
     const ink = new InstancedInterleavedBuffer(new Float32Array(2 * segs), 2, 1);
     g.setAttribute('instanceInk', new InterleavedBufferAttribute(ink, 2, 0));
-    let k = 0;
+    let k = 0, most = 0;
+    for (const l of lines) most = Math.max(most, l.area ?? 0);
     for (const l of lines) {
-      const o = Math.min(INK_WIDTH_M.length, Math.max(1, l.order)) - 1;
+      const f = most > 0 ? Math.sqrt(Math.min(1, Math.max(0, (l.area ?? 0) / most))) : 0;
+      const wm = INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * f, wp = INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * f;
       for (let q = 0; q + 1 < l.pts.length; q++, k++) {
         const a = l.pts[q], b = l.pts[q + 1];
         e.set([a[0], a[1], a[2], b[0], b[1], b[2]], 6 * k);
-        ink.array[2 * k] = INK_WIDTH_M[o]; ink.array[2 * k + 1] = INK_MIN_PX[o];
+        ink.array[2 * k] = wm; ink.array[2 * k + 1] = wp;
       }
     }
     g.instanceCount = segs;
