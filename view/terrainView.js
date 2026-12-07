@@ -105,6 +105,8 @@ const LOOK_HILLSHADE = 0.35;           // share of the hillshade in Venice's val
 const VENICE_WATER = [64, 170, 190], VENICE_ACCENT = [95, 208, 224];   // Brad's palette
 const VENICE_STREAK = [178, 236, 246];      // the moving streaks on Venice's water, a paler cyan; chosen
 const PRUSSIAN_STREAK = [50, 100, 150];     // the moving streaks on the Prussian print's pale water, darker lanes of the ground's blue; chosen
+const LOOK_LIGHT_DIM = 0.55;                // the looks' depth and speed: the shallowest, slowest water's light against the flood's dimmest; chosen
+const LOOK_ORDER_DIM = 0.45;                // the looks' stream order: a first-order stream's light against the largest's; chosen
 const LOOK_STREAK_SHARE = 0.6;              // how far a streak's middle goes to its colour in the looks; chosen
 const LOOK_STREAK_SPEED = [0.03, 0.3];      // m/s; the looks' streaks fade in over these speeds (a flood's water on the floodplain moves at tenths of a m/s); chosen
 const VENICE_FOREST_DARKEN = 0.22;     // forest drawn this much darker than open ground, mottled; chosen
@@ -214,6 +216,7 @@ function wideLine(n, material) {
 const INK_WIDTH_M = [1, 12];      // m, drawn width from the least share to the main stem; chosen (Brad 2026-12-07: half the 2-24 m before, too heavy)
 const INK_MIN_PX = [0.6, 5];      // px per 1000 px of height, the least width likewise; chosen (half the 0.9-10 before)
 const INK_ALPHA = 0.55;           // the ink's opacity, so the water it carries shows through; chosen (Brad: about 0.5-0.6)
+const INK_ORDER_ALPHA = 0.9;      // the ink's opacity drawn by order (it is the overlay's subject there); chosen
 const INK_FADE_M = [0.03, 0.4];   // m of water over the ground beyond the channel (a flood's film) over which the ink fades out, the water's light taking its place; chosen
 const INK_LIFT_M = 3;                             // m above the ground, so the ribbon is not lost in it; chosen
 // A continuous strip a chained line (setInkedStreams): two vertices a point, set out in screen
@@ -245,10 +248,11 @@ function smoothChain(pts, w) {
   });
   return { pts: out, w: rw };
 }
-function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1) {
+function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1, byOrder = float(0)) {
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });   // both sides, as the leaf's
   m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -16;
-  const W = attribute('inkWidth', 'vec2'), sideOf = attribute('inkSide', 'float');
+  const WO = attribute('inkByOrder', 'vec3');
+  const W = select(byOrder.greaterThan(0.5), WO.xy, attribute('inkWidth', 'vec2')), sideOf = attribute('inkSide', 'float');
   const lift = (a) => vec3(a.x, a.y.add(INK_LIFT_M).mul(ex), a.z);
   const vp = cameraProjectionMatrix.mul(cameraViewMatrix);
   const cp = vp.mul(vec4(lift(attribute('inkPrev', 'vec3')), 1)), cc = vp.mul(vec4(lift(attribute('position', 'vec3')), 1)), cn = vp.mul(vec4(lift(attribute('inkNext', 'vec3')), 1));
@@ -266,7 +270,8 @@ function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1) {
   const half = max(halfWorld, halfPx);
   const off = nm.mul(sideOf).mul(half).mul(mitre).div(sq);
   m.vertexNode = vec4(cc.xy.add(off.mul(cc.w)), cc.z, cc.w);
-  m.colorNode = colour;
+  // By order, the light too: brighter the higher the order (the stream order overlay in a look).
+  m.colorNode = colour.mul(select(byOrder.greaterThan(0.5), mix(float(LOOK_ORDER_DIM), float(1), varying(WO.z, 'vInkOrder')), float(1)));
   // Partly clear, and fading out where a flood's water stands over the ground at the line (beyond
   // its channel): there the water's light takes the ink's place (Brad 2026-12-07).
   let fade = float(1);
@@ -277,7 +282,7 @@ function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1) {
     const film = select(inCh, float(0), depth.element(k));
     fade = varying(float(1).sub(smoothstep(INK_FADE_M[0], INK_FADE_M[1], film)), 'vInkFade');
   }
-  m.opacityNode = fade.mul(INK_ALPHA);
+  m.opacityNode = fade.mul(select(byOrder.greaterThan(0.5), float(INK_ORDER_ALPHA), float(INK_ALPHA)));
   return m;
 }
 const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
@@ -445,7 +450,11 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
     // Its streaks a pale steel blue on the white, so they still show.
     const prussianCol = mix(mix(cyanCol, vec3(0.93, 0.96, 1.0), 0.7), v3(rgb(PRUSSIAN_STREAK)), lookStreak.mul(LOOK_STREAK_SHARE));
     const inLook = select(MAP_LOOK.equal(1), veniceCol, select(MAP_LOOK.equal(3), prussianCol, cyanCol));
-    const col = select(overlay.equal(0), select(MAP_LOOK.greaterThan(0.5), inLook, lookCol), select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    // In the looks the depth and speed overlays are the water's light: dim to white (V1, a stream-order
+    // and speed shot in the cyanotype).
+    const lightBy = (t) => mix(v3(rgb(CYAN_FLOOD[0])).mul(LOOK_LIGHT_DIM), vec3(1, 1, 1), clamp(t, 0, 1));
+    const ramps = select(MAP_LOOK.greaterThan(0.5), select(overlay.equal(1), lightBy(tDepth), lightBy(tSpeed)), select(overlay.equal(1), ramp(tDepth), ramp(tSpeed)));
+    const col = select(overlay.equal(0), select(MAP_LOOK.greaterThan(0.5), inLook, lookCol), ramps);
     const fwS = max(fwidth(vShore), 1e-5);
     const soft = max(fwS.mul(0.5), float(SHORE_SOFT));
     const feather = select(inStrip, float(1), smoothstep(soft.negate(), soft, vShore));
@@ -489,6 +498,8 @@ export class TerrainView {
     this.cutFillScale = uniform(1); // m of cut drawn at full colour
     this.fillScale = uniform(1);    // m of fill drawn at full colour
     this.streamsShown = uniform(0); // 1 on the map with streams on: streams drawn by their flow (stage 4 part 2)
+    this.inkByOrder = uniform(0);     // 1: the ink's width and light by Strahler order (the stream order overlay in a look)
+    this.lookOrderCells = uniform(1); // 1: the look draws the model's order cells (no ink to draw them)
     this.treeLook = uniform(0);       // 1: the trees drawn as a cyanotype's crowns (view/plants.js)
     this.treeLookBase = uniform(new Vector3());   // the look's ground colour under them
     this.lookTimeLines = uniform(1);   // the looks' time-to-the-edge lines drawn by the ground (3D); 0 on the map, where the annotations draw them
@@ -568,13 +579,21 @@ export class TerrainView {
     this.inkColour ??= uniform(new Vector3(...this._inkColourFor(Math.max(1, MAP_LOOKS.indexOf(this.mapLook)))));
     // Rebuilt each time: it reads this landscape's water (its depth, to fade where a flood stands).
     this.inkMaterial?.dispose();
-    this.inkMaterial = inkMaterial(this.exaggeration, this.inkRes, this.inkColour, this.water, this.terrain?.size ?? 0, this.terrain?.cellSize ?? 1);
+    this.inkMaterial = inkMaterial(this.exaggeration, this.inkRes, this.inkColour, this.water, this.terrain?.size ?? 0, this.terrain?.cellSize ?? 1, this.inkByOrder);
     // Chains: each line runs on into the line it joins where it is that line's largest feeder, so a
     // stream is one strip from its head to where it meets a larger one (Claude (hub) 2026-12-07:
     // separate capped segments made lumpy joins).
     let most = 0;
     for (const l of lines) most = Math.max(most, l.area ?? 0);
-    const widthOf = (l) => { const f = most > 0 ? Math.sqrt(Math.min(1, Math.max(0, (l.area ?? 0) / most))) : 0; return [INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * f, INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * f]; };
+    let topOrder = 1;
+    for (const l of lines) topOrder = Math.max(topOrder, l.order ?? 1);
+    this._topOrder = topOrder;
+    // Each point's [width m, px floor] by drainage area, the same by Strahler order (the stream order
+    // overlay, V1), and its order's share of the scene's highest.
+    const widthOf = (l) => {
+      const f = most > 0 ? Math.sqrt(Math.min(1, Math.max(0, (l.area ?? 0) / most))) : 0, o = topOrder > 1 ? ((l.order ?? 1) - 1) / (topOrder - 1) : 1;
+      return [INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * f, INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * f, INK_WIDTH_M[0] + (INK_WIDTH_M[1] - INK_WIDTH_M[0]) * o, INK_MIN_PX[0] + (INK_MIN_PX[1] - INK_MIN_PX[0]) * o, o];
+    };
     const byId = new Map(lines.filter((l) => l.id !== undefined).map((l) => [l.id, l])), feeder = new Map();
     for (const l of lines) { const n = byId.get(l.next); if (n && (!feeder.get(n.id) || feeder.get(n.id).area < l.area)) feeder.set(n.id, l); }
     // ...and only where the line it joins starts at its end (a join elsewhere along it is a meeting, not a run on).
@@ -595,14 +614,14 @@ export class TerrainView {
       if (pts.length > 1) chains.push(smoothChain(pts, w));
     }
     const nv = chains.reduce((n, c) => n + 2 * c.pts.length, 0), ni = chains.reduce((n, c) => n + 6 * (c.pts.length - 1), 0);
-    const pos = new Float32Array(3 * nv), prev = new Float32Array(3 * nv), next = new Float32Array(3 * nv), side = new Float32Array(nv), wid = new Float32Array(2 * nv);
+    const pos = new Float32Array(3 * nv), prev = new Float32Array(3 * nv), next = new Float32Array(3 * nv), side = new Float32Array(nv), wid = new Float32Array(2 * nv), wido = new Float32Array(3 * nv);
     const idx = new Uint32Array(ni);
     let v = 0, q = 0;
     for (const c of chains) {
       const n = c.pts.length, v0 = v;
       for (let k = 0; k < n; k++) {
         const p = c.pts[k], a = c.pts[Math.max(0, k - 1)], b = c.pts[Math.min(n - 1, k + 1)];
-        for (const sd of [-1, 1]) { pos.set(p, 3 * v); prev.set(a, 3 * v); next.set(b, 3 * v); side[v] = sd; wid[2 * v] = c.w[k][0]; wid[2 * v + 1] = c.w[k][1]; v++; }
+        for (const sd of [-1, 1]) { pos.set(p, 3 * v); prev.set(a, 3 * v); next.set(b, 3 * v); side[v] = sd; wid[2 * v] = c.w[k][0]; wid[2 * v + 1] = c.w[k][1]; wido[3 * v] = c.w[k][2]; wido[3 * v + 1] = c.w[k][3]; wido[3 * v + 2] = c.w[k][4]; v++; }
       }
       for (let k = 0; k + 1 < n; k++) { const i = v0 + 2 * k; idx.set([i, i + 1, i + 2, i + 1, i + 3, i + 2], q); q += 6; }
     }
@@ -612,6 +631,7 @@ export class TerrainView {
     g.setAttribute('inkNext', new BufferAttribute(next, 3));
     g.setAttribute('inkSide', new BufferAttribute(side, 1));
     g.setAttribute('inkWidth', new BufferAttribute(wid, 2));
+    g.setAttribute('inkByOrder', new BufferAttribute(wido, 3));   // width m, px floor, order's share
     g.setIndex(new BufferAttribute(idx, 1));
     g.userData = { segments: ni / 6, chains: chains.length };
     const mesh = new Mesh(g, this.inkMaterial); mesh.frustumCulled = false;
@@ -949,9 +969,9 @@ export class TerrainView {
       // The map looks (decision 125): the ground in greys by height (Venice) or near black lit faintly
       // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
       // to the edge, its lines alone at LOOK_TIME_MARKS_S in LOOK_TIME_LINE (labelled by view/annotations.js).
-      // On the water and the time to the edge; the other overlays keep their own colours (stage C2: the
-      // cyanotype is the page's default, and the overlays must still read).
-      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.equal(0).or(this.overlay.equal(12))), () => {
+      // On the water, its depth and speed, the time to the edge and the stream order; the other overlays
+      // keep their own colours (stage C2: the cyanotype is the page's default, and they must still read).
+      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.lessThanEqual(2).or(this.overlay.equal(12)).or(this.overlay.equal(13))), () => {
         const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
         const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
         const th = th0.mul(LOOK_VALUE_MIX[0]).add(ridge.mul(LOOK_VALUE_MIX[1]));
@@ -978,6 +998,10 @@ export class TerrainView {
         // construction lines. In 3D only: on the map view/annotations.js draws them as smoothed lines.
         const accent = select(MAP_LOOK.equal(1), v3(rgb(LOOK_TIME_LINE[0])), v3(rgb(LOOK_TIME_LINE[1])));
         lk.assign(mix(lk, accent, mk.mul(0.85).mul(this.lookTimeLines).mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
+        // Stream order (V1): the streams as light, brighter by order; drawn here where the look has no
+        // ink (made-up hills), else the ink draws them by order (setInkedStreams).
+        const ordT = clamp(ord.sub(1).div(5), 0, 1);
+        lk.assign(mix(lk, v3(rgb(CYAN_WATER[1])).mul(mix(float(LOOK_ORDER_DIM), float(1), ordT)), select(this.overlay.equal(13).and(ord.greaterThan(0.5)), this.lookOrderCells, float(0))));
         lit.assign(lk);
       });
       // Aerial haze with distance in the 3D view.
@@ -1141,6 +1165,17 @@ export class TerrainView {
   }
 
   // The map's cover legend (null when plant cover is not drawn on the map).
+  // The legend of the depth, speed and stream order overlays in a look (V1): the editor's own words,
+  // the look's light (as the shaders draw them); null for the others.
+  lookLegend() {
+    const k = this.overlay.value;
+    if (!this.mapLook || !(k === 1 || k === 2 || k === 13)) return null;
+    const dim = rgb(CYAN_FLOOD[0]).map((c) => c * LOOK_LIGHT_DIM), light = (t) => dim.map((c) => c + (1 - c) * Math.min(1, Math.max(0, t)));
+    if (k === 1) return { title: 'water depth', entries: [['1 mm', 1e-3], ['1 cm', 1e-2], ['10 cm', 0.1], ['1 m', 1], ['10 m or more', 10]].map(([name, d]) => ({ name, rgb: light((Math.log10(d) - DEPTH_RAMP_LOG10[0]) / (DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0])) })) };
+    if (k === 2) return { title: 'water speed', entries: [['still', 0], ['1 m/s', 1], ['2 m/s', 2], ['3 m/s or faster', 3]].map(([name, v]) => ({ name, rgb: light(v / SPEED_RAMP_MAX_M_PER_S) })) };
+    const top = this._topOrder ?? 6, pale = rgb(CYAN_WATER[1]);
+    return { title: 'stream order', entries: ORDER_NAMES.slice(0, Math.max(1, Math.min(top, ORDER_NAMES.length))).map((name, q) => ({ name, rgb: pale.map((c) => c * (LOOK_ORDER_DIM + (1 - LOOK_ORDER_DIM) * (top > 1 ? q / (top - 1) : 1))) })) };
+  }
   mapLegend() {
     const k = this.overlay.value;
     if (k === 5) return { title: 'suits best', entries: [...COMMUNITY_NAMES.map((name, q) => ({ name, rgb: SUMMER[q] })), { name: 'nothing suits', rgb: BARE_EARTH }] };
@@ -1170,6 +1205,8 @@ export class TerrainView {
   // Trees are drawn in the 3D view with plant cover on, over the water looks (not cut/fill or soil).
   _preparePlants() {
     this.lookTimeLines.value = this.mode === 'plan' ? 0 : 1;
+    this.inkByOrder.value = this.overlay.value === 13 ? 1 : 0;
+    this.lookOrderCells.value = this.inkMesh ? 0 : 1;
     if (this.orbitCamera) {
       const d = this.orbitCamera.position.distanceTo(this.orbitControls.target);
       this.hazeStart.value = d + Math.min(HAZE_BEYOND_TARGET_M, HAZE_BEYOND_SHARE * d);

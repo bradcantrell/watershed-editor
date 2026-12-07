@@ -119,6 +119,8 @@ const LOOK_OUTLET = 'outlet';
 const LOOK_OUTLET_NOTE = (n) => `where ${n} leaves the map`;
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
+const LARGE_SQUARE_M = 30000;           // m across: a square this large (the basin's overview) gets fewer names; chosen
+const LARGE_SQUARE_NAME_SHARE = 0.03;   // there, streams named only where they drain this share of the first named (the Rivanna: 60 km2); chosen
 const DEFAULT_LOOK = 'cyanotype';       // the page's look (Brad's pick, 2026-12-07)
 const TIME_BAND_SMOOTH_M = 60;          // m; the time bands' edges smoothed over this either side before their lines are drawn (Claude (hub) 2026-12-07: the lines read as scattered bits); chosen
 const TIME_LINE_MIN_M = 2000;           // m; time lines shorter than this left out; chosen
@@ -387,8 +389,9 @@ async function start() {
         for (const e of (await (await fetch(new URL(lf, new URL(sc.url, location.href)))).json()).landforms) {
           const pts = e.points_m.map(on).filter(Boolean);
           if (!pts.length) continue;
-          if (e.class === 'Summit' || e.class === 'Gap') state.landforms.push({ text: e.name, tier: 'minor', at: pts[0] });
-          else if (e.class === 'Valley' || e.class === 'Ridge' || e.class === 'Range') state.landforms.push({ text: e.name, tier: 'region', marker: false, at: pts.length > 1 ? pts[0].map((v, q) => (v + pts[1][q]) / 2) : pts[0] });
+          // On a large square (the basin's overview) the ridges and ranges alone: its hundreds of summits bury it.
+          if ((e.class === 'Summit' || e.class === 'Gap') && terrain.extent <= LARGE_SQUARE_M) state.landforms.push({ text: e.name, tier: 'minor', at: pts[0] });
+          else if (e.class === 'Ridge' || e.class === 'Range' || (e.class === 'Valley' && terrain.extent <= LARGE_SQUARE_M)) state.landforms.push({ text: e.name, tier: 'region', marker: false, at: pts.length > 1 ? pts[0].map((v, q) => (v + pts[1][q]) / 2) : pts[0] });
         }
       }
     }
@@ -396,8 +399,29 @@ async function start() {
     view.setInkedStreams(ink);
     state.inkedStreams = ink;   // for the names set along them (view/annotations.js streamPaths)
     state.streamNames = ink ? streamPaths(ink) : [];
-    // The outlet: where the line draining the most leaves the map.
-    const main = ink?.reduce((a, l) => (!a || l.area > a.area ? l : a), null);
+    // A scene drawn round a basin (its outline in scene.json: the overview) names the basin's own
+    // streams alone (not the James beyond the Rivanna's mouth, nor its neighbours' rivers), and puts
+    // the outlet where the basin's largest line leaves it.
+    const sc = state.scene, ol = sc?.meta.outline;
+    let inBasin = () => true;
+    if (ol && terrain) {
+      const f = terrain.extent / (sc.meta.size * sc.meta.cellSize_m), [west, north] = sc.meta.northWest_m;
+      inBasin = (p) => {
+        const x = west + p[0] / f, y = north - p[2] / f;
+        let inside = false;
+        for (let a = 0, b = ol.length - 1; a < ol.length; b = a++) if ((ol[a][1] > y) !== (ol[b][1] > y) && x < (ol[b][0] - ol[a][0]) * (y - ol[a][1]) / (ol[b][1] - ol[a][1]) + ol[a][0]) inside = !inside;
+        return inside;
+      };
+      const mid = (e) => e.path[Math.floor(e.path.length / 2)];
+      state.streamNames = state.streamNames.filter((e) => inBasin(mid(e))).sort((p, q) => q.area - p.area);   // the basin's own names (its ink, all round, stays)
+    }
+    // On a large square, only the streams draining LARGE_SQUARE_NAME_SHARE of the first named.
+    if (terrain && terrain.extent > LARGE_SQUARE_M && state.streamNames.length) {
+      const top = state.streamNames[0].area;
+      state.streamNames = state.streamNames.filter((e) => e.area >= LARGE_SQUARE_NAME_SHARE * top);
+    }
+    // The outlet: where the line draining the most (in the basin, where there is one) leaves the map.
+    const main = ink?.filter((l) => inBasin(l.pts[Math.floor(l.pts.length / 2)])).reduce((a, l) => (!a || l.area > a.area ? l : a), null);
     state.outlet = main ? { at: main.pts[main.pts.length - 1], name: main.name ?? state.streamNames[0]?.text ?? null } : null;
     state.flowCallout = null;
     drawFurniture();
@@ -443,8 +467,19 @@ async function start() {
   // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
   // (the main stem's flow, the leaf), the stream names along their lines, the landforms, the outlet,
   // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
-  function drawLookAnnotations(g, w, h, { clock = true, page = false } = {}) {
+  // clock: true (the date), false, or the words to draw in its place (render_movie's counters);
+  // hide: kinds left out (streams, landforms, outlet, leaf, legend, credit, callouts, frame);
+  // caption: { text, alpha } drawn top left (render_movie's shots).
+  // The depth, speed and stream order overlays' legend in a look (view's lookLegend), as entries.
+  function lookLegendEntries() {
+    const L = view.lookLegend();
+    if (!L) return null;
+    const css = (c) => `rgb(${c.map((v) => Math.round(255 * v)).join(',')})`;
+    return [{ title: true, name: L.title }, ...L.entries.map((e) => ({ line: true, colour: css(e.rgb), name: e.name }))];
+  }
+  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null } = {}) {
     if (!state.mapLook) return null;
+    const hidden = new Set(hide);
     const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value;
     view._fitCameras(w / h);
     const dir = cam.getWorldDirection(new Vector3());
@@ -455,15 +490,15 @@ async function start() {
       return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h];
     };
     const callouts = [];
-    if (state.flowCallout) callouts.push({ text: state.flowCallout.text, at: state.flowCallout.at });
-    const head = view.leafHead();
+    if (state.flowCallout && !hidden.has('callouts')) callouts.push({ text: state.flowCallout.text, at: state.flowCallout.at });
+    const head = hidden.has('leaf') ? null : view.leafHead();
     if (head && Number.isFinite(head.seconds)) {
       const km = head.metres >= 1000 ? `${(head.metres / 1000).toFixed(1)} km` : `${Math.round(head.metres)} m`;
       callouts.push({ text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at });
     }
     const labels = [];
-    if (state.outlet) labels.push({ text: LOOK_OUTLET, note: state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
-    labels.push(...(state.landforms ?? []));
+    if (state.outlet && !hidden.has('outlet')) labels.push({ text: LOOK_OUTLET, note: state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
+    if (!hidden.has('landforms')) labels.push(...(state.landforms ?? []));
     let contours = [];
     const R = state.reading;
     if (view.overlayName === 'edgetime' && R.time && R.timeN === terrain.size) {
@@ -485,10 +520,10 @@ async function start() {
     if (!plan) { const t = view.orbitControls.target, a = project([t.x, t.y / ex, t.z]), b = project([t.x, t.y / ex, t.z - 100]); if (a && b) north = Math.atan2(b[0] - a[0], a[1] - b[1]); }
     const mpp = plan ? view.mapMetresPerPixel(w) : (() => { const t = view.orbitControls.target; return 2 * t.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / h; })();
     const drawn = drawAnnotations(g, w, h, {
-      style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: state.streamNames ?? [], labels, contours,
-      legend: contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : null,
-      metresPerPixel: mpp, north, credit: state.inkedStreams?.length || state.landforms?.length ? LOOK_CREDIT : null, frame: !page && state.mapLook !== 'venice',
-      clock: clock ? clockDate(state.clockStart, water.time).text : null,
+      style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: hidden.has('streams') ? [] : state.streamNames ?? [], labels, contours,
+      legend: hidden.has('legend') ? null : contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : lookLegendEntries(),
+      metresPerPixel: mpp, north, credit: !hidden.has('credit') && (state.inkedStreams?.length || state.landforms?.length) ? LOOK_CREDIT : null, frame: !page && !hidden.has('frame') && state.mapLook !== 'venice',
+      clock: typeof clock === 'string' ? clock : clock ? clockDate(state.clockStart, water.time).text : null, caption,
       dpr: page ? Math.min(window.devicePixelRatio || 1, 2) : undefined,   // the page's canvas is drawn at its pixel ratio
     });
     view._fitCameras(view._w / view._h);
@@ -1402,7 +1437,7 @@ async function start() {
   function drawFurniture() {
     const furniture = document.getElementById('map-furniture');
     if (!furniture || !view) return;
-    const lookOn = !!state.mapLook && (view.overlayName === 'water' || view.overlayName === 'edgetime');
+    const lookOn = !!state.mapLook && ['water', 'depth', 'speed', 'edgetime', 'order'].includes(view.overlayName);
     const show = view.mode === 'plan' || lookOn;
     furniture.hidden = !show;
     if (!show) return;

@@ -43,7 +43,8 @@ export const ANNOTATION_STYLES = {
       major: { size: 24, weight: 700, caps: true }, minor: { size: 11.5, weight: 600, caps: true },
       callout: { size: 14, weight: 600 }, note: { size: 11.5, weight: 400, italic: true },
       river: { size: 19, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 12, weight: 600, italic: true, spacing: 0.1 },
-      contour: { size: 15, weight: 600, caps: true }, clock: { size: 21, weight: 700, caps: true, spacing: 0.06 } },
+      contour: { size: 15, weight: 600, caps: true }, clock: { size: 21, weight: 700, caps: true, spacing: 0.06 },
+      caption: { size: 16, weight: 400 } },
     contourLine: 'rgb(245,245,240)', contourText: 'rgb(255,255,255)', waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(255,255,255)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
@@ -57,7 +58,8 @@ export const ANNOTATION_STYLES = {
       major: { size: 22, weight: 700, caps: true }, minor: { size: 11.5, weight: 600, caps: true },
       callout: { size: 14, weight: 600 }, note: { size: 11.5, weight: 400, italic: true },
       river: { size: 18, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 12, weight: 600, italic: true, spacing: 0.1 },
-      contour: { size: 15, weight: 600, caps: true }, clock: { size: 20, weight: 700, caps: true, spacing: 0.06 } },
+      contour: { size: 15, weight: 600, caps: true }, clock: { size: 20, weight: 700, caps: true, spacing: 0.06 },
+      caption: { size: 16, weight: 400 } },
     contourLine: 'rgb(232,62,160)', contourText: 'rgb(236,242,246)', waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
@@ -166,7 +168,7 @@ export const annotationScale = (H, dpr) => Math.min(H / 1000, LABEL_K_MAX * (dpr
 // [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, streams
 // ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
-// credit, clock (the date's words, top right), frame }.
+// credit, clock (the date's words, top right), caption ({ text, alpha }, top left), frame }.
 export function drawAnnotations(g, W, H, opts) {
   const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st) throw new Error(`no annotation style ${opts.style}`);
@@ -178,6 +180,20 @@ export function drawAnnotations(g, W, H, opts) {
   g.save();
   g.textBaseline = 'alphabetic';
 
+  // A caption, top left in the look's type, a size above the minor names, faded by its alpha (0-1);
+  // kept clear before anything else is placed. Under the legend's place: the legend moves below it.
+  let captionBottom = 0;
+  if (opts.caption?.text && (opts.caption.alpha ?? 1) > 0) {
+    setType(g, st, 'caption', k);
+    const h = st.tiers.caption.size * k, x = 30 * k, y = 30 * k + h;
+    g.save(); g.globalAlpha = Math.min(1, Math.max(0, opts.caption.alpha ?? 1));
+    haloText(g, st, opts.caption.text, x, y, k);
+    g.restore();
+    const w = g.measureText(opts.caption.text).width;
+    placed.push({ x0: 0, x1: x + w + MARGIN_PX * k, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    captionBottom = y + 10 * k;
+    drawn.caption = opts.caption.text;
+  }
   // The date, top right in the look's type: kept clear before anything else is placed.
   if (opts.clock) {
     setType(g, st, 'clock', k);
@@ -269,10 +285,11 @@ export function drawAnnotations(g, W, H, opts) {
   // Legend, top left: a swatch (or dot) and a word each.
   if (opts.legend?.length) {
     g.font = `${400} ${11 * k}px ${st.font}`;
-    let y = 30 * k;
+    let y = 30 * k + captionBottom;
     for (const e of opts.legend) {
+      if (e.title) { g.fillStyle = st.text; g.fillText(e.name, 30 * k, y); y += 17 * k; continue; }   // a heading, no swatch
       if (e.dot) { g.fillStyle = e.colour; g.beginPath(); g.arc(30 * k + 7 * k, y - 4 * k, 3 * k, 0, Math.PI * 2); g.fill(); }
-      else if (e.line) { g.strokeStyle = e.colour; g.lineWidth = 2 * k; g.beginPath(); g.moveTo(30 * k, y - 4 * k); g.lineTo(44 * k, y - 4 * k); g.stroke(); }
+      else if (e.line) { g.strokeStyle = e.colour; g.lineWidth = 3 * k; g.beginPath(); g.moveTo(30 * k, y - 4 * k); g.lineTo(44 * k, y - 4 * k); g.stroke(); }
       else { g.fillStyle = e.colour; g.fillRect(30 * k, y - 10 * k, 14 * k, 10 * k); g.strokeStyle = 'rgba(255,255,255,0.4)'; g.lineWidth = 0.6 * k; g.strokeRect(30 * k, y - 10 * k, 14 * k, 10 * k); }
       g.fillStyle = st.text; g.fillText(e.name, 52 * k, y);
       y += 17 * k;

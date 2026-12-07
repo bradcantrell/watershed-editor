@@ -61,9 +61,15 @@
 //   "panel": true,                           // the section panel drawn in, bottom left
 //   "furniture": true,                       // on the map: the scale bar, north arrow and legend drawn in
 //   "look": "venice" | "cyanotype" | "prussian",   // a map look (decision 125; as ?look=); without one, the editor's own colours (?look=colour)
-//   "annotations": { "flowAt": [0.45, 0.6], "clock": true }   // in a look: its annotations drawn in (view/annotations.js
+//   "annotations": { "flowAt": [0.45, 0.6], "clock": "date" }   // in a look: its annotations drawn in (view/annotations.js
 //                                            // through the page's drawLookAnnotations); flowAt: the live flow callout on the
-//                                            // stream nearest there, read again every readingEvery frames; clock: the date
+//                                            // stream nearest there, read again every readingEvery frames;
+//                                            // clock: "date" (the default; with keyed seasons it follows the season's day),
+//                                            //   "month" (its name only), { "years": "ground" | "longTerm" | "beaver",
+//                                            //   "format": "year {n}" | "{n} years" } (a counter, thousands separated), or false;
+//                                            // caption: [{ "text": "...", "from": 0, "to": 90 }] (frames) drawn top left,
+//                                            //   fading in and out over CAPTION_FADE_S;
+//                                            // hide: kinds left out: streams, landforms, outlet, leaf, legend, credit, callouts, frame
 // }
 // Each frame's log also has renderMs (the GPU's drawing and its readback) and annotateMs (the
 // annotations drawn in), for the looks' cost a frame. "timing": n draws each written frame n more
@@ -201,7 +207,7 @@ async function renderShot({ spec, only }) {
   if (spec.lodges === false) { const setLodges = view.setLodges.bind(view); view.setLodges = () => setLodges([]); view.setLodges([]); }
   const { pickDown } = await import('/dev/lib/helpers.js');
   const { drawMapFurniture } = await import('/view/mapFurniture.js');
-  const { clockDate } = await import('/interface/clock.js');
+  const { clockDate, seasonDate, yearsText } = await import('/interface/clock.js');
   const { tripTime, LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js');
   const { Vector3 } = await import('three');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
@@ -377,6 +383,37 @@ async function renderShot({ spec, only }) {
     cam.lookAt(tx, ty, tz); cam.updateProjectionMatrix();
   }
   let leafAnim = null, card = null, profile = null, flowAt = null, lastDrawn = null, frameCost = null;
+  // The annotations' clock, caption and hidden kinds at a frame (spec.annotations).
+  const CAPTION_FADE_S = 0.5;   // s of the film a caption takes to fade in, and out; chosen (Claude (hub))
+  const KINDS = ['streams', 'landforms', 'outlet', 'leaf', 'legend', 'credit', 'callouts', 'frame'];
+  if (spec.annotations) {
+    const a = spec.annotations, c = a.clock;
+    for (const k of a.hide ?? []) if (!KINDS.includes(k)) fail(`annotations.hide: no kind "${k}" (${KINDS.join(', ')})`);
+    if (!(c === undefined || c === true || c === false || c === 'date' || c === 'month' || (c && ['ground', 'longTerm', 'beaver'].includes(c.years) && /\{n\}/.test(c.format ?? '{n}'))))
+      fail(`annotations.clock: "date", "month", false or { years: "ground" | "longTerm" | "beaver", format: "... {n} ..." }, not ${JSON.stringify(c)}`);
+    for (const cp of a.caption ?? []) if (!(typeof cp.text === 'string' && cp.from <= cp.to)) fail(`annotations.caption: { text, from, to } with from <= to, not ${JSON.stringify(cp)}`);
+  }
+  function dateNow() {
+    // With keyed seasons the date follows the season's day (its time of day the water clock's);
+    // otherwise the water clock from its start.
+    return seasonKeys ? seasonDate(state.clockStart, w.water.time, +state.seasonDay) : clockDate(state.clockStart, w.water.time);
+  }
+  function clockText() {
+    const c = spec.annotations?.clock;
+    if (c === false) return false;
+    if (c === 'month') return dateNow().text.replace(/^\d+ /, '').replace(/,.*$/, '');
+    if (c && typeof c === 'object') {
+      const n = c.years === 'ground' ? w.erosion.years ?? 0 : c.years === 'longTerm' ? w.longTerm.years ?? 0 : (w.beaver.years ?? 0) + (w.beaver.yearAcc ?? 0);
+      return yearsText(n, c.format ?? '{n}');
+    }
+    return dateNow().text;
+  }
+  function lookOpts(frame) {
+    const a = spec.annotations ?? {}, fade = CAPTION_FADE_S * (spec.fps ?? 30);
+    const cp = (a.caption ?? []).find((c) => frame >= c.from && frame <= c.to);
+    const caption = cp ? { text: cp.text, alpha: Math.min(1, (frame - cp.from + 1) / fade, (cp.to - frame + 1) / fade) } : null;
+    return { clock: clockText(), hide: a.hide ?? [], caption };
+  }
   view.setLeafLineScale(W / 1600);   // the leaf's line as wide as on a 1600-pixel-wide screen
   // The reading overlays (the time to the edge, the stream order, streams on the map) are worked out
   // by the page's loop, which is paused here: so they are worked out here, before the first frame
@@ -436,7 +473,7 @@ async function renderShot({ spec, only }) {
       const a = spec.annotations;
       if (a.flowAt && (flowAt === null || frame - flowAt >= (spec.readingEvery ?? 30))) { await w.setFlowCallout(at(a.flowAt)); flowAt = frame; if (!state.flowCallout) fail(`no flow callout at ${JSON.stringify(a.flowAt)} (frame ${frame})`); }
       const t2 = performance.now();
-      lastDrawn = w.drawLookAnnotations(g, W, H, { clock: a.clock !== false });
+      lastDrawn = w.drawLookAnnotations(g, W, H, lookOpts(frame));
       annotateMs = performance.now() - t2;
     }
     frameCost = { renderMs: +(t1 - t0).toFixed(1), annotateMs: annotateMs === null ? null : +annotateMs.toFixed(2), drawn: lastDrawn };
@@ -445,7 +482,7 @@ async function renderShot({ spec, only }) {
       const time = async (n) => { const ms = []; for (let r = 0; r < n; r++) { const a = performance.now(); await view.renderToPixels(W, H); ms.push(performance.now() - a); } return ms; };
       const lookMs = await time(spec.timing);
       let ann = [];
-      if (spec.look && spec.annotations) { const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sg = sc.getContext('2d'); for (let r = 0; r < spec.timing; r++) { sg.clearRect(0, 0, W, H); const a = performance.now(); w.drawLookAnnotations(sg, W, H, { clock: spec.annotations.clock !== false }); ann.push(performance.now() - a); } }
+      if (spec.look && spec.annotations) { const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sg = sc.getContext('2d'); for (let r = 0; r < spec.timing; r++) { sg.clearRect(0, 0, W, H); const a = performance.now(); w.drawLookAnnotations(sg, W, H, lookOpts(frame)); ann.push(performance.now() - a); } }
       let plainMs = null;
       if (spec.look) { const keepFlow = state.flowCallout; await w.setMapLook(''); placeCamera(frame); plainMs = med(await time(spec.timing)); await w.setMapLook(spec.look); state.flowCallout = keepFlow; placeCamera(frame); }
       frameCost.timing = { n: spec.timing, lookMs: med(lookMs), plainMs, annotateMs: ann.length ? med(ann) : null };
@@ -481,7 +518,7 @@ async function renderShot({ spec, only }) {
     if (!inWarm && (!only || only.includes(f))) {
       await freshReading(f);
       written.push(await writeFrame(f));
-      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: clockDate(state.clockStart, w.water.time).text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
+      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: dateNow().text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
     }
   }
   const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions

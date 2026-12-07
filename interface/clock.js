@@ -40,6 +40,15 @@ export function clockDate(start, seconds) {
   const mins = Math.floor((doy - Math.floor(doy)) * 24 * 60 + 1e-6), hh = Math.floor(mins / 60) % 24, mm = mins % 60;
   return { dayOfYear: doy, text: `${d + 1} ${MONTHS[m]}, ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}` };
 }
+// The date when the season is keyed to a day of its own (a film's season keys, render_movie): that
+// day, at the water clock's time of day.
+export function seasonDate(start, seconds, seasonDay) {
+  const frac = (((start + seconds / DAY_S) % 1) + 1) % 1;
+  return clockDate(Math.floor(seasonDay) + frac, 0);
+}
+// A count of years as a film's clock: format with {n} for the count, rounded, thousands separated
+// ("year {n}" -> "year 12,000").
+export const yearsText = (years, format = '{n}') => format.replace('{n}', Math.round(years).toLocaleString('en-US'));
 // The start for a season's day of the year: that day at CLOCK_START_HOUR.
 export const clockStartFor = (dayOfYear) => Math.floor(dayOfYear) + CLOCK_START_HOUR / 24;
 
