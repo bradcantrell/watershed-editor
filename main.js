@@ -121,6 +121,7 @@ const LOOK_OUTLET_MEETS = (n, m) => `where the ${n} meets the ${m}`;   // the ri
 const riverShort = (n) => n.replace(/ River$/, '');
 const LOOK_TIME_WORDS = ['1 hour', '6 hours', '1 day', '3 days'];     // LOOK_TIME_MARKS_S, in words
 const LOOK_TIME_LEGEND = 'time for water to reach the edge';
+const READOUT_CUTFILL_LOOK = (c, f) => `cut / fill at full strength for <span class="hv">${c}</span> worn away (magenta) and <span class="hv">${f}</span> laid down (white)`;   // the look's colours (V2)
 const LARGE_SQUARE_M = 30000;           // m across: a square this large (the basin's overview) gets fewer names; chosen
 const LARGE_SQUARE_NAME_SHARE = 0.03;   // there, streams named only where they drain this share of the first named (the Rivanna: 60 km2); chosen
 const DEFAULT_LOOK = 'cyanotype';       // the page's look (Brad's pick, 2026-12-07)
@@ -477,7 +478,7 @@ async function start() {
   // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
   // clock: true (the date), false, or the words to draw in its place (render_movie's counters);
   // hide: kinds left out (streams, landforms, outlet, leaf, legend, credit, callouts, frame);
-  // caption: { text, alpha } drawn top left (render_movie's shots).
+  // caption: { text, alpha } drawn top left; typeScale, captionScale: a film's larger type (render_movie's shots).
   // The depth, speed and stream order overlays' legend in a look (view's lookLegend), as entries.
   function lookLegendEntries() {
     const L = view.lookLegend();
@@ -485,7 +486,7 @@ async function start() {
     const css = (c) => `rgb(${c.map((v) => Math.round(255 * v)).join(',')})`;
     return [{ title: true, name: L.title }, ...L.entries.map((e) => ({ line: true, colour: css(e.rgb), name: e.name }))];
   }
-  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null } = {}) {
+  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null, typeScale = 1, captionScale = null } = {}) {
     if (!state.mapLook) return null;
     const hidden = new Set(hide);
     const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value;
@@ -531,7 +532,7 @@ async function start() {
       style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: hidden.has('streams') ? [] : state.streamNames ?? [], labels, contours,
       legend: hidden.has('legend') ? null : contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : lookLegendEntries(),
       metresPerPixel: mpp, north, credit: !hidden.has('credit') && (state.inkedStreams?.length || state.landforms?.length) ? LOOK_CREDIT : null, frame: !page && !hidden.has('frame') && state.mapLook !== 'venice',
-      clock: typeof clock === 'string' ? clock : clock ? clockDate(state.clockStart, water.time).text : null, caption,
+      clock: typeof clock === 'string' ? clock : clock ? clockDate(state.clockStart, water.time).text : null, caption, typeScale, captionScale: captionScale ?? undefined,
       dpr: page ? Math.min(window.devicePixelRatio || 1, 2) : undefined,   // the page's canvas is drawn at its pixel ratio
     });
     view._fitCameras(view._w / view._h);
@@ -1445,7 +1446,7 @@ async function start() {
   function drawFurniture() {
     const furniture = document.getElementById('map-furniture');
     if (!furniture || !view) return;
-    const lookOn = !!state.mapLook && ['water', 'depth', 'speed', 'edgetime', 'order'].includes(view.overlayName);
+    const lookOn = !!state.mapLook && ['water', 'depth', 'speed', 'cutfill', 'edgetime', 'order'].includes(view.overlayName);
     const show = view.mode === 'plan' || lookOn;
     furniture.hidden = !show;
     if (!show) return;
@@ -1789,7 +1790,7 @@ async function start() {
       const st = state.reading.stats;
       lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : READING_WAIT_LINE);
     }
-    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(`cut / fill at full colour for <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink) and <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
+    if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(state.mapLook ? READOUT_CUTFILL_LOOK(cm(state.cutFillScale), cm(state.fillScale)) : `cut / fill at full colour for <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink) and <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
       const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
       lines.push(`beavers <span class="hv">${beaver.colonies.filter((c) => c.active).length}</span> families, <span class="hv">${beaver.dams.filter((d) => d.standing).length}</span> dams, ponds <span class="hv">${ha(beaver.stats.pondCells)}</span> ha, meadows they left <span class="hv">${ha(beaver.stats.meadowCells)}</span> ha`);

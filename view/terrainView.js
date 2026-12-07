@@ -105,6 +105,12 @@ const LOOK_HILLSHADE = 0.35;           // share of the hillshade in Venice's val
 const VENICE_WATER = [64, 170, 190], VENICE_ACCENT = [95, 208, 224];   // Brad's palette
 const VENICE_STREAK = [178, 236, 246];      // the moving streaks on Venice's water, a paler cyan; chosen
 const PRUSSIAN_STREAK = [50, 100, 150];     // the moving streaks on the Prussian print's pale water, darker lanes of the ground's blue; chosen
+const LOOK_CUT = [232, 62, 160];            // the looks' cut and fill as light: cut the construction line's magenta; chosen (Claude (hub), V2)
+const LOOK_FILL = [236, 242, 246];          // fill near-white; chosen
+const LOOK_CUTFILL_MAX = 0.9;               // their strength at full scale; chosen
+const LOOK_BARE_COVER = 0.2;                // plant cover under this reads as bare ground in the looks; chosen (Claude (hub), V2: about 0.2)
+const LOOK_BARE_GREY = [0.13, 0.14, 0.15];  // bare ground's lift: lighter and greyer; chosen
+const LOOK_BARE_SHARE = 0.7;                // how far bare ground goes to it; chosen
 const LOOK_LIGHT_DIM = 0.55;                // the looks' depth and speed: the shallowest, slowest water's light against the flood's dimmest; chosen
 const LOOK_ORDER_DIM = 0.45;                // the looks' stream order: a first-order stream's light against the largest's; chosen
 const LOOK_STREAK_SHARE = 0.6;              // how far a streak's middle goes to its colour in the looks; chosen
@@ -735,7 +741,7 @@ export class TerrainView {
     const L = this._leaf; if (!L?.at || !this.leafMarker) return;
     const e = this.exaggeration.value, cam = this.camera, p = new Vector3(L.at.x, (L.at.y + LEAF_LIFT_M) * e, L.at.z);
     const mPerPx = cam.isPerspectiveCamera ? 2 * p.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / hPx : (cam.top - cam.bottom) / cam.zoom / hPx;
-    const r = Math.max(LEAF_MARKER_M, LEAF_MARKER_MIN_PX * this.leafLineScale * mPerPx);
+    const r = Math.max(LEAF_MARKER_M, LEAF_MARKER_MIN_PX * this.leafLineScale * (this.leafMarkerScale ?? 1) * mPerPx);   // leafMarkerScale: a film's larger marker (render_movie)
     this.leafMarker.scale.setScalar(r);
     this.leafMarker.position.set(p.x, p.y + r * 0.5, p.z);
   }
@@ -969,9 +975,9 @@ export class TerrainView {
       // The map looks (decision 125): the ground in greys by height (Venice) or near black lit faintly
       // in blue (cyanotype), shaded; forest a darker mottled texture rather than green; on the time
       // to the edge, its lines alone at LOOK_TIME_MARKS_S in LOOK_TIME_LINE (labelled by view/annotations.js).
-      // On the water, its depth and speed, the time to the edge and the stream order; the other overlays
-      // keep their own colours (stage C2: the cyanotype is the page's default, and they must still read).
-      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.lessThanEqual(2).or(this.overlay.equal(12)).or(this.overlay.equal(13))), () => {
+      // On the water, its depth and speed, cut and fill, the time to the edge and the stream order; the
+      // other overlays keep their own colours (stage C2: the cyanotype is the page's default, and they must still read).
+      If(MAP_LOOK.greaterThan(0.5).and(this.overlay.lessThanEqual(3).or(this.overlay.equal(12)).or(this.overlay.equal(13))), () => {
         const th0 = clamp(vWorld.y.sub(LOOK_HEIGHTS.x).div(max(LOOK_HEIGHTS.y.sub(LOOK_HEIGHTS.x), 1)), 0, 1);
         const ridge = clamp(vRelief.div(LOOK_RELIEF_SPAN_M).mul(0.5).add(0.5), 0, 1);
         const th = th0.mul(LOOK_VALUE_MIX[0]).add(ridge.mul(LOOK_VALUE_MIX[1]));
@@ -998,6 +1004,15 @@ export class TerrainView {
         // construction lines. In 3D only: on the map view/annotations.js draws them as smoothed lines.
         const accent = select(MAP_LOOK.equal(1), v3(rgb(LOOK_TIME_LINE[0])), v3(rgb(LOOK_TIME_LINE[1])));
         lk.assign(mix(lk, accent, mk.mul(0.85).mul(this.lookTimeLines).mul(select(this.overlay.equal(12).and(tE.greaterThan(0)), float(1), float(0)))));
+        // Bare ground (plant cover under about LOOK_BARE_COVER) a little lighter and greyer, so a
+        // clearing reads and fills in as the plants come back (V2, T4).
+        const allCover = clamp(vCoverA.x.add(vCoverA.y).add(vCoverA.z).add(vCoverA.w).add(vCoverW), 0, 1);
+        const bare = float(1).sub(smoothstep(LOOK_BARE_COVER * 0.5, LOOK_BARE_COVER, allCover)).mul(this.plantsOn);
+        lk.assign(mix(lk, lk.mul(0.6).add(v3(LOOK_BARE_GREY)), bare.mul(LOOK_BARE_SHARE)));
+        // Cut and fill (V2, T2): as light on the dark ground, cut magenta, fill near-white, stronger the
+        // more the ground changed (the editor's scale: full at the run's 98th percentile).
+        const cfOn = smoothstep(CUTFILL_FIRST_FADE, 1, tcf).mul(select(this.overlay.equal(3), float(1), float(0)));
+        lk.assign(mix(lk, select(isCut, v3(rgb(LOOK_CUT)), v3(rgb(LOOK_FILL))), cfOn.mul(LOOK_CUTFILL_MAX)));
         // Stream order (V1): the streams as light, brighter by order; drawn here where the look has no
         // ink (made-up hills), else the ink draws them by order (setInkedStreams).
         const ordT = clamp(ord.sub(1).div(5), 0, 1);
@@ -1121,6 +1136,18 @@ export class TerrainView {
   setContours(intervalM) { this.contours.value = Math.max(0, intervalM); }
   setCutFillScale(cut, fill = cut) { this.cutFillScale.value = Math.max(1e-3, cut); this.fillScale.value = Math.max(1e-3, fill); }
   // Metres of ground per CSS pixel in the map view (for the scale bar).
+  // The map showing widthM metres across a frame of this aspect (null: the whole fit, zoom 1), from
+  // the plan camera's own frustum for the aspect: contain with a margin in the editor's colours,
+  // cover in a look (V2: render_movie took the editor's fit, so a look's map showed half its width).
+  // Returns the width shown, m.
+  setMapWidth(widthM, aspect) {
+    const c = this.planCamera;
+    this._fitCameras(aspect);
+    const full = c.right - c.left;
+    c.zoom = widthM > 0 ? full / widthM : 1;
+    c.updateProjectionMatrix();
+    return full / c.zoom;
+  }
   mapMetresPerPixel(cssWidth) {
     const c = this.planCamera;
     return c ? (c.right - c.left) / c.zoom / Math.max(cssWidth, 1) : 0;
@@ -1169,7 +1196,8 @@ export class TerrainView {
   // the look's light (as the shaders draw them); null for the others.
   lookLegend() {
     const k = this.overlay.value;
-    if (!this.mapLook || !(k === 1 || k === 2 || k === 13)) return null;
+    if (!this.mapLook || !(k === 1 || k === 2 || k === 3 || k === 13)) return null;
+    if (k === 3) return { title: 'cut and fill', entries: [{ name: 'worn away', rgb: rgb(LOOK_CUT) }, { name: 'laid down', rgb: rgb(LOOK_FILL) }] };
     const dim = rgb(CYAN_FLOOD[0]).map((c) => c * LOOK_LIGHT_DIM), light = (t) => dim.map((c) => c + (1 - c) * Math.min(1, Math.max(0, t)));
     if (k === 1) return { title: 'water depth', entries: [['1 mm', 1e-3], ['1 cm', 1e-2], ['10 cm', 0.1], ['1 m', 1], ['10 m or more', 10]].map(([name, d]) => ({ name, rgb: light((Math.log10(d) - DEPTH_RAMP_LOG10[0]) / (DEPTH_RAMP_LOG10[1] - DEPTH_RAMP_LOG10[0])) })) };
     if (k === 2) return { title: 'water speed', entries: [['still', 0], ['1 m/s', 1], ['2 m/s', 2], ['3 m/s or faster', 3]].map(([name, v]) => ({ name, rgb: light(v / SPEED_RAMP_MAX_M_PER_S) })) };

@@ -168,10 +168,16 @@ export const annotationScale = (H, dpr) => Math.min(H / 1000, LABEL_K_MAX * (dpr
 // [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, streams
 // ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
-// credit, clock (the date's words, top right), caption ({ text, alpha }, top left), frame }.
+// credit, clock (the date's words, top right), caption ({ text, alpha }, top left), frame,
+// typeScale and captionScale (a film's larger type) }.
 export function drawAnnotations(g, W, H, opts) {
-  const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
-  if (!st) throw new Error(`no annotation style ${opts.style}`);
+  const st0 = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
+  if (!st0) throw new Error(`no annotation style ${opts.style}`);
+  // A film's type larger than the page's (V2: at 1920 the page's sizes are too small for a phone):
+  // every tier and its halo times typeScale, the caption times captionScale (typeScale's when not given).
+  const ts = opts.typeScale ?? 1, cs = opts.captionScale ?? ts;
+  const st = ts === 1 && cs === 1 ? st0 : { ...st0, haloPx: st0.haloPx * Math.sqrt(ts),
+    tiers: Object.fromEntries(Object.entries(st0.tiers).map(([n, t]) => [n, { ...t, size: t.size * (n === 'caption' ? cs : ts) }])) };
   // The type's scale: the frame's height over 1000, held to LABEL_K_MAX a device pixel (opts.dpr: the
   // page's pixel ratio, or a still's height over 1080), so labels never grow large on a big window
   // (Brad 2026-12-07: all looks).

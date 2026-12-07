@@ -70,6 +70,9 @@
 //                                            // caption: [{ "text": "...", "from": 0, "to": 90 }] (frames) drawn top left,
 //                                            //   fading in and out over CAPTION_FADE_S;
 //                                            // hide: kinds left out: streams, landforms, outlet, leaf, legend, credit, callouts, frame
+//                                            // scale: every label tier times this (the page's 1; films about 1.8);
+//                                            // captionScale: the caption's (scale's when not given; films about 2.5);
+//                                            // leafScale: the leaf's marker's least size on screen times this
 // }
 // Each frame's log also has renderMs (the GPU's drawing and its readback) and annotateMs (the
 // annotations drawn in), for the looks' cost a frame. "timing": n draws each written frame n more
@@ -367,11 +370,10 @@ async function renderShot({ spec, only }) {
     const get = (f, d) => keyed(camKeys, frame, f) ?? d;
     const [tx, tz] = at(get('target', [0.5, 0.5]));
     if (view.mode === 'plan') {
-      const half = L() / 2 * 1.04, hw = aspect >= 1 ? half * aspect : half, cam = view.planCamera;
+      const cam = view.planCamera, km = get('widthKm', null);
       cam.position.set(tx, 100000, tz); view.planControls.target.set(tx, 0, tz);
-      mapWidthM = get('widthKm', 2 * hw / 1000) * 1000;
-      cam.zoom = (2 * hw) / mapWidthM;
-      cam.lookAt(tx, 0, tz); cam.updateProjectionMatrix();
+      cam.lookAt(tx, 0, tz);
+      mapWidthM = view.setMapWidth(km === null ? null : km * 1000, aspect);   // widthKm: the frame's width, in every look
       return;
     }
     const e = view.exaggeration.value, ty = (groundAt(tx, tz) + get('targetHeightM', 0)) * e;
@@ -412,9 +414,10 @@ async function renderShot({ spec, only }) {
     const a = spec.annotations ?? {}, fade = CAPTION_FADE_S * (spec.fps ?? 30);
     const cp = (a.caption ?? []).find((c) => frame >= c.from && frame <= c.to);
     const caption = cp ? { text: cp.text, alpha: Math.min(1, (frame - cp.from + 1) / fade, (cp.to - frame + 1) / fade) } : null;
-    return { clock: clockText(), hide: a.hide ?? [], caption };
+    return { clock: clockText(), hide: a.hide ?? [], caption, typeScale: a.scale ?? 1, captionScale: a.captionScale ?? null };
   }
   view.setLeafLineScale(W / 1600);   // the leaf's line as wide as on a 1600-pixel-wide screen
+  view.leafMarkerScale = spec.annotations?.leafScale ?? 1;   // the marker's least size on screen, larger in a film (V2: lost among the crowns)
   // The reading overlays (the time to the edge, the stream order, streams on the map) are worked out
   // by the page's loop, which is paused here: so they are worked out here, before the first frame
   // that draws one and every readingEvery frames after (the water moves under them).
