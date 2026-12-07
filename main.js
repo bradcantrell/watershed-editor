@@ -489,6 +489,7 @@ async function start() {
       legend: contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : null,
       metresPerPixel: mpp, north, credit: state.inkedStreams?.length || state.landforms?.length ? LOOK_CREDIT : null, frame: !page && state.mapLook !== 'venice',
       clock: clock ? clockDate(state.clockStart, water.time).text : null,
+      dpr: page ? Math.min(window.devicePixelRatio || 1, 2) : undefined,   // the page's canvas is drawn at its pixel ratio
     });
     view._fitCameras(view._w / view._h);
     return drawn;

@@ -211,8 +211,10 @@ function wideLine(n, material) {
 // Width by drainage area, as a share of the scene's largest (the square root of it, so the steps between
 // a first-order line and the main stem read at a glance; Claude (hub) 2026-12-07: the Venice map's
 // main channels are bold bands, the least ones hairlines, several times thinner).
-const INK_WIDTH_M = [2, 24];      // m, drawn width from the least share to the main stem; chosen
-const INK_MIN_PX = [0.9, 10];     // px per 1000 px of height, the least width likewise; chosen (Venice at 900 px tall: hairlines of 1 px, main channels 8-10 px)
+const INK_WIDTH_M = [1, 12];      // m, drawn width from the least share to the main stem; chosen (Brad 2026-12-07: half the 2-24 m before, too heavy)
+const INK_MIN_PX = [0.6, 5];      // px per 1000 px of height, the least width likewise; chosen (half the 0.9-10 before)
+const INK_ALPHA = 0.55;           // the ink's opacity, so the water it carries shows through; chosen (Brad: about 0.5-0.6)
+const INK_FADE_M = [0.03, 0.4];   // m of water over the ground beyond the channel (a flood's film) over which the ink fades out, the water's light taking its place; chosen
 const INK_LIFT_M = 3;                             // m above the ground, so the ribbon is not lost in it; chosen
 // A continuous strip a chained line (setInkedStreams): two vertices a point, set out in screen
 // space either side of it along the mitre of its two segments (the mitre's length held to
@@ -243,7 +245,7 @@ function smoothChain(pts, w) {
   });
   return { pts: out, w: rw };
 }
-function inkMaterial(ex, res, colour) {
+function inkMaterial(ex, res, colour, water = null, N = 0, dx = 1) {
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide });   // both sides, as the leaf's
   m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -16;
   const W = attribute('inkWidth', 'vec2'), sideOf = attribute('inkSide', 'float');
@@ -265,7 +267,17 @@ function inkMaterial(ex, res, colour) {
   const off = nm.mul(sideOf).mul(half).mul(mitre).div(sq);
   m.vertexNode = vec4(cc.xy.add(off.mul(cc.w)), cc.z, cc.w);
   m.colorNode = colour;
-  m.opacityNode = float(1);
+  // Partly clear, and fading out where a flood's water stands over the ground at the line (beyond
+  // its channel): there the water's light takes the ink's place (Brad 2026-12-07).
+  let fade = float(1);
+  if (water) {
+    const { depth, channel: CH } = water.heightNodes();
+    const P = attribute('position', 'vec3'), k = clamp(int(floor(P.z.div(dx))), int(0), int(N - 1)).mul(N).add(clamp(int(floor(P.x.div(dx))), int(0), int(N - 1)));
+    const f = CH.element(k), inCh = fract(f.y.mul(0.5)).greaterThan(0.25).and(f.z.greaterThan(0)).and(f.w.greaterThan(0)).and(depth.element(k).lessThanEqual(f.z.mul(f.w).div(dx)));
+    const film = select(inCh, float(0), depth.element(k));
+    fade = varying(float(1).sub(smoothstep(INK_FADE_M[0], INK_FADE_M[1], film)), 'vInkFade');
+  }
+  m.opacityNode = fade.mul(INK_ALPHA);
   return m;
 }
 const LEAF_MARKER_MATERIAL = new MeshBasicNodeMaterial({ color: displayColour(0xffb020) });
@@ -554,7 +566,9 @@ export class TerrainView {
     if (!lines?.length) return;
     this.inkRes ??= uniform(new Vector2(1600, 900));
     this.inkColour ??= uniform(new Vector3(...this._inkColourFor(Math.max(1, MAP_LOOKS.indexOf(this.mapLook)))));
-    this.inkMaterial ??= inkMaterial(this.exaggeration, this.inkRes, this.inkColour);
+    // Rebuilt each time: it reads this landscape's water (its depth, to fade where a flood stands).
+    this.inkMaterial?.dispose();
+    this.inkMaterial = inkMaterial(this.exaggeration, this.inkRes, this.inkColour, this.water, this.terrain?.size ?? 0, this.terrain?.cellSize ?? 1);
     // Chains: each line runs on into the line it joins where it is that line's largest feeder, so a
     // stream is one strip from its head to where it meets a larger one (Claude (hub) 2026-12-07:
     // separate capped segments made lumpy joins).

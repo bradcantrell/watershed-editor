@@ -26,10 +26,12 @@ const EDGE_PX = 24;          // px per 1000 of height: no anchor nearer the fram
 const ALONG_TURN = 0.35;     // rad, the most a name along a line turns from one letter to the next; chosen
 const ALONG_TILT = 1.5;      // rad, the steepest a name along a line may sit from level (a river running up the frame is named up it); chosen
 const ALONG_SMOOTH = 3;      // samples (half a letter's height apart) averaged each side: the name follows the valley, not each meander; chosen
+const LABEL_K_MAX = 0.9;     // the type's scale at most, a device pixel (a 1000 px tall frame's sizes at 0.9); chosen
 const ALONG_STEP_PX = 6;     // px per 1000 of height between the places tried along a line; chosen
 
 // Each look's type and colours. rgb as css strings. Sizes in px per 1000 px of the frame's height,
-// so the tiers hold at 1080 and at 4K (Claude (hub) 2026-12-06).
+// so the tiers hold at 1080 and at 4K (Claude (hub) 2026-12-06), held to LABEL_K_MAX; a fifth smaller
+// than first drawn (Brad 2026-12-07: too big at times).
 export const ANNOTATION_STYLES = {
   // Brad's Venice archipelago maps: grey ground, one accent (cyan) for water only, white labels
   // with a dark halo, letter-spaced italic caps for regions, short cyan italic notes.
@@ -37,26 +39,26 @@ export const ANNOTATION_STYLES = {
     font: "'Helvetica Neue', Arial, sans-serif",
     text: 'rgb(255,255,255)', halo: 'rgb(38,42,46)', haloPx: 3,
     accent: 'rgb(95,208,224)', water: 'rgb(64,170,190)', line: 'rgba(255,255,255,0.85)',
-    tiers: { region: { size: 21, weight: 400, italic: true, caps: true, spacing: 0.32 },
-      major: { size: 30, weight: 700, caps: true }, minor: { size: 14, weight: 600, caps: true },
-      callout: { size: 17, weight: 600 }, note: { size: 14, weight: 400, italic: true },
-      river: { size: 24, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 15, weight: 600, italic: true, spacing: 0.1 },
-      contour: { size: 19, weight: 600, caps: true }, clock: { size: 26, weight: 700, caps: true, spacing: 0.06 } },
-    contourLine: 'rgb(245,245,240)', waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(255,255,255)', dotRing: 'rgb(38,42,46)',
+    tiers: { region: { size: 17, weight: 400, italic: true, caps: true, spacing: 0.32 },
+      major: { size: 24, weight: 700, caps: true }, minor: { size: 11.5, weight: 600, caps: true },
+      callout: { size: 14, weight: 600 }, note: { size: 11.5, weight: 400, italic: true },
+      river: { size: 19, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 12, weight: 600, italic: true, spacing: 0.1 },
+      contour: { size: 15, weight: 600, caps: true }, clock: { size: 21, weight: 700, caps: true, spacing: 0.06 } },
+    contourLine: 'rgb(245,245,240)', contourText: 'rgb(255,255,255)', waterText: 'rgb(150,228,240)', noteColour: 'rgb(95,208,224)', dot: 'rgb(255,255,255)', dotRing: 'rgb(38,42,46)',
     panel: null, furniture: 'rgb(255,255,255)', credit: 'rgba(255,255,255,0.75)',
   },
   // The flume's films: near black, the water as blue light, white type, thin magenta construction
   // lines for leaders, the scale and the frame.
   cyanotype: {
-    font: "'Courier New', monospace",
-    text: 'rgb(236,242,246)', halo: 'rgba(0,0,0,0.85)', haloPx: 2,
+    font: "'Helvetica Neue', Arial, sans-serif",   // as Venice's (Brad 2026-12-07: Courier read too large and heavy)
+    text: 'rgb(236,242,246)', halo: 'rgba(0,0,0,0.85)', haloPx: 2.5,
     accent: 'rgb(232,62,160)', water: 'rgb(120,170,200)', line: 'rgb(232,62,160)',
-    tiers: { region: { size: 20, weight: 400, caps: true, spacing: 0.4 },
-      major: { size: 27, weight: 700, caps: true }, minor: { size: 14, weight: 400, caps: true },
-      callout: { size: 17, weight: 700 }, note: { size: 14, weight: 400, italic: true },
-      river: { size: 22, weight: 700, spacing: 0.18 }, stream: { size: 14, weight: 400, spacing: 0.12 },
-      contour: { size: 18, weight: 400, caps: true }, clock: { size: 24, weight: 700, caps: true, spacing: 0.1 } },
-    contourLine: 'rgb(232,62,160)', waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
+    tiers: { region: { size: 16, weight: 400, italic: true, caps: true, spacing: 0.32 },
+      major: { size: 22, weight: 700, caps: true }, minor: { size: 11.5, weight: 600, caps: true },
+      callout: { size: 14, weight: 600 }, note: { size: 11.5, weight: 400, italic: true },
+      river: { size: 18, weight: 600, italic: true, spacing: 0.14 }, stream: { size: 12, weight: 600, italic: true, spacing: 0.1 },
+      contour: { size: 15, weight: 600, caps: true }, clock: { size: 20, weight: 700, caps: true, spacing: 0.06 } },
+    contourLine: 'rgb(232,62,160)', contourText: 'rgb(236,242,246)', waterText: 'rgb(170,214,238)', noteColour: 'rgb(150,200,228)', dot: 'rgb(236,242,246)', dotRing: 'rgb(232,62,160)',
     panel: null, furniture: 'rgb(232,62,160)', credit: 'rgba(236,242,246,0.7)',
   },
 };
@@ -158,6 +160,8 @@ function placeAlong(g, st, it, project, k, W, H, placed) {
   return true;
 }
 
+export const annotationScale = (H, dpr) => Math.min(H / 1000, LABEL_K_MAX * (dpr ?? Math.max(1, H / 1080)));
+
 // g: a 2D context W x H. opts: { style (a key of ANNOTATION_STYLES or a style), project(at) ->
 // [x, y] in px or null, k (px scale: the frame's height over 1000 unless given), labels, callouts, streams
 // ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
@@ -166,7 +170,10 @@ function placeAlong(g, st, it, project, k, W, H, placed) {
 export function drawAnnotations(g, W, H, opts) {
   const st = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st) throw new Error(`no annotation style ${opts.style}`);
-  const k = opts.k ?? H / 1000, project = opts.project;
+  // The type's scale: the frame's height over 1000, held to LABEL_K_MAX a device pixel (opts.dpr: the
+  // page's pixel ratio, or a still's height over 1080), so labels never grow large on a big window
+  // (Brad 2026-12-07: all looks).
+  const k = opts.k ?? annotationScale(H, opts.dpr), project = opts.project;
   const placed = [], drawn = { labels: 0, dropped: 0, callouts: 0, streams: 0, streamsDropped: 0 };
   g.save();
   g.textBaseline = 'alphabetic';
@@ -200,7 +207,8 @@ export function drawAnnotations(g, W, H, opts) {
       const s = textOf(st, 'contour', c.label), w = g.measureText(s).width, h = st.tiers.contour.size * k;
       const box = { x0: q[0] - w / 2 - MARGIN_PX * k, x1: q[0] + w / 2 + MARGIN_PX * k, y0: q[1] - h, y1: q[1] + MARGIN_PX * k };
       const inside = box.x0 >= EDGE_PX * k && box.y0 >= EDGE_PX * k && box.x1 <= W - EDGE_PX * k && box.y1 <= H - EDGE_PX * k;
-      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.colour ?? st.contourLine); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; break; }
+      // The label near-white; the line keeps its colour (Brad 2026-12-07).
+      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.labelColour ?? st.contourText ?? st.text); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; break; }
     }
   }
 
