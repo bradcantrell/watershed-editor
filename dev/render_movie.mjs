@@ -52,6 +52,7 @@
 //   "streams": true,                         // the streams drawn by their flow on the map (the page's "streams" button); also an event field
 //   "cutfillWindowYears": 10000,             // cut and fill as the change over the last this many ground years, at full
 //                                            // strength at that window's 98th percentile each frame (also an event field)
+//   "cutfillStrength": 1,                    // cut and fill's tint in the looks times this (default 1; also an event field)
 //   "anchors": { "Doyles River": [0.45, 0.6] },   // points for labels added later: each one's place on the output, in pixels, logged every frame
 //                                            // (the ground there, drawn, plus "anchorHeightM"; null while behind the camera)
 // Every frame written is logged in shot.json's "log": the water time (s), the date, the ground years,
@@ -232,6 +233,7 @@ async function renderShot({ spec, only }) {
   w.setView(spec.view === 'map' ? 'plan' : 'orbit');
   if (spec.overlay) view.setOverlay(spec.overlay);
   if (spec.cutfillWindowYears) view.setCutFillWindow(spec.cutfillWindowYears, w.groundYearsNow());
+  view.setCutFillStrength(spec.cutfillStrength ?? 1);
   const contours = (c) => { state.contours = c === true ? w.contourInterval() : +c || 0; view.setContours(state.contours); };
   if (spec.contours) contours(spec.contours);
   if (spec.streams !== undefined) w.setStreams(!!spec.streams);
@@ -290,6 +292,7 @@ async function renderShot({ spec, only }) {
     if (e.drain) w.water.reset();
     if (e.overlay) view.setOverlay(e.overlay);
     if (e.cutfillWindowYears !== undefined) view.setCutFillWindow(e.cutfillWindowYears, w.groundYearsNow());
+    if (e.cutfillStrength !== undefined) view.setCutFillStrength(e.cutfillStrength);
     if (e.contours !== undefined) contours(e.contours);
     if (e.view) w.setView(e.view === 'map' ? 'plan' : 'orbit');
     if (e.trees !== undefined) view.plantsDrawn = !!e.trees;

@@ -5,7 +5,7 @@
 // - a film's type: typeScale makes the labels' and the caption's ink larger (about the square of the
 //   scale), captionScale the caption's alone;
 // - the leaf's marker: leafMarkerScale raises its least size on screen;
-// - cut and fill in the cyanotype: the change as light, cut magenta, fill near-white, no green;
+// - cut and fill in the cyanotype: the change as light, cut magenta, fill pale (a tint since V2c), no green;
 // - bare ground in the cyanotype: a cleared patch reads lighter than the vegetated ground round it.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -76,7 +76,7 @@ export async function run(page) {
       for (let k = 0; k < cf.length; k += 4) {
         const R = cf[k], G = cf[k + 1], B = cf[k + 2];
         if (R > 120 && B > 80 && G < 0.6 * R) mag++;
-        if (R > 180 && G > 180 && B > 180) white++;
+        if (R > 130 && G > 130 && B > 130 && Math.max(R, G, B) - Math.min(R, G, B) < 40) white++;   // a pale grey-white: since V2c fill is a tint over the ground, not full white
         if (G > R + 20 && G > B + 20) green++;
       }
       out.cutfill = { magenta: mag, white, green, legend: v.lookLegend()?.title };

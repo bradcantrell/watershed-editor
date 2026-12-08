@@ -108,7 +108,7 @@ const VENICE_STREAK = [178, 236, 246];      // the moving streaks on Venice's wa
 const PRUSSIAN_STREAK = [50, 100, 150];     // the moving streaks on the Prussian print's pale water, darker lanes of the ground's blue; chosen
 const LOOK_CUT = [232, 62, 160];            // the looks' cut and fill as light: cut the construction line's magenta; chosen (Claude (hub), V2)
 const LOOK_FILL = [236, 242, 246];          // fill near-white; chosen
-const LOOK_CUTFILL_MAX = 0.9;               // their strength at full scale; chosen
+const LOOK_CUT_ALPHA = 0.5, LOOK_FILL_ALPHA = 0.6;   // their opacity over the shaded ground at full scale, a tint so the relief shows through (Claude (hub), V2c); chosen
 const LOOK_BARE_COVER = 0.2;                // plant cover under this reads as bare ground in the looks; chosen (Claude (hub), V2: about 0.2)
 const LOOK_BARE_GREY = [0.13, 0.14, 0.15];  // bare ground's lift: lighter and greyer; chosen
 const LOOK_BARE_SHARE = 0.7;                // how far bare ground goes to it; chosen
@@ -507,6 +507,7 @@ export class TerrainView {
     this.cursorVisible = uniform(1);
     this.brushRadius = uniform(300);
     this.overlay = uniform(0);
+    this.cfStrength = uniform(1);     // cut and fill's strength in the looks (V2c): 1 the default, a film may tune it
     this.overlayName = 'water';
     this.rainMapVisible = uniform(0);
     this.contours = uniform(0);     // m between contour lines; 0 = off
@@ -671,14 +672,20 @@ export class TerrainView {
     this.scene.add(mesh);
   }
   // opts.cutfillWindowYears (with opts.groundYears, now): cut and fill over a moving window (V2b);
-  // 0 or null takes it off.
+  // 0 or null takes it off. opts.cutfillStrength: cut and fill's tint in the looks times this (V2c;
+  // default 1, kept until set again).
   setOverlay(name, opts = {}) {
     if (opts.cutfillWindowYears !== undefined) this.setCutFillWindow(opts.cutfillWindowYears, opts.groundYears ?? 0);
+    if (opts.cutfillStrength !== undefined) this.setCutFillStrength(opts.cutfillStrength);
     const k = OVERLAYS.indexOf(name);
     if (k < 0) throw new Error(`TerrainView: unknown overlay "${name}"`);
     this.overlay.value = k;
     this.overlayName = name;
     this._showWater();
+  }
+  setCutFillStrength(k) {
+    if (!(k >= 0 && Number.isFinite(k))) throw new Error(`TerrainView: cutfillStrength must be a number 0 or more, not ${k}`);
+    this.cfStrength.value = k;
   }
   // Streams by their flow on the map (stage 4 part 2): they stand in for the water look's water there.
   setStreams(on) { this.streamsOn = !!on; this._showWater(); }
@@ -1048,7 +1055,10 @@ export class TerrainView {
         // Cut and fill (V2, T2): as light on the dark ground, cut magenta, fill near-white, stronger the
         // more the ground changed (the editor's scale: full at the run's 98th percentile).
         const cfOn = smoothstep(CUTFILL_FIRST_FADE, 1, tcf).mul(select(this.overlay.equal(3), float(1), float(0)));
-        lk.assign(mix(lk, select(isCut, v3(rgb(LOOK_CUT)), v3(rgb(LOOK_FILL))), cfOn.mul(LOOK_CUTFILL_MAX)));
+        // A tint, not a cover (V2c): at most LOOK_CUT_ALPHA / LOOK_FILL_ALPHA over the shaded ground, so
+        // the slopes stay dark with a magenta cast and the channels go white; times cfStrength (a film's).
+        const cfAlpha = select(isCut, float(LOOK_CUT_ALPHA), float(LOOK_FILL_ALPHA));
+        lk.assign(mix(lk, select(isCut, v3(rgb(LOOK_CUT)), v3(rgb(LOOK_FILL))), min(cfOn.mul(cfAlpha).mul(this.cfStrength), 1)));
         // Beaver ponds and meadows (V2b): a pond as pale-blue light the way water is (dimmer as it ages),
         // a meadow a faint near-white hatch (fainter as it ages), no other hue; the dams are strokes
         // on the annotations' canvas (main.js).
