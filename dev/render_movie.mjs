@@ -53,6 +53,8 @@
 //   "cutfillWindowYears": 10000,             // cut and fill as the change over the last this many ground years, at full
 //                                            // strength at that window's 98th percentile each frame (also an event field)
 //   "cutfillStrength": 1,                    // cut and fill's tint in the looks times this (default 1; also an event field)
+//   "beaverYearsPerFrame": 0.02,             // the beavers' own clock: beaver years a frame while beavers or their dams are on the
+//                                            // land, rain or not, on top of the rain's (default 0; also an event field; decision 126)
 //   "anchors": { "Doyles River": [0.45, 0.6] },   // points for labels added later: each one's place on the output, in pixels, logged every frame
 //                                            // (the ground there, drawn, plus "anchorHeightM"; null while behind the camera)
 // Every frame written is logged in shot.json's "log": the water time (s), the date, the ground years,
@@ -234,6 +236,8 @@ async function renderShot({ spec, only }) {
   if (spec.overlay) view.setOverlay(spec.overlay);
   if (spec.cutfillWindowYears) view.setCutFillWindow(spec.cutfillWindowYears, w.groundYearsNow());
   view.setCutFillStrength(spec.cutfillStrength ?? 1);
+  const checkedBeaverPace = (v) => { if (!(v >= 0 && Number.isFinite(v))) fail(`beaverYearsPerFrame must be a number 0 or more, not ${JSON.stringify(v)}`); return v; };
+  let beaverYearsPerFrame = checkedBeaverPace(spec.beaverYearsPerFrame ?? 0);
   const contours = (c) => { state.contours = c === true ? w.contourInterval() : +c || 0; view.setContours(state.contours); };
   if (spec.contours) contours(spec.contours);
   if (spec.streams !== undefined) w.setStreams(!!spec.streams);
@@ -293,6 +297,7 @@ async function renderShot({ spec, only }) {
     if (e.overlay) view.setOverlay(e.overlay);
     if (e.cutfillWindowYears !== undefined) view.setCutFillWindow(e.cutfillWindowYears, w.groundYearsNow());
     if (e.cutfillStrength !== undefined) view.setCutFillStrength(e.cutfillStrength);
+    if (e.beaverYearsPerFrame !== undefined) beaverYearsPerFrame = checkedBeaverPace(e.beaverYearsPerFrame);
     if (e.contours !== undefined) contours(e.contours);
     if (e.view) w.setView(e.view === 'map' ? 'plan' : 'orbit');
     if (e.trees !== undefined) view.plantsDrawn = !!e.trees;
@@ -350,6 +355,10 @@ async function renderShot({ spec, only }) {
     if (state.beaversOn) {
       const pace = w.erosion.morphFactor > C.BEAVER_MAX_GROUND_SPEED ? C.BEAVER_MAX_GROUND_SPEED / w.erosion.morphFactor : 1;
       state.beaverYears = (state.beaverYears ?? 0) + years * pace;
+      // The beavers' own clock (decision 126): beaverYearsPerFrame on top of the rain's, while beavers
+      // or their dams are on the land (the page's beaver-years control, by the frame).
+      const present = w.beaver.colonies.some((c) => c.active) || w.beaver.dams.some((d) => d.standing);
+      if (present && beaverYearsPerFrame > 0) state.beaverYears += beaverYearsPerFrame;
       if (w.beaver.yearAcc + state.beaverYears >= 1) { const y = state.beaverYears; state.beaverYears = 0; await w.beaver.advance(y); view.setLodges(w.beaver.lodges()); }
     }
     await q.onSubmittedWorkDone();

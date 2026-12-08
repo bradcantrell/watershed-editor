@@ -310,6 +310,10 @@
       <button data-value="on" class="tg-on" title="Beavers live on the streams, build dams and move on, as the ground clock runs">beavers on</button>
       <button data-value="off" title="The beavers stop where they are, and their dams stay">beavers off</button>
     </div>
+    <div class="ctrl-row" title="How fast the beavers' years go by while the water runs, with or without rain. Rain adds years on top. At 0 only the rain moves their clock">
+      <label for="beaverPace">beaver years <span class="val" id="beaverPace-val">15 a minute</span></label>
+      <input id="beaverPace" data-param="beaverPace" data-unit="a minute" type="range" min="0" max="60" step="1" value="15">
+    </div>
     <div class="ctrl-toggles tools" data-group="tool">
       <button data-value="beaver" title="Click a stream to let a family of beavers settle there">release beavers</button>
     </div>

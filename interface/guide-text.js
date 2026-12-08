@@ -94,7 +94,7 @@ export const GUIDE_STEPS = [
   {
     id: 'beavers', target: ['[data-group="beavers"]', '[data-value="beaver"]', '[data-value="beavers"]'], title: 'beavers',
     text: `<p>Beavers dam streams to make ponds deep enough to keep them safe and to float their food. They choose gentle streams with trees close by, and leave alone steep streams and rivers whose floods would wash a dam away. <b>beaver sites</b> shows where they could build, and why not elsewhere.</p>
-<p><b>release beavers</b> and click a stream. The pond behind the dam drowns the trees it floods and catches the mud the stream carries. The family adds smaller dams below the first, and their young move off to dam other streams. <b>storms break dams</b> lets a big storm here wash dams away too.</p>
+<p><b>release beavers</b> and click a stream. The pond behind the dam drowns the trees it floods and catches the mud the stream carries. The family adds smaller dams below the first, and their young move off to dam other streams. <b>storms break dams</b> lets a big storm here wash dams away too. The beavers' years go by at <b>beaver years</b> a minute while the water runs, rain or not, and rain adds more.</p>
 <p>The numbers come from studies of beavers in Utah, Idaho, New York, Colorado and England, because we found no count of beaver dams on these Virginia streams. So the beavers here show how the process works, not where real beavers will build.</p>`,
   },
   {

@@ -70,6 +70,7 @@ const SETTLED_READOUTS = 2;              // readouts in a row (READOUT_INTERVAL_
 // in a row by chance, and the opening rested before its streams had filled (2026-12-03, check 79).
 const RECEDING_SHARE_PER_WATER_S = 0.005 / 240;   // share of the stored water per second of water time: the earlier 0.005 a second on screen at the default 4 s of water a frame and 60 frames/s (by half in about 9 hours of water time); chosen
 const RECEDING_SPAN_WATER_S = 3600;      // s of water time the trend is judged over: 60 of the ground's hand-offs (SUB_STEP_S); chosen (Claude (hub))
+const BEAVER_PACE_DEFAULT_YR_PER_MIN = 15;   // the beavers' own clock: beaver years a minute of watching while the water runs, rain or not (decision 126: "something like 1 beaver year every 4 s", Brad 2026-12-08); its control runs 0 (the rain's years alone) to 60
 const BEAVER_FLOOD_LOOK_MS = 1000;       // ms between looks at the storm's power over the dams ("floods breach dams" on); chosen
 // What "release beavers" says (stage 3 part 4), by the model's reason.
 const BEAVER_NOTICES = {
@@ -194,7 +195,7 @@ const GUIDE_GAP_PX = 10;                 // px between the guide card and the dr
 async function start() {
   const canvas = document.getElementById('view');
   const state = {
-    tool: 'look', running: true, waterRunning: true, beaversOn: true, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
+    tool: 'look', running: true, waterRunning: true, beaversOn: true, beaverPace: BEAVER_PACE_DEFAULT_YR_PER_MIN, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
     groundwater: C.GROUNDWATER_ON,   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
@@ -1165,6 +1166,7 @@ async function start() {
         const now = clockDate(state.clockStart, water.time).dayOfYear;   // the date moves to the day chosen, at the same hour
         state.clockStart = state.seasonDay + (now - Math.floor(now)) - water.time / 86400;
       }
+      else if (name === 'beaverPace') state.beaverPace = v;
       else if (name === 'annualRain') { erosionSettings.annualRainMm = v; erosion.setAnnualRainfall(v); showSpeed(); }
     },
     onFlags: (name, f) => { if (name === 'walls') setWalls(f); },
@@ -1403,6 +1405,7 @@ async function start() {
           subsurface.afterWater(sec, { spread: true });
           beaverAfterWater(sec, years);
         }
+        beaverClock(dt);
         clockAfterFrame();
       }
     }
@@ -1434,15 +1437,31 @@ async function start() {
     // The yearly rules and the colonies' years run as the ground clock passes whole years; their
     // probes and site list are small readbacks, so a year waits for the last to finish.
     state.beaverYears = (state.beaverYears ?? 0) + years;
-    if (!state.beaverBusy && beaver.yearAcc + state.beaverYears >= 1) {
-      const y = state.beaverYears; state.beaverYears = 0; state.beaverBusy = true;
-      guarded('beavers', beaver.advance(y)).then(() => view.setLodges(beaver.lodges())).catch((e) => { if (!e?.readbackTimeout) console.error(e); }).finally(() => { state.beaverBusy = false; });
-    }
+    beaverYearsDue();
     const now = performance.now();
     if (beaver.floodsBreach && !state.beaverFloodBusy && now - (state.beaverFloodAt ?? 0) > BEAVER_FLOOD_LOOK_MS) {
       state.beaverFloodBusy = true; state.beaverFloodAt = now;
       guarded('floods', beaver.floodEvents()).catch(skipTimeout).finally(() => { state.beaverFloodBusy = false; });
     }
+  }
+
+  // A whole beaver year (or more) due: the yearly rules and the colonies' year.
+  function beaverYearsDue() {
+    if (!state.beaverBusy && beaver.yearAcc + (state.beaverYears ?? 0) >= 1) {
+      const y = state.beaverYears; state.beaverYears = 0; state.beaverBusy = true;
+      guarded('beavers', beaver.advance(y)).then(() => view.setLodges(beaver.lodges())).catch((e) => { if (!e?.readbackTimeout) console.error(e); }).finally(() => { state.beaverBusy = false; });
+    }
+  }
+  // The beavers' own clock (decision 126, amending 94): while the water runs and beavers or their
+  // dams are on the land, beaver years pass at state.beaverPace a minute of watching, rain or not,
+  // on top of the rain's years. Not in the long term (no beavers there). It runs on while a pond is
+  // still counted behind fallen dams, so the year that finds it drained to meadow comes; then it rests.
+  function beaversPresent() { return beaver.colonies.some((c) => c.active) || beaver.dams.some((d) => d.standing) || beaver.stats.pondCells > 0; }
+  function beaverClockOn() { return state.beaversOn && state.beaverPace > 0 && state.groundMode !== 'longterm' && beaversPresent(); }
+  function beaverClock(dt) {
+    if (!beaverClockOn()) return;
+    state.beaverYears = (state.beaverYears ?? 0) + state.beaverPace * dt / 60;
+    beaverYearsDue();
   }
 
   // The section profile: read back a few times a second while it is being drawn.
@@ -1561,7 +1580,7 @@ async function start() {
   function settleTest(r) {
     const s = state.sim;
     if (s.asleep || s.testing || state.groundMode === 'longterm' || !state.waterRunning) return;
-    if (state.keepRunning || !restWhenSettled()) { s.passes = 0; s.recent = []; s.prev = null; return; }   // decision 99
+    if (state.keepRunning || !restWhenSettled() || beaverClockOn()) { s.passes = 0; s.recent = []; s.prev = null; return; }   // decision 99; the beavers' clock keeps it running (decision 126)
     const quiet = !waterSettings.rainOn && !state.springMarkers.length && !pointer.stroking && !state.recorder && !state.orbiting;
     if (!quiet || r.startedAt <= s.wokeAt) { s.passes = 0; s.recent = []; s.prev = null; return; }
     // Receding: the stored water changes slowly, over the last RECEDING_SPAN_WATER_S of water time.
@@ -1775,6 +1794,7 @@ async function start() {
   setBrush({ radius: C.BRUSH_DEFAULT_RADIUS_M, strength: C.BRUSH_DEFAULT_STRENGTH });
   sidebar.setParam('exaggeration', DEFAULT_VERTICAL_EXAGGERATION, false);
   sidebar.setParam('waterSteps', state.waterSteps, false);
+  sidebar.setParam('beaverPace', state.beaverPace, false);
   sidebar.setParam('morph', erosionSettings.morph, false);
   sidebar.setParam('annualRain', erosionSettings.annualRainMm, false);
   sidebar.setParam('speedup', erosionSettings.speedup, false);
@@ -1929,7 +1949,7 @@ async function start() {
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
-    activity, setPower, setTrees, setMapLook, updateCutFillScale, groundYearsNow, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, setMapLook, updateCutFillScale, groundYearsNow, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverClockOn, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

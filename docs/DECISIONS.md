@@ -2233,3 +2233,14 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - **In the page,** the annotations draw on the canvas over the view (the map's furniture's) while a look is on, in 3D too; **in films and stills,** `render_movie` takes `look` and `annotations` (with `flowAt` and `clock`), and `timing` measures a look's cost on the same picture. `dev/study_sheet.mjs` and `tools/study_sheet.py` make the study's sheet.
   - **Check 105:** the flow callout on the main stem, the leaf's callout half way and at the end against its trip, two callouts and the date in a still, the time labels on the map, the page's overlay drawn, and the streaks moving in Venice and the Prussian print in a storm.
 - **Revisit:** all of it, when Brad picks from the study sheet.
+
+### 126. The beavers' own clock: their years pass without rain (amends decision 94)
+- **Date:** 2026-12-08. **Who:** Brad (approved, 2026-12-08: "fix them"; the pace "something like 1 beaver year every 4 s"); Claude (hub) (the stage's brief, frozen meadows); Claude (build).
+- **Why:** the beavers' years came only from the ground clock, which counts years of rain (`erosion.yearsFor`). With the storms off no year passed: the families never left, the dams never fell, and no pond drained to meadow.
+- **Decision:**
+  - While the water runs and a family or a standing dam is on the land, beaver years pass at **beaver years** a minute of watching (`state.beaverPace`; default `BEAVER_PACE_DEFAULT_YR_PER_MIN` 15, one every 4 s at full frame rate; the control runs 0 to 60, chosen). Rain adds its years on top, still capped as decision 94 says at ground speed 200; the two add. At 0 only the rain moves their clock, as before. Not in the long-term mode, which has no beavers.
+  - The clock runs on while a pond is still counted behind fallen dams, so the year that finds it drained to meadow comes; then the page may rest. With no rain the meadows' ages then stand still; rain ages them as before. Claude (hub) agreed: a laptop's page resting matters more.
+  - `render_movie` takes `beaverYearsPerFrame` (default 0; also an event field), added each frame while beavers are present.
+  - The guide's beaver paragraph says the years go by at **beaver years** a minute, rain or not.
+- **Check 116:** the beaver checks' test valley fed by a spring, no rain, a family released through the page, its frames at 60 a minute (32 water steps a frame, 1,920 a year as check 75's): no years at 0 a minute; the first 5 years at the pace asked, within 10 %; a pond forms, the family leaves, its dams fall and the pond drains to meadow; then, nothing left on the land, the clock rests (no years in 4 s); no rain fell and the ground clock stood still. The seed's story ends in about 9 years, so it measures the pace over 5 rather than 10.
+- **Revisit:** `BEAVER_PACE_DEFAULT_YR_PER_MIN`, `beaverClock`, `beaversPresent` in `main.js`; check 116.

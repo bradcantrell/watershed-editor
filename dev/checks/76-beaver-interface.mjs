@@ -41,8 +41,10 @@ export async function run(page) {
     if (b.years !== y0) fail(`with the beavers off ${b.years - y0} beaver years passed`);
     sb.choose('beavers', 'on');
     // At the fastest ground speed the beavers keep the pace of BEAVER_MAX_GROUND_SPEED (decision 94).
+    // The rain's years alone: the beavers' own clock (decision 126) set to 0 a minute for this, then put back.
+    const keepPace = w.state.beaverPace; sb.setParam('beaverPace', 0, true);
     const g0 = w.erosion.years, by0 = b.years + b.yearAcc + (w.state.beaverYears ?? 0);
-    await frames(240);
+    try { await frames(240); } finally { sb.setParam('beaverPace', keepPace, true); }
     const yearsOn = b.years - y0, dg = w.erosion.years - g0, db = b.years + b.yearAcc + (w.state.beaverYears ?? 0) - by0;
     const pace = C.BEAVER_MAX_GROUND_SPEED / C.MORPH_FACTOR_MAX;
     if (!(yearsOn >= 1)) fail(`with the beavers on, no beaver year passed in 240 frames (ground clock ${dg.toFixed(2)} years)`);
