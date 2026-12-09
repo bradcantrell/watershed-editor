@@ -2245,7 +2245,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Check 116:** the beaver checks' test valley fed by a spring, no rain, a family released through the page, its frames at 60 a minute (32 water steps a frame, 1,920 a year as check 75's): no years at 0 a minute; the first 5 years at the pace asked, within 10 %; a pond forms, the family leaves, its dams fall and the pond drains to meadow; then, nothing left on the land, the clock rests (no years in 4 s); no rain fell and the ground clock stood still. The seed's story ends in about 9 years, so it measures the pace over 5 rather than 10.
 - **Revisit:** `BEAVER_PACE_DEFAULT_YR_PER_MIN`, `beaverClock`, `beaversPresent` in `main.js`; check 116.
 
-### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); in progress)
+### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); scored, the zone still off)
 - **Date:** 2026-12-09. **Who:** Brad (asked for option (c), 2026-12-08: "fix them"); Claude (hub) (the plan: 2 free parameters at most, a coarse grid with every score kept, the held-out table before the zone goes on; Rush River approved; the rule committed before the grid is scored); Claude (build).
 - **The third basin, held out:** Rush River at Washington, VA (USGS 01662500), on the Blue Ridge's east slope out of Shenandoah National Park. Searched (NWIS, stream sites with daily discharge, 2-60 km², Virginia Blue Ridge): it is the only one with 10 or more years. Deep Run near Grottoes (01628150, 3.1 km²) has 3 (1979-82), Gooney Run (01630700) 7, Moormans near White Hall (02032000, round NF Moormans) 3; the long records further south are Valley and Ridge, Piedmont or plateau farmland.
   - Cut from 3DEP 1/3″ as the Rivanna scenes (`tools/gauge_scene.py`: a 2048 parent in out/gauge-src/, conditioned with the page's code), then `dev/analysis/gauge-basins.mjs` (priority flood, D8, the gauge snapped 94 m, within the 100 m allowed): 37.97 km² against USGS's 37.8, a 1024 cut (12 cells of pad, not 16: the basin is 1,000 cells across).
@@ -2268,3 +2268,51 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   3. No run eligible: no pick; the table goes to Claude (hub) and the zone stays off.
   4. The pick runs unchanged on NF Moormans (1024) and Rush River (1024), with Rush River also run without the zone (NF Moormans' zone-off row is decision 119's).
   5. Proposed to go on by default only if on **both** held-out basins the zone's dry level is nearer the gauge's than zone-off's, and neither b nor k is more than 0.1 and 0.02 further from the gauge's than zone-off's. Claude (hub) sees the whole table first and decides.
+- **The grid, as scored** (k, b, m, BFI from the model's recessions; the dry level the median flow on dry days 2-14; eligible by rule 1):
+
+  | mgw (mm) | C (1/h) | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) | eligible |
+  |---|---|---|---|---|---|---|---|
+  | gauge (decision 107) | | 0.853 | 1.32 | 5.9 | 0.73 / 0.47 | 0.78 | |
+  | no zone (decision 119) | | 0.862 | 1.13 | 2.97 | 0.84 / 0.88 | 0.491 | |
+  | 6 | 0.005 | 0.906 | 1.23 | 7.04 | 0.84 / 0.88 | 0.752 | yes |
+  | 6 | 0.015 | 0.895 | 1.39 | 6.41 | 0.83 / 0.84 | 0.736 | yes, **the pick** |
+  | 6 | 0.03 | 0.900 | 1.41 | 6.11 | 0.83 / 0.83 | 0.702 | yes |
+  | 6 | 0.06 | 0.899 | 1.43 | 6.13 | 0.83 / 0.83 | 0.668 | |
+  | 6 | 0.12 | 0.905 | 1.64 | 6.11 | 0.83 / 0.83 | 0.641 | |
+  | 10 | 0.005 | 0.919 | 1.39 | 9.04 | 0.85 / 0.88 | 0.821 | yes |
+  | 10 | 0.015 | 0.906 | 1.49 | 9.55 | 0.83 / 0.83 | 0.866 | |
+  | 10 | 0.03 | 0.919 | 1.61 | 9.98 | 0.83 / 0.82 | 0.885 | |
+  | 10 | 0.06 | 0.919 | 1.65 | 10.27 | 0.83 / 0.82 | 0.861 | |
+  | 10 | 0.12 | 0.922 | 1.69 | 10.18 | 0.83 / 0.81 | 0.857 | |
+  | 15 | 0.005 | 0.925 | 1.45 | 10.63 | 0.85 / 0.87 | 0.847 | |
+  | 15 | 0.015 | 0.937 | 1.71 | 14.01 | 0.84 / 0.84 | 0.932 | |
+  | 15 | 0.03 | 0.933 | 1.71 | 14.25 | 0.83 / 0.81 | 1.015 | |
+  | 15 | 0.06 | 0.931 | 1.76 | 15.26 | 0.82 / 0.80 | 1.026 | |
+  | 15 | 0.12 | 0.937 | 1.67 | 15.35 | 0.82 / 0.80 | 1.031 | |
+  | 25 | 0.005 | 0.928 | 1.83 | 12.12 | 0.84 / 0.86 | 0.898 | |
+  | 25 | 0.015 | 0.944 | 2.04 | 17.77 | 0.83 / 0.82 | 1.042 | |
+  | 25 | 0.03 | 0.952 | 2.07 | 21.12 | 0.82 / 0.80 | 1.108 | |
+  | 25 | 0.06 | 0.960 | 2.33 | 24.57 | 0.81 / 0.78 | 1.135 | |
+  | 25 | 0.12 | 0.948 | 1.99 | 24.70 | 0.81 / 0.78 | 1.170 | |
+  | 40 | 0.005 | 0.934 | 1.78 | 13.82 | 0.84 / 0.86 | 0.913 | |
+  | 40 | 0.015 | 0.951 | 1.98 | 22.25 | 0.82 / 0.82 | 1.041 | |
+  | 40 | 0.03 | 0.965 | 3.03 | 29.58 | 0.80 / 0.79 | 1.088 | |
+  | 40 | 0.06 | 0.973 | 0.69 | 35.69 | 0.79 / 0.78 | 1.119 | |
+  | 40 | 0.12 | 0.976 | 0.67 | 38.95 | 0.77 / 0.76 | 1.122 | |
+
+  Four eligible; the pick by rule 2 is **mgw 6 mm, C 0.015 per hour** (|k - 0.853| 0.042; the next, 6 / 0.03, at 0.047, outside 0.005). Every run's k is above the gauge's (0.895-0.976): the zone slows the recession. Larger mgw or C raise the dry level but take k, b and m further off.
+- **Held out** (1024, the pick unchanged; the no-zone rows rerun at this version, the same as decision 119's to the last figure):
+
+  | basin | run | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) |
+  |---|---|---|---|---|---|---|
+  | NF Moormans | gauge (decision 107) | 0.867 | 1.44 | 10.4 | 0.74 / 0.55 | 1.27 |
+  | NF Moormans | no zone | 0.882 | 1.39 | 4.86 | 0.84 / 0.86 | 0.625 |
+  | NF Moormans | the zone, 6 / 0.015 | 0.904 | 1.44 | 7.56 | 0.83 / 0.83 | 0.823 |
+  | Rush River | gauge (this script) | 0.910 | 1.17 | 13.1 | 0.76 / 0.64 | 1.23 |
+  | Rush River | no zone | 0.915 | 1.31 | 8.26 | 0.84 / 0.86 | 0.777 |
+  | Rush River | the zone, 6 / 0.015 | 0.914 | 1.03 | 10.24 | 0.83 / 0.83 | 0.939 |
+
+- **Rule 5, as written:**
+  - NF Moormans: the dry level nearer (0.45 off against 0.65); b no further (0.00 against 0.05); **k 0.022 further** (0.037 off against 0.015), over the 0.02 allowed.
+  - Rush River: the dry level nearer (0.29 off against 0.45); b as far (0.14 against 0.14); k nearer (0.004 against 0.005).
+  - **Not met, on NF Moormans' k by 0.002.** The zone stays off by default; Claude (hub) decides.
