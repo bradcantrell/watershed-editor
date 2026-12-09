@@ -7,7 +7,7 @@
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
 // petMmPerDay, spinDays, seqDays, dryDays, channel (default true), groundwater (the zone under the layer,
-// decision 123; default the page's GROUNDWATER_ON) }, e.g.
+// decision 123; default the page's GROUNDWATER_ON), gwM (its mgw, m) and gwCPerH (C, 1/h; decision 127's fit) }, e.g.
 //   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
 // Writes out/gauge-runs/<site>-<label>.json (git-ignored).
 import fs from 'node:fs';
@@ -31,7 +31,7 @@ export async function run(page) {
     const { Fn, instancedArray, float } = await import('three/tsl');
     const w = window.watershed, C = w.constants, dev = w.renderer.backend.device;
     const url = `/out/gauge-scenes/${P.site}/scene.json`;
-    if (P.groundwater !== undefined) w.setGroundwater(P.groundwater);
+    if (P.groundwater !== undefined) w.setGroundwater(P.groundwater, { m: P.gwM ?? C.GROUNDWATER_M_M, cPerH: P.gwCPerH ?? C.GROUNDWATER_C_PER_H });
     await w.newLandscape({ kind: 'scene', scene: url });
     const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
     const mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());

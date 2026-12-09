@@ -33,10 +33,10 @@ SOURCE = ("USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM, via py3dep stati
           "reprojected to UTM 17N at 10 m (bilinear), then cut to the scene grid (bilinear at 10 m, area average when coarser)")
 
 
-def cut(west, north, size, cell):
-    """Bilinear resample of the DEM onto the scene grid."""
+def cut(west, north, size, cell, dem=None):
+    """Bilinear resample of the DEM (default the Rivanna one) onto the scene grid."""
     out = np.full((size, size), np.nan, dtype=np.float32)
-    with rasterio.open(DEM) as src:
+    with rasterio.open(dem or DEM) as src:
         reproject(rasterio.band(src, 1), out, src_transform=src.transform, src_crs=src.crs,
                   dst_transform=from_origin(west, north, cell, cell), dst_crs=src.crs,
                   resampling=Resampling.bilinear if cell <= 10 else Resampling.average,   # coarser than the 10 m source: average, so it does not alias
@@ -91,11 +91,11 @@ def georef_points(raw, h, west, north, cell, crs):
             "points": pts}
 
 
-def make_scene(name, west, north, size=1024, cell=10.0, title=None, extra=None):
-    raw, crs = cut(west, north, size, cell)
+def make_scene(name, west, north, size=1024, cell=10.0, title=None, extra=None, dem=None, folder=None):
+    raw, crs = cut(west, north, size, cell, dem)
     h, stats = condition(raw)
     georef = georef_points(raw, h, west, north, cell, crs)
-    folder = ROOT / "scenes" / name
+    folder = Path(folder) if folder else ROOT / "scenes" / name
     folder.mkdir(parents=True, exist_ok=True)
     h.astype("<f4").tofile(folder / "heights.f32")
     meta = {

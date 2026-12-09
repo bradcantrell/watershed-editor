@@ -196,7 +196,7 @@ async function start() {
   const canvas = document.getElementById('view');
   const state = {
     tool: 'look', running: true, waterRunning: true, beaversOn: true, beaverPace: BEAVER_PACE_DEFAULT_YR_PER_MIN, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
-    groundwater: C.GROUNDWATER_ON,   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
+    groundwater: C.GROUNDWATER_ON, groundwaterOpts: { m: C.GROUNDWATER_M_M, cPerH: C.GROUNDWATER_C_PER_H },   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
@@ -565,7 +565,7 @@ async function start() {
     if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     state.scene = kind === 'scene' && loaded ? { url: scene, meta: loaded.meta } : null;   // for the map looks' inked streams (decision 125)
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
-    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater) {
+    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater || (state.groundwater && (subsurface.below.m0 !== state.groundwaterOpts.m || subsurface.cGw !== state.groundwaterOpts.cPerH / 3600))) {
       const brush = terrain?.brush;
       section?.dispose();
       reading?.dispose();
@@ -581,8 +581,10 @@ async function start() {
       if (brush) terrain.setBrush(brush);
       water = new Water(renderer, terrain);
       if (state.groundwater) {   // the groundwater zone under the layer (decision 123), built first: the layer reads its deficit
-        const zone = new Subsurface(renderer, terrain, water, { T0: groundwaterT0(cellSize), form: 'exponential', m: C.GROUNDWATER_M_M });
-        subsurface = new Subsurface(renderer, terrain, water, { below: zone });
+        const gw = state.groundwaterOpts;
+        const zone = new Subsurface(renderer, terrain, water, { T0: groundwaterT0(cellSize), form: 'exponential', m: gw.m });
+        zone.m0 = gw.m;
+        subsurface = new Subsurface(renderer, terrain, water, { below: zone, cPerH: gw.cPerH });
         zone.attachAbove(subsurface);
       } else subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
@@ -1939,7 +1941,11 @@ async function start() {
     profileAt, followDownstream, hideProfile, get profile() { return state.profile; },
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
-    setGroundwater(on) { state.groundwater = !!on; },   // checks: the next newLandscape builds (or drops) the groundwater zone
+    // checks: the next newLandscape builds (or drops) the groundwater zone; opts (fits, decision 127): m (mgw, m) and cPerH (C, 1/h)
+    setGroundwater(on, { m = C.GROUNDWATER_M_M, cPerH = C.GROUNDWATER_C_PER_H } = {}) {
+      if (!(m > 0) || !(cPerH > 0)) throw new Error(`the zone's mgw and C must be above 0, not ${m} m and ${cPerH} /h`);
+      state.groundwater = !!on; state.groundwaterOpts = { m, cPerH };
+    },
     get beaver() { return beaver; },
     get channel() { return channel; },
     get state() { return state; },

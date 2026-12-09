@@ -62,8 +62,8 @@ def to_grid(name, meta, tif):
     return dst
 
 
-def run(name):
-    path = ROOT / "scenes" / name / "scene.json"
+def run(name, folder=None):
+    path = (Path(folder) if folder else ROOT / "scenes" / name) / "scene.json"
     meta = json.loads(path.read_text())
     grid = to_grid(name, meta, fetch(name, meta))
     (path.parent / "landcover.u8").write_bytes(grid.tobytes())

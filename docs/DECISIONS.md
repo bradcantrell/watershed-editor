@@ -2244,3 +2244,27 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - The guide's beaver paragraph says the years go by at **beaver years** a minute, rain or not.
 - **Check 116:** the beaver checks' test valley fed by a spring, no rain, a family released through the page, its frames at 60 a minute (32 water steps a frame, 1,920 a year as check 75's): no years at 0 a minute; the first 5 years at the pace asked, within 10 %; a pond forms, the family leaves, its dams fall and the pond drains to meadow; then, nothing left on the land, the clock rests (no years in 4 s); no rain fell and the ground clock stood still. The seed's story ends in about 9 years, so it measures the pace over 5 rather than 10.
 - **Revisit:** `BEAVER_PACE_DEFAULT_YR_PER_MIN`, `beaverClock`, `beaversPresent` in `main.js`; check 116.
+
+### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); in progress)
+- **Date:** 2026-12-09. **Who:** Brad (asked for option (c), 2026-12-08: "fix them"); Claude (hub) (the plan: 2 free parameters at most, a coarse grid with every score kept, the held-out table before the zone goes on; Rush River approved; the rule committed before the grid is scored); Claude (build).
+- **The third basin, held out:** Rush River at Washington, VA (USGS 01662500), on the Blue Ridge's east slope out of Shenandoah National Park. Searched (NWIS, stream sites with daily discharge, 2-60 km², Virginia Blue Ridge): it is the only one with 10 or more years. Deep Run near Grottoes (01628150, 3.1 km²) has 3 (1979-82), Gooney Run (01630700) 7, Moormans near White Hall (02032000, round NF Moormans) 3; the long records further south are Valley and Ridge, Piedmont or plateau farmland.
+  - Cut from 3DEP 1/3″ as the Rivanna scenes (`tools/gauge_scene.py`: a 2048 parent in out/gauge-src/, conditioned with the page's code), then `dev/analysis/gauge-basins.mjs` (priority flood, D8, the gauge snapped 94 m, within the 100 m allowed): 37.97 km² against USGS's 37.8, a 1024 cut (12 cells of pad, not 16: the basin is 1,000 cells across).
+  - **Land cover** in the basin, NLCD 2021: forest 80.1 % (deciduous 73.8, mixed 5.8, evergreen 0.5), pasture and hay 15.6 %, developed 4.2 %. **The record is 1953-77 and NLCD is 2021**, so the cover the gauge saw is not the cover the model runs with: likely more pasture then and more forest now (old fields in and round the park grown back). The run uses 2021's.
+- **The gauges' targets,** Nov-Apr recessions (`tools/gauge_targets.py`, one definition for all three: runs of 3 or more falling days, the first 3 after the peak left out; k the median daily ratio; b one log-log fit of -dq/dt against q; m the median over recessions of 1 / the slope of 1/q; Eckhardt's BFI on the whole record; the dry level the median flow on the recession days). The earlier targets' script was not kept; this one gives their dry levels on both gauges and their k, b and m to within 0.025, 0.2 and 0.8 mm:
+
+  | gauge | period | k | b | m (mm) | BFI (α k / 0.98) | dry level (mm/day) |
+  |---|---|---|---|---|---|---|
+  | White Oak Run, decision 107 | 1979-96 | 0.853 | 1.32 | 5.9 | 0.73 / 0.47 | 0.78 |
+  | White Oak Run, this script | 1979-96 | 0.864 | 1.24 | 5.7 | 0.72 / 0.47 | 0.78 |
+  | NF Moormans, decision 107 | 1952-63 | 0.867 | 1.44 | 10.4 | 0.74 / 0.55 | 1.27 |
+  | NF Moormans, this script | 1951-63 | 0.889 | 1.25 | 9.6 | 0.74 / 0.56 | 1.27 |
+  | Rush River, this script | 1953-77 | 0.910 | 1.17 | 13.1 | 0.76 / 0.64 | 1.23 |
+
+  White Oak Run and NF Moormans are scored against decision 107's values, as before; Rush River against this script's.
+- **The fit, on White Oak Run only** (512, decision 119's run: relaxed start, power law mp 0.1, PET 1 mm/day, 12 days of spin-up, 24 of design storms, 14 dry; `dev/analysis/subsurface-gauges.mjs` with `groundwater: true`, `gwM`, `gwCPerH`). **Two free parameters, mgw and C**; Q0gw stays SFBR's 0.0056 m/h with T0gw from λ̄ as decision 123. The grid, 25 runs: mgw 6, 10, 15, 25, 40 mm × C 0.005, 0.015, 0.03, 0.06, 0.12 per hour. `setGroundwater(on, { m, cPerH })` sets them for a run (check 100 now also runs at mgw 15 mm, C 0.03).
+- **The selection rule, written before any grid run is scored:**
+  1. Eligible: White Oak Run's dry level within 30 % of 0.78 mm/day (0.546-1.014) **and** b within 0.1 of 1.32.
+  2. Of those, the smallest |k - 0.853|. Within 0.005 of each other in that, the smaller |ln(m / 5.9 mm)|, then the smaller |BFI (α k) - 0.73|.
+  3. No run eligible: no pick; the table goes to Claude (hub) and the zone stays off.
+  4. The pick runs unchanged on NF Moormans (1024) and Rush River (1024), with Rush River also run without the zone (NF Moormans' zone-off row is decision 119's).
+  5. Proposed to go on by default only if on **both** held-out basins the zone's dry level is nearer the gauge's than zone-off's, and neither b nor k is more than 0.1 and 0.02 further from the gauge's than zone-off's. Claude (hub) sees the whole table first and decides.

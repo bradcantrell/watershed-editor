@@ -54,9 +54,11 @@ export function groundwaterT0(cellSize) {
 export class Subsurface {
   // opts: T0 (m^2/s, this store's transmissivity at saturation), form ('exponential' | 'power'), m,
   // below (the groundwater zone under this layer), rechargeFrom (the layer above, whose pend.w is
-  // this store's recharge).
-  constructor(renderer, terrain, water, { T0 = C.SUB_T0_M2_PER_S, form, m, below = null, rechargeFrom = null } = {}) {
+  // this store's recharge), cPerH (1/h, eq. 5's C from this layer down to the zone below; for fits).
+  constructor(renderer, terrain, water, { T0 = C.SUB_T0_M2_PER_S, form, m, below = null, rechargeFrom = null, cPerH = C.GROUNDWATER_C_PER_H } = {}) {
     this.renderer = renderer; this.terrain = terrain; this.water = water;
+    if (!(cPerH > 0)) throw new Error(`the zone's C must be above 0 per hour, not ${cPerH}`);
+    this.cGw = cPerH / 3600;
     this.T0 = T0; this.below = below; this.rechargeFrom = rechargeFrom;
     const n = terrain.cellCount;
     this.deficit = instancedArray(n, 'vec2');       // d, m of water below saturation to the surface, as a compensated pair (hi, lo), as the water's depth (decision 79)
@@ -102,7 +104,7 @@ export class Subsurface {
     const ground = t._ground, idx = t._idx, open = this.water.openU;
     const T0 = this.T0;
     const wg = [C.WORKGROUP_SIZE];
-    const below = this.below, src = this.rechargeFrom, Cgw = C.GROUNDWATER_C_PER_H / 3600;
+    const below = this.below, src = this.rechargeFrom, Cgw = this.cGw;
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => body(i, i.mod(N), i.div(N))); })().compute(total, wg);
     const dirs = PIPES.map((p) => ({ ...p, L: (p.diag ? Math.SQRT2 : 1) * dx, b: (p.diag ? B_DIAG : B_AXIS) * dx }));
     // Through an edge only if every edge the direction crosses is open (as the surface water).
@@ -299,7 +301,7 @@ export class Subsurface {
   startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = this.below ? C.GROUNDWATER_RELAX_DAYS : C.SUB_RELAX_DAYS } = {}) {
     if (this.below) this.below.startSteady(env, rechargeMPerS, { relaxDays: 0 });
     if (this._steadyEnv !== env) {
-      const T0 = this.T0, total = this.terrain.cellCount, u = this.u, below = this.below, Cgw = C.GROUNDWATER_C_PER_H / 3600;
+      const T0 = this.T0, total = this.terrain.cellCount, u = this.u, below = this.below, Cgw = this.cGw;
       this._steadyR = uniform(0);
       this.k.steady = Fn(() => {
         const i = int(instanceIndex);
