@@ -4,6 +4,9 @@
 // where the water under the ground is nearest the surface (its storage deficit, model/subsurface.js;
 // TOPMODEL, Beven and Kirkby 1979), and the saturated area
 // spreads up the slopes as the storm goes on (variable source areas, Hewlett and Hibbert 1967).
+// The layer alone, without the groundwater zone under it (decision 127): with the zone the layer starts
+// as perched water, mp - R / C wherever the zone has room, the same on the whole test valley, so the
+// slope closes at once (open item 41; on Doyles River, dev/analysis/doyles-saturation.mjs).
 export const name = 'plants: soil saturates first in the valley floor and spreads';
 
 // The storm: long enough for the root zone to fill and the water under the ground to rise to the
@@ -12,11 +15,13 @@ export const name = 'plants: soil saturates first in the valley floor and spread
 const RAIN_MM_PER_H = 40, BATCHES = 24;   // 24 batches of 8 min 20 s: 200 min, 133 mm
 
 export async function run(page) {
+  try {
   return await page.evaluate(async (P) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const W = await import('/dev/lib/water-helpers.js');
     const E = await import('/dev/lib/eco-helpers.js');
     const w = window.watershed, C = w.constants;
+    w.setGroundwater(false);
     await E.load(w);
     const water = w.water, eco = w.ecology;
     W.quiet(water);
@@ -53,4 +58,7 @@ export async function run(page) {
     const at = (b) => (onset[b] === undefined ? 'not in the storm' : `${onset[b]} min`);
     return { halfClosed: `foot ${at('foot')}, middle ${at('middle')}, top ${at('upper')} (floor ${(s0.floor * 100).toFixed(0)} % closed from the start)`, rain: `${P.RAIN_MM_PER_H} mm/h for ${series.at(-1).minutes} min` };
   }, { BATCHES, RAIN_MM_PER_H });
+  } finally {
+    await page.evaluate(async () => { const w = window.watershed; if (w.state.groundwater !== w.constants.GROUNDWATER_ON) { w.setGroundwater(w.constants.GROUNDWATER_ON); await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); } });
+  }
 }

@@ -17,9 +17,11 @@ const D_TOL = 0.01;            // largest |d - analytic| / its scale on the slop
 const FLUX_TOL = 0.01;         // outflow and return flow against the analytic, relative; chosen
 
 export async function run(page) {
+  try {
   return await page.evaluate(async (P) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const w = window.watershed, C = w.constants;
+    w.setGroundwater(false);   // the layer's own physics against its analytic answer: without the groundwater zone under it (decision 127; the zone has its own, check 100)
     await w.newLandscape({ kind: 'flat' });
     const t = w.terrain, sub = w.subsurface, N = t.size, dx = t.cellSize, dev = w.renderer.backend.device;
     if (!sub) fail('no subsurface model on the page');
@@ -84,4 +86,7 @@ export async function run(page) {
     if (problems.length) fail(problems.join('; '));
     return { recharge: `${(R * 1000 * 86400 * 365).toFixed(0)} mm/yr, saturated to the surface below ${(P.SAT_SHARE * Lp).toFixed(0)} m`, ...out };
   }, { G, LP_ROWS, SAT_SHARE, CHUNK_S, MAX_S, STEADY_CHANGE, D_TOL, FLUX_TOL });
+  } finally {
+    await page.evaluate(async () => { const w = window.watershed; if (w.state.groundwater !== w.constants.GROUNDWATER_ON) { w.setGroundwater(w.constants.GROUNDWATER_ON); await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); } });
+  }
 }

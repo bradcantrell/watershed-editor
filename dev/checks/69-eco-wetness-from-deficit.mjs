@@ -9,9 +9,11 @@ const INDEX_TOL = 1e-3;      // wetness-index units, float32 round trip of the s
 const MIN_CELLS = 1000;      // unsaturated and saturated cells needed for part 1 to mean anything; chosen
 
 export async function run(page) {
+  try {
   return await page.evaluate(async (P) => {
     const { fail } = await import('/dev/lib/helpers.js');
     const w = window.watershed, C = w.constants;
+    w.setGroundwater(false);   // the layer's own formula (decision 82): without the groundwater zone under it (decision 127; the plants with the zone are check 101)
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     const e = w.ecology, sub = w.subsurface, n = w.terrain.cellCount;
     if (C.SUB_FORM !== 1) fail('the check is written for the power-law form (SUB_FORM 1)');
@@ -50,4 +52,7 @@ export async function run(page) {
       meanSuitability: `steady start: ${f(steady)}; ground full: ${f(full)}; ground empty: ${f(empty)}`,
     };
   }, { INDEX_TOL, MIN_CELLS });
+  } finally {
+    await page.evaluate(async () => { const w = window.watershed; if (w.state.groundwater !== w.constants.GROUNDWATER_ON) { w.setGroundwater(w.constants.GROUNDWATER_ON); await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); } });
+  }
 }

@@ -1,6 +1,6 @@
 # How the ground could hold water longer: a groundwater zone under the TOPMODEL layer
 
-**Status: built, off by default (Brad 2026-12-06).** Approved by Brad (2026-12-06, through Claude (hub)) and built (decision 123; `GROUNDWATER_ON`). Against the gauges, SFBR's lumped values overshoot the recession's memory and shape, so Brad chose to leave it off (decision 123, part 5). Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
+**Status: built, fitted and on by default (Brad 2026-12-10).** Approved by Brad (2026-12-06, through Claude (hub)) and built (decision 123; `GROUNDWATER_ON`). With SFBR's lumped values it overshot the recession's memory and shape, so it was first left off (decision 123, part 5). Then mgw and C were fitted on White Oak Run and held out on NF Moormans and Rush River (decision 127): mgw 6 mm, C 0.015 per hour. The dry level came nearer the gauges on both held-out basins, but the recessions are a little slow, and rule 5 missed on NF Moormans' k by 0.002. Brad turned it on all the same (2026-12-10). Written after part 5 of docs/PLAN-SUBGRID-CHANNEL.md (decision 119, open item 13).
 
 ## The gap
 

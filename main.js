@@ -646,6 +646,9 @@ async function start() {
     await ecology.refreshWetness();
     subsurface.startSteady(ecology.env, undefined, { deferred: relax === 'frames' });   // water under the ground at its steady state (decision 81), relaxed now or over the first frames (decision 127)
     state.relax = subsurface.relaxing ? { n: RELAX_FIRST_SUBSTEPS, t0: performance.now() } : null; state.fillAfterRelax = false;
+    // Relaxed at once, the start is only queued on the GPU (with the zone, about 40,000 sub-steps):
+    // done before this returns, so what follows (a check's timing, the first frames) does not wait behind it.
+    if (relax === 'now') await renderer.backend.device.queue.onSubmittedWorkDone();
     channel.frozen = false; channel.seed();   // the channel cells from the steady start's base flow (decision 112); a check's frozen field ends with its landscape
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;

@@ -2245,7 +2245,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Check 116:** the beaver checks' test valley fed by a spring, no rain, a family released through the page, its frames at 60 a minute (32 water steps a frame, 1,920 a year as check 75's): no years at 0 a minute; the first 5 years at the pace asked, within 10 %; a pond forms, the family leaves, its dams fall and the pond drains to meadow; then, nothing left on the land, the clock rests (no years in 4 s); no rain fell and the ground clock stood still. The seed's story ends in about 9 years, so it measures the pace over 5 rather than 10.
 - **Revisit:** `BEAVER_PACE_DEFAULT_YR_PER_MIN`, `beaverClock`, `beaversPresent` in `main.js`; check 116.
 
-### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); scored, the zone still off)
+### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); on by default, Brad 2026-12-10)
 - **Date:** 2026-12-09. **Who:** Brad (asked for option (c), 2026-12-08: "fix them"); Claude (hub) (the plan: 2 free parameters at most, a coarse grid with every score kept, the held-out table before the zone goes on; Rush River approved; the rule committed before the grid is scored); Claude (build).
 - **The third basin, held out:** Rush River at Washington, VA (USGS 01662500), on the Blue Ridge's east slope out of Shenandoah National Park. Searched (NWIS, stream sites with daily discharge, 2-60 km², Virginia Blue Ridge): it is the only one with 10 or more years. Deep Run near Grottoes (01628150, 3.1 km²) has 3 (1979-82), Gooney Run (01630700) 7, Moormans near White Hall (02032000, round NF Moormans) 3; the long records further south are Valley and Ridge, Piedmont or plateau farmland.
   - Cut from 3DEP 1/3″ as the Rivanna scenes (`tools/gauge_scene.py`: a 2048 parent in out/gauge-src/, conditioned with the page's code), then `dev/analysis/gauge-basins.mjs` (priority flood, D8, the gauge snapped 94 m, within the 100 m allowed): 37.97 km² against USGS's 37.8, a 1024 cut (12 cells of pad, not 16: the basin is 1,000 cells across).
@@ -2316,3 +2316,36 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - NF Moormans: the dry level nearer (0.45 off against 0.65); b no further (0.00 against 0.05); **k 0.022 further** (0.037 off against 0.015), over the 0.02 allowed.
   - Rush River: the dry level nearer (0.29 off against 0.45); b as far (0.14 against 0.14); k nearer (0.004 against 0.005).
   - **Not met, on NF Moormans' k by 0.002.** The zone stays off by default; Claude (hub) decides.
+- **Turned on (Brad, 2026-12-10, through Claude (hub)):** option 1 of three, the zone on with the pick although rule 5 missed on NF Moormans' k by 0.002, recorded here. `GROUNDWATER_ON` true, `GROUNDWATER_M_M` 0.006, `GROUNDWATER_C_PER_H` 0.015, marked as fitted on White Oak Run. `GROUNDWATER_` joins the spun-up states' key, and the spun-up files keep the zone's deficit too (uint16 over the file's `zoneDeficitMax_m`; the loader refuses a file whose zone is not the page's, check 89).
+- **The relaxed start, found slow and changed** (Claude (hub)'s option 3 of four):
+  - The zone's stable sub-step goes as mgw (its kinematic wave runs at T0 tan b / m): 26 s at 6 mm, against 174 s at SFBR's 40 mm. Then the 30 days of `GROUNDWATER_RELAX_DAYS` took 19.4 s to open the hills at 1024 (1.0 s without the zone), 10.2 s for Doyles from the relaxed start and 131 s for Moormans at 2048 (3.2 s), and check 89 ran out of time.
+  - `GROUNDWATER_RELAX_DAYS` 30 to **12**: the store relaxes over mgw / R = 6 mm / 0.49 mm/day = 12.2 days. 30 was chosen for 40 mm (81 days), so it was 0.37 of one relaxation time; 12 is one, and the shift after it sets the store's total.
+  - **Over frames on the user's openings** (the sidebar's landscapes, restart, a scene file, the first scene; not the checks' `newLandscape`, which relaxes at once as before): `startSteady(..., { deferred: true })` puts the formula down and leaves the relaxation pending; the page draws at once and runs a slice of it each frame (`Subsurface.relaxTick`, the zone's last day measured and its store shifted as before), sized so frames come about every 30 ms (`RELAX_FRAME_MS`, chosen). Meanwhile the water stands still, the step governor does not count those frames and the page does not rest; at the end the governor starts again and the streams' fill (`fillStreams`) runs. A spun-up start ends a pending relaxation (`setDeficit`).
+  - **Check 117:** the grown hills at 1024 from the sidebar draw their first frame 0.5 s after the click (at most 2 s; the scene's first fetch and shaders, 3.8 s with or without the zone, done once beforehand), and relax in 3.8 s (40,448 sub-steps in 83 frames; at most 10 s), without a rest or a water step meanwhile, the fill waiting for the end. The start reached is the one relaxed at once, to the figures shown: mean deficit 98.21 mm in the layer, 40.63 mm in the zone, 52,543 m³ out of the ground over the next day.
+- **The fit from the 12-day start** (the gauge runs start from the relaxed start; the zone-off rows do not change):
+
+  | basin | k | b | m (mm) | dry level (mm/day) | from 30 days |
+  |---|---|---|---|---|---|
+  | White Oak Run | 0.893 | 1.36 | 6.43 | 0.740 | 0.895, 1.39, 6.41, 0.736 |
+  | NF Moormans | 0.899 | 1.43 | 7.56 | 0.824 | 0.904, 1.44, 7.56, 0.823 |
+  | Rush River | 0.919 | 0.97 | 10.16 | 0.938 | 0.914, 1.03, 10.24, 0.939 |
+
+  The pick stays eligible (b 1.36, the dry level within 30 %). Rule 5 from this start: NF Moormans' k is 0.017 further than zone-off's (0.032 against 0.015), within 0.02, so **it is met on both**; Rush River's b is 0.06 further (0.20 against 0.14) and its k 0.004. Brad's decision stands either way.
+- **A relaxation run at once had only been queued.** With the zone at 2048, newLandscape returned with about 15 s of GPU work behind it, and check 59 (47 ms a frame) and check 87 timed that backlog. newLandscape now waits for the GPU when it relaxes at once. Check 59: 2048 at 9 of 16 steps, 14.4 ms a frame, 56 frames/s.
+- **The spun-up states, regenerated** at e9e8878 (12-day start), spun longer where they were still filling more than 1 % a day:
+
+  | scene | grid | days | out at the end (m³/s) | stored water on the last day |
+  |---|---|---|---|---|
+  | Doyles River | 512 | 14 | 0.182 | -1.3 % |
+  | Doyles River | 1024 | 28 (+1.3 % a day at 14) | 0.115 | -1.8 % |
+  | Moormans River | 512 | 14 | 0.91 | -1.5 % |
+  | Moormans River | 1024 | 14 | 0.77 | -1.3 % |
+  | overview | 512 | 28 (+3.7 % at 14) | 2.93 | +0.8 % |
+  | overview | 1024 | 42 (+1.1 % at 28) | 3.55 | +0.01 % |
+
+  Before the zone, at 1024: Doyles 0.105, Moormans 0.47, the overview 1.33 m³/s. The zone's mean deficit is 37-41 mm (29-37 on the overview).
+- **Checks with the zone on:**
+  - Check 101 (the plants with and without the zone): 2.80 % of the cover differs on the hills and 3.79 % on Doyles River at 512 (under 5 %).
+  - Checks 41, 67 and 69 test the layer alone (its variable source areas, its analytic hillslope, decision 82's formula), so they now run without the zone and put it back after.
+  - **Check 41 with the zone:** the layer's start is even (mp - R / C wherever the zone has room), so the test valley's slope closes at once: foot, middle and top at 242 min, against 200, 217 and 233 without the zone. On Doyles River at 512 (`dev/analysis/doyles-saturation.mjs`), saturation still starts by the streams and creeps out through the index bands for about 4 h. Then most slopes flip together, bands 2-5 within 17 min (283-300 min), against 75 min without the zone (175-250). Claude (hub) chose to keep the zone and take a patterned perched start to Brad as a question (open item 41).
+- **Revisit:** `GROUNDWATER_ON`, `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`, `GROUNDWATER_RELAX_DAYS` in `model/constants.js`; `startSteady`, `relaxTick` in `model/subsurface.js`; `relaxFrame`, `RELAX_FRAME_MS`, `loadSpun` in `main.js`; `tools/gauge_targets.py`, `tools/gauge_scene.py`, `dev/analysis/gauge-basins.mjs`, `dev/analysis/doyles-saturation.mjs`; checks 41, 67, 69, 89, 100, 117; open items 13, 41.
