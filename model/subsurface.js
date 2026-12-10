@@ -258,6 +258,7 @@ export class Subsurface {
   // 0.8 ms spike costs a frame its vsync and the step governor cuts water steps; decision 81). A
   // step that needs more than one sub-step runs whole.
   afterWater(seconds, { spread = false } = {}) {
+    if (this.relaxing) return;   // the start is still relaxing (relaxTick): the water's seconds pass without the ground
     if (this.phase) {   // a step under way: its next kernel
       if (this.phase === 1) { this.renderer.compute(this.k.move); this.phase = 2; }
       else { this._finishStep(); }
@@ -298,7 +299,10 @@ export class Subsurface {
   // takes the formula under R, and the layer, where the zone has room, holds only the perched water
   // R / C that drains it (mp - R / C, if drier than the formula's); where the zone is saturated it
   // drains as before. Then the relaxation, both together.
-  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = this.below ? C.GROUNDWATER_RELAX_DAYS : C.SUB_RELAX_DAYS } = {}) {
+  // deferred: the formula now, the relaxation later, a slice a frame (relaxTick; the page's openings,
+  // decision 127): until it ends, `relaxing` is set and afterWater lets the water's seconds pass.
+  startSteady(env, rechargeMPerS = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / (365.25 * 86400), { relaxDays = this.below ? C.GROUNDWATER_RELAX_DAYS : C.SUB_RELAX_DAYS, deferred = false } = {}) {
+    this.relaxing = null;
     if (this.below) this.below.startSteady(env, rechargeMPerS, { relaxDays: 0 });
     if (this._steadyEnv !== env) {
       const T0 = this.T0, total = this.terrain.cellCount, u = this.u, below = this.below, Cgw = this.cGw;
@@ -319,6 +323,11 @@ export class Subsurface {
     }
     this._steadyR.value = rechargeMPerS;
     this.renderer.compute(this.k.steady);
+    if (relaxDays > 0 && deferred) {
+      this.relaxing = { R: rechargeMPerS, days: relaxDays, left: relaxDays * 86400, lastDay: false, ticks: 0, subSteps: 0 };
+      this._settle();
+      return;
+    }
     if (relaxDays > 0) {
       const keep = this.u.recharge.value;
       this.u.recharge.value = rechargeMPerS;
@@ -334,9 +343,37 @@ export class Subsurface {
       this.renderer.compute(this.k.clearPend);
       if (this.below) this.renderer.compute(this.below.k.clearPend);
     }
+    this._settle();
+  }
+  // The start's bookkeeping: the ledgers cleared, the clocks at 0, a new start counted.
+  _settle() {
     this.renderer.compute(this.k.clearLedger);
     if (this.below) { this.renderer.compute([this.below.k.clearLedger, this.k.wet]); this.below.time = 0; this.below.waiting = 0; }
     this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0;
+  }
+  // A slice of a deferred relaxation: at most `maxSubSteps` sub-steps under the start's recharge,
+  // as startSteady would have run them (the zone's last day measured, then its store set to let
+  // out R; what came out of the ground dropped). True when it has ended (or none was pending).
+  relaxTick(maxSubSteps) {
+    const r = this.relaxing;
+    if (!r) return true;
+    const Z = this.below, lim = Z ? Math.min(this.maxStep, Z.maxStep) : this.maxStep, shift = Z && r.days > 1;
+    if (shift && !r.lastDay && r.left <= 86400) { this.renderer.compute(Z.k.clearLedger); r.lastDay = true; }
+    let span = Math.min(r.left, Math.max(1, Math.floor(maxSubSteps)) * lim);
+    if (shift && !r.lastDay) span = Math.min(span, r.left - 86400);
+    const keep = this.u.recharge.value;
+    this.u.recharge.value = r.R;
+    this.step(span);
+    this.u.recharge.value = keep;
+    r.left -= span; r.ticks++; r.subSteps += Math.max(1, Math.ceil(span / lim));
+    if (r.left > 1e-6) return false;
+    if (shift) { Z.u.steadyR.value = r.R; Z.u.steadyS.value = 86400; this.renderer.compute([Z.k.sums, Z.k.shift]); }
+    this.renderer.compute(this.k.clearPend);
+    if (Z) this.renderer.compute(Z.k.clearPend);
+    this.relaxed = { ticks: r.ticks, subSteps: r.subSteps, days: r.days };
+    this.relaxing = null;
+    this._settle();
+    return true;
   }
   // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
   // through the edges and recharged, since the last reset. `start` counts the resets and steady
@@ -367,10 +404,11 @@ export class Subsurface {
   // Leakage to deeper rock (mm/day).
   setLeak(mmPerDay = C.SUB_LEAK_MM_PER_DAY) { this.u.leak.value = Math.max(0, mmPerDay) * 1e-3 / 86400; }
   // Every cell's deficit set to `deficit` (m), the ledger cleared.
-  reset(deficit = C.SUB_START_DEFICIT_M) { this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; if (this.below) { this.below.reset(deficit); this.renderer.compute(this.k.wet); } }
+  reset(deficit = C.SUB_START_DEFICIT_M) { this.relaxing = null; this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; if (this.below) { this.below.reset(deficit); this.renderer.compute(this.k.wet); } }
   clearLedger() { this.renderer.compute(this.k.clearLedger); this.below?.clearLedger(); }
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');
+    this.relaxing = null;   // a deficit set by hand (a spun-up start) ends a pending relaxation
     const a = this.deficit.value; for (let k = 0; k < array.length; k++) { a.array[2 * k] = array[k]; a.array[2 * k + 1] = 0; } a.needsUpdate = true;
     this.renderer.compute([this.k.touch, this.k.syncPend]);
     if (this.below) this.renderer.compute(this.k.wet);

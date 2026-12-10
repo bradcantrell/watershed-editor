@@ -97,6 +97,10 @@ const FILL_MS_GOVERNED = 1500;           // ms of wall time at most for the spin
 const FILL_MS_FULL = 1000;               // ms at full power; chosen (the hub, 2026-12-02)
 const FILL_CHUNK_MS = 150;               // ms of GPU work a chunk of the spin-up aims at, so its cap is kept; chosen
 const FILL_FIRST_STEPS = 64;             // water steps in the first chunk, to time them; chosen
+// The relaxed start over frames (decision 127): on the user's openings the water under the ground
+// relaxes a slice a frame after the landscape shows (Subsurface.relaxTick), the water still meanwhile.
+const RELAX_FRAME_MS = 30;               // ms between frames the slices aim at (about 33 frames/s while it relaxes); chosen
+const RELAX_FIRST_SUBSTEPS = 8;          // sub-steps in the first slice; then 1.25 times more a frame under RELAX_FRAME_MS, 0.75 times over it; chosen
 const READBACK_TIMEOUT_MS = 8000;       // ms a readback from the GPU may take before it is given up; chosen (a 2048 speed test takes about 0.1 s here; one hung in a full run of the checks with the GPU shared)
 const RUNNING_LABEL = 'running';
 const RESTING_LABEL = 'resting';
@@ -214,6 +218,7 @@ async function start() {
     plantBrush: 'plant', plantKind: 'oak', plantStart: null,
     seasonDay: MIDSUMMER_DAY,   // day of the year the plants are drawn at in the storm mode (a setting, not a clock: decision 48)
     sim: { asleep: false, wokeAt: 0, passes: 0, testing: false },   // resting when settled (decision 63)
+    relax: null, relaxed: null, fillAfterRelax: false,   // the relaxed start over frames: the slice size under way, the last one ended (decision 127)
     keepRunning: false,     // "running" pressed (or space): no rest until a pause, a new landscape or a hidden tab (decision 99)
     restSetting: null,      // "rest when settled": true, false, or null for the power mode's default (on for balanced and saver)
     power: 'full', stepsCap: null, fullOk: 0, slowFrames: 0, slowHold: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
@@ -550,7 +555,10 @@ async function start() {
     return drawn;
   }
 
-  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true } = {}) {
+  // relax: 'now' (the checks; the relaxed start before it returns) or 'frames' (the user's openings:
+  // the landscape shows at once and the water under the ground relaxes over the first frames).
+  async function newLandscape({ kind = 'generated', seed = C.DEFAULT_SEED, size = C.DEFAULT_GRID_SIZE, scene = null, ageYears = C.GEN_AGE_YEARS, data = null, plants = null, spun = true, relax = 'now' } = {}) {
+    if (relax !== 'now' && relax !== 'frames') throw new Error(`newLandscape: relax must be 'now' or 'frames', not "${relax}"`);
     let loaded = null, cellSize = C.CELL_SIZE_M;
     const askedSize = size;
     // Made-up ground: 512 and 1024 cells span 10 km, 2048 spans 20 km; on a smaller grid cap the
@@ -636,7 +644,8 @@ async function start() {
     // Plants: wetness from the flow routing, then cover from suitability.
     ecology.reset();
     await ecology.refreshWetness();
-    subsurface.startSteady(ecology.env);   // water under the ground at its steady state (decision 81)
+    subsurface.startSteady(ecology.env, undefined, { deferred: relax === 'frames' });   // water under the ground at its steady state (decision 81), relaxed now or over the first frames (decision 127)
+    state.relax = subsurface.relaxing ? { n: RELAX_FIRST_SUBSTEPS, t0: performance.now() } : null; state.fillAfterRelax = false;
     channel.frozen = false; channel.seed();   // the channel cells from the steady start's base flow (decision 112); a check's frozen field ends with its landscape
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
@@ -984,7 +993,7 @@ async function start() {
   }
   async function restart() {
     const L = state.landscape;
-    await newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened } : { kind: L.kind, seed: L.seed, size: L.askedSize ?? L.size, scene: L.scene });
+    await newLandscape(L.kind === 'heights' ? { kind: 'heights', data: state.lastOpened, relax: 'frames' } : { kind: L.kind, seed: L.seed, size: L.askedSize ?? L.size, scene: L.scene, relax: 'frames' });
     if (L.kind !== 'heights') await fillStreams();
   }
 
@@ -1097,7 +1106,7 @@ async function start() {
     const f32 = (name, opt) => fk(name, 1, opt);
     const data = { heights: f32('heights.f32'), size: n, cellSize: scene.landscape.cellSize_m * fct, title: scene.landscape.title };
     state.lastOpened = data;
-    await newLandscape({ kind: 'heights', data });
+    await newLandscape({ kind: 'heights', data, relax: 'frames' });
     terrain.setChange(f32('change.f32'));
     terrain.setSoil(f32('soil.f32'));
     water.setDepth(f32('water.f32'));
@@ -1156,7 +1165,7 @@ async function start() {
         const seed = Math.max(0, Math.floor(sidebar.param('seed') || 0)), size = sidebar.param('grid');
         // Hills: the landscape grown by erosion for this seed if there is one (at its 1024 grid), else noise hills.
         const grown = v === 'generated' && GROWN_SEEDS.includes(seed) && size <= C.DEFAULT_GRID_SIZE;
-        const p = (SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v] }) : newLandscape({ kind: grown ? 'grown' : v, seed, size })).then(() => fillStreams());
+        const p = (SCENES[v] ? newLandscape({ kind: 'scene', scene: SCENES[v], relax: 'frames' }) : newLandscape({ kind: grown ? 'grown' : v, seed, size, relax: 'frames' })).then(() => fillStreams());
         p.catch((e) => sidebar.showFatal(String(e.message || e)));
       }
     },
@@ -1542,8 +1551,21 @@ async function start() {
   // not the user's time. The ledgers keep it, so the water balance still closes. Only on the
   // user's paths (the opening, the landscape buttons, restart), never for an opened scene file,
   // which holds its own water, nor in newLandscape itself, which the checks call.
+  // One slice of the relaxed start (decision 127), sized so frames come about every RELAX_FRAME_MS.
+  // At its end the governor starts again and the streams are filled if an opening asked for it.
+  function relaxFrame(now, frameMs) {
+    const R = state.relax ?? (state.relax = { n: RELAX_FIRST_SUBSTEPS, t0: now });
+    if (frameMs !== null) R.n = frameMs < RELAX_FRAME_MS ? Math.ceil(R.n * 1.25) : Math.max(1, Math.floor(R.n * 0.75));
+    if (!subsurface.relaxTick(R.n)) return;
+    state.relaxed = { landscape: state.landscape, ms: now - R.t0, ...subsurface.relaxed };
+    state.relax = null;
+    state.stepsCap = null; state.ceiling = null; state.governFrom = performance.now() + GOVERNOR_WARMUP_MS;
+    wakeSim();
+    if (state.fillAfterRelax) { state.fillAfterRelax = false; guarded('fill', fillStreams()).catch(skipTimeout); }
+  }
   async function fillStreams({ capMs = null } = {}) {   // capMs: another cap (probes)
     if (waterSettings.rainOn || state.groundMode === 'longterm' || state.filled?.landscape === state.landscape) return null;
+    if (subsurface.relaxing) { state.fillAfterRelax = true; return null; }   // after the relaxed start's last slice (relaxFrame)
     const q = renderer.backend.device.queue, P = POWER_MODES[state.power];
     const cap = capMs ?? (P.governor ? FILL_MS_GOVERNED : FILL_MS_FULL);
     showNotice(FILL_NOTICE, cap + 1000);
@@ -1593,7 +1615,7 @@ async function start() {
   function settleTest(r) {
     const s = state.sim;
     if (s.asleep || s.testing || state.groundMode === 'longterm' || !state.waterRunning) return;
-    if (state.keepRunning || !restWhenSettled() || beaverClockOn()) { s.passes = 0; s.recent = []; s.prev = null; return; }   // decision 99; the beavers' clock keeps it running (decision 126)
+    if (state.keepRunning || !restWhenSettled() || beaverClockOn() || subsurface.relaxing) { s.passes = 0; s.recent = []; s.prev = null; return; }   // decision 99; the beavers' clock keeps it running (decision 126)
     const quiet = !waterSettings.rainOn && !state.springMarkers.length && !pointer.stroking && !state.recorder && !state.orbiting;
     if (!quiet || r.startedAt <= s.wokeAt) { s.passes = 0; s.recent = []; s.prev = null; return; }
     // Receding: the stored water changes slowly, over the last RECEDING_SPAN_WATER_S of water time.
@@ -1753,7 +1775,7 @@ async function start() {
     const L = state.landscape, full = L?.meta?.downsampled?.from ?? L?.askedSize ?? L?.size;
     if (L && L.kind !== 'heights' && (L.size > cap || (L.size < full && L.size < cap))) await restart();
   }
-  activity = new Activity({ canvas, frame: loop, busy: () => !state.filling && state.running && (simAwake() || pointer.stroking || !!state.recorder || !!state.orbiting || !!state.leafAnim) });
+  activity = new Activity({ canvas, frame: loop, busy: () => !state.filling && state.running && (simAwake() || !!subsurface?.relaxing || pointer.stroking || !!state.recorder || !!state.orbiting || !!state.leafAnim) });
   // Anything done outside the canvas (sidebar, keys) may change the simulation; on the canvas, a
   // camera drag or a hover only needs drawing (a tool stroke wakes the simulation itself).
   for (const type of ['pointerdown', 'keydown', 'input', 'change', 'click']) {
@@ -1787,9 +1809,9 @@ async function start() {
   // index.html?start=noise opens the noise generator's hills (the checks start there, so they
   // measure the generator, not a shipped landscape).
   const query = new URLSearchParams(location.search), startScene = query.get('scene');
-  if (startScene) await firstLandscape({ kind: 'scene', scene: startScene });
+  if (startScene) await firstLandscape({ kind: 'scene', scene: startScene, relax: 'frames' });
   else if (query.get('start') === 'noise') { await firstLandscape({ kind: 'generated', seed: C.DEFAULT_SEED, size: C.DEFAULT_GRID_SIZE }); sidebar.setParam('seed', C.DEFAULT_SEED, false); }
-  else { await firstLandscape({ kind: 'scene', scene: SCENES.doyles }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
+  else { await firstLandscape({ kind: 'scene', scene: SCENES.doyles, relax: 'frames' }); sidebar.show('start', 'doyles'); sidebar.setParam('seed', C.START_GROWN_SEED, false); }
   applyPower();
   setClockSpeed(POWER_MODES[state.power].speed);   // the mode's speed step (stage 4 part 4)
   resize();
@@ -1874,14 +1896,16 @@ async function start() {
     // last with no rest counts however long it took: frames over 0.25 s were once skipped, so the
     // governor never saw a GPU that could not keep up (the first rain's extra steps froze the page).
     const frameMs = dt * 1000;
+    const relaxing = !!subsurface.relaxing;
     if (!chained) dt = 1 / 60;
-    else {
+    else if (!relaxing) {   // the relaxing frames are slow on purpose: not for the governor's mean
       state.frameMs = state.frameMs * 0.95 + Math.min(frameMs, FRAME_MS_MAX) * 0.05; state.window.push([now, frameMs]); if (state.window.length > 600) state.window.shift();
       if (dt > 0.25) dt = 1 / 60;   // the tools' step stays one frame's
       slowFrame(frameMs);
     }
+    if (state.running && relaxing) relaxFrame(now, chained ? frameMs : null);
     if (state.running) {
-      const awake = simAwake();
+      const awake = simAwake() && !relaxing;   // the water waits for the ground's relaxed start
       if (awake || pointer.stroking) frame(dt);   // a stroke uses its tool even with the water paused
       else { if (CURSOR_TOOLS.has(state.tool)) pick(); view.render(); }
       updateSection(now);
