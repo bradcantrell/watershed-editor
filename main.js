@@ -650,7 +650,7 @@ async function start() {
     state.spun = null;
     if (spun && loaded && !plants) {
       const s = await loadSpun(scene, loaded.meta, size);
-      if (s) { water.setDepth(s.depth); subsurface.setDeficit(s.deficit); ecology.setBucket(s.bucket); ecology.keepOffChannels(); state.spun = s.info; }
+      if (s) { water.setDepth(s.depth); if (s.zoneDeficit) subsurface.below.setDeficit(s.zoneDeficit); subsurface.setDeficit(s.deficit); ecology.setBucket(s.bucket); ecology.keepOffChannels(); state.spun = s.info; }
     }
     const tbl = document.getElementById('tb-landscape');
     if (tbl) tbl.value = kind === 'scene' ? (Object.keys(SCENES).find((k) => scene && scene.replace(/^\//, '') === SCENES[k]) ?? tbl.value) : kind === 'flat' ? 'flat' : kind === 'generated' || kind === 'grown' ? 'generated' : tbl.value;
@@ -670,11 +670,14 @@ async function start() {
   }
 
   // A shipped scene's spun-up state for an n grid (meta.spun[n]): one deflated file of the water's
-  // depth (float32), the deficit under the ground and the soil buckets' water (uint16 over
-  // SPUN_DEFICIT_MAX_M and SPUN_BUCKET_MAX_M), n x n each. Null if the scene has none for this grid.
+  // depth (float32), the deficit under the ground and the soil buckets' water (uint16 over the
+  // entry's deficitMax_m and bucketMax_m), and with the groundwater zone its deficit (uint16 over
+  // zoneDeficitMax_m), n x n each. Null if the scene has none for this grid, or if the zone the page
+  // would build is not the one the state was made with (a check's own zone settings).
+  // The key covers the constants, not a check's setGroundwater: the zone is compared on its own.
   // The key of the constants a spun-up state depends on (the water, the ground's water, the plants'
   // effects on them): FNV-1a over their names and values. A file made under other values is stale.
-  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_', 'CHANNEL_'];
+  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_', 'CHANNEL_', 'GROUNDWATER_'];
   function spunKey() {
     const text = JSON.stringify(Object.keys(C).filter((k) => SPUN_KEY_PREFIXES.some((p) => k.startsWith(p))).sort().map((k) => [k, C[k]]));
     let h = 0x811c9dc5;
@@ -686,15 +689,23 @@ async function start() {
     if (!e) return null;
     if (e.key !== spunKey()) { console.warn(`watershed: ${url}'s spun-up state for ${n} was made under other water constants (key ${e.key}, now ${spunKey()}); starting from the relaxed steady start instead. Regenerate it with dev/analysis/spin-scenes.mjs.`); return null; }
     if (e.encoding !== BYTES_ENCODING) throw new Error(`scene ${url}: unknown spun-up encoding "${e.encoding}"`);
+    const zone = e.zoneDeficitMax_m !== undefined, gw = state.groundwaterOpts;
+    const zoneNow = state.groundwater && gw.m === C.GROUNDWATER_M_M && gw.cPerH === C.GROUNDWATER_C_PER_H;
+    if (zone !== zoneNow) { console.warn(`watershed: ${url}'s spun-up state for ${n} was made ${zone ? 'with' : 'without'} the groundwater zone, and the page now builds ${!state.groundwater ? 'none' : zone ? 'one with other settings' : 'one'}; starting from the relaxed steady start instead.`); return null; }
     const r = await fetch(new URL(e.file, new URL(url, location.href)));
     if (!r.ok) throw new Error(`scene ${url}: spun-up state ${r.status}`);
     const b = await inflateRaw(new Uint8Array(await r.arrayBuffer())), c = n * n;
-    if (b.byteLength !== c * 8) throw new Error(`scene ${url}: spun-up state has ${b.byteLength} bytes for a ${n} grid`);
+    if (b.byteLength !== c * (zone ? 10 : 8)) throw new Error(`scene ${url}: spun-up state has ${b.byteLength} bytes for a ${n} grid`);
     const depth = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + 4 * c));
     const u = new Uint16Array(b.buffer.slice(b.byteOffset + 4 * c, b.byteOffset + 8 * c));
     const deficit = new Float32Array(c), bucket = new Float32Array(c);
     for (let k = 0; k < c; k++) { deficit[k] = u[k] / 65535 * e.deficitMax_m; bucket[k] = u[c + k] / 65535 * e.bucketMax_m; }
-    return { depth, deficit, bucket, info: { size: n, days: e.days, file: e.file } };
+    let zoneDeficit = null;
+    if (zone) {
+      const z = new Uint16Array(b.buffer.slice(b.byteOffset + 8 * c, b.byteOffset + 10 * c));
+      zoneDeficit = new Float32Array(c); for (let k = 0; k < c; k++) zoneDeficit[k] = z[k] / 65535 * e.zoneDeficitMax_m;
+    }
+    return { depth, deficit, bucket, zoneDeficit, info: { size: n, days: e.days, file: e.file } };
   }
   // A scene on a coarser grid than it was made at: heights averaged over blocks of cells, land
   // cover by the commonest class, then conditioned again (averaging can leave small pits).

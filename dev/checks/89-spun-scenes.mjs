@@ -1,8 +1,10 @@
 // The shipped scenes' spun-up starts (open item 13, item 3; dev/analysis/spin-scenes.mjs).
 // 1. Doyles River opens on its spun-up state for the page's grid: the water, the deficit under the
-//    ground and the soil buckets as the file has them, and its key is the page's (spunKey).
+//    ground and the soil buckets as the file has them, and its key is the page's (spunKey). With the
+//    groundwater zone on (decision 127) the file holds the zone's deficit and the zone opens on it.
 // 2. A stale file is refused: with the scene's key changed (as if a water constant had changed since
 //    it was made), the scene opens from the relaxed steady start instead, and says so in the console.
+//    So is a state made with the zone when the page builds none (a check's setGroundwater(false)).
 // 3. Where there is no spun-up state (Moormans at 2048, from the landscape menu as a person would),
 //    the page does not rest while water is still arriving: if it rests within WATCH_WATER_S of
 //    water, the water on the land must not have risen over the receding rule's span before it.
@@ -22,17 +24,24 @@ export async function run(page) {
     try {
       await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
       const meta = await (await fetch('/scenes/rivanna-doyles/scene.json')).json();
-      const s = w.spun, d = await w.water.readDepth(), df = await w.subsurface.readDeficit();
+      const s = w.spun, d = await w.water.readDepth(), df = await w.subsurface.readDeficit(), Z = w.subsurface.below;
       let stored = 0; for (const v of d) stored += v;
       let mean = 0; for (const v of df) mean += v;
-      return { spun: s, key: w.spunKey(), fileKey: meta.spun?.[String(N)]?.key, size: w.terrain.size, storedM3: stored * w.terrain.cellSize ** 2, fileStored: meta.spun?.[String(N)]?.storedM3, deficitMm: mean / df.length * 1000 };
+      let zMean = null; if (Z) { const zd = await Z.readDeficit(); zMean = 0; for (const v of zd) zMean += v; zMean = zMean / zd.length * 1000; }
+      const e = meta.spun?.[String(N)];
+      return { spun: s, key: w.spunKey(), fileKey: e?.key, size: w.terrain.size, storedM3: stored * w.terrain.cellSize ** 2, fileStored: e?.storedM3, deficitMm: mean / df.length * 1000, zoneOn: w.constants.GROUNDWATER_ON, zone: !!Z, zMean, fileZMean: e?.zoneDeficitMeanMm, fileZMax: e?.zoneDeficitMax_m };
     } finally { w.state.gridCap = keep; }
   });
   if (!a.fileKey) throw new Error('Doyles River has no spun-up state for 512 in scene.json');
   if (a.fileKey !== a.key) throw new Error(`Doyles River's spun-up state for 512 is stale (key ${a.fileKey}, the page's ${a.key}): regenerate it with dev/analysis/spin-scenes.mjs`);
   if (!a.spun || a.spun.size !== 512) throw new Error(`Doyles River at 512 did not open on its spun-up state (${JSON.stringify(a.spun)})`);
   if (Math.abs(a.storedM3 - a.fileStored) > 0.01 * a.fileStored) throw new Error(`the water on the land at the open is ${a.storedM3.toFixed(0)} m3, the file's ${a.fileStored}`);
-  out.fresh = `Doyles River at 512 opened on ${a.spun.file} (${a.spun.days} days, key ${a.key}): ${a.storedM3.toFixed(0)} m3 on the land, mean deficit ${a.deficitMm.toFixed(1)} mm`;
+  if (a.zone !== a.zoneOn) throw new Error(`the groundwater zone is ${a.zone ? '' : 'not '}built with GROUNDWATER_ON ${a.zoneOn}`);
+  if (a.zoneOn) {
+    if (a.fileZMax === undefined || a.fileZMean === undefined) throw new Error("the zone is on but Doyles River's spun-up state for 512 holds no zone deficit: regenerate it");
+    if (!(Math.abs(a.zMean - a.fileZMean) <= Math.max(0.01 * a.fileZMean, a.fileZMax * 1000 / 65535))) throw new Error(`the zone's mean deficit at the open is ${a.zMean.toFixed(3)} mm, the file's ${a.fileZMean}`);
+  }
+  out.fresh = `Doyles River at 512 opened on ${a.spun.file} (${a.spun.days} days, key ${a.key}): ${a.storedM3.toFixed(0)} m3 on the land, mean deficit ${a.deficitMm.toFixed(1)} mm${a.zoneOn ? `, the zone's ${a.zMean.toFixed(2)} mm (the file's ${a.fileZMean})` : ''}`;
 
   // 2. Stale: the scene's key changed on the way in.
   const warned = [];
@@ -61,6 +70,30 @@ export async function run(page) {
   if (b.spun) throw new Error(`a stale spun-up state was loaded (${JSON.stringify(b.spun)})`);
   if (!warned.length) throw new Error('a stale spun-up state was refused without a word in the console');
   if (b.storedM3 > 0.1 * a.storedM3) throw new Error(`refused, but ${b.storedM3.toFixed(0)} m3 is on the land at the open (the spun-up state's was ${a.storedM3.toFixed(0)})`);
+  // 2b. Made with the zone, opened by a page that builds none.
+  if (a.zoneOn) {
+    const zw = [];
+    const onZ = (m) => { if (m.type() === 'warning' && /groundwater zone/.test(m.text())) zw.push(m.text()); };
+    page.on('console', onZ);
+    let z;
+    try {
+      z = await page.evaluate(async () => {
+        const w = window.watershed, keep = w.state.gridCap;
+        w.state.gridCap = 512; w.setGroundwater(false);
+        try {
+          await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
+          return { spun: w.spun, zone: !!w.subsurface.below };
+        } finally {
+          w.setGroundwater(w.constants.GROUNDWATER_ON); w.state.gridCap = keep;
+          await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
+        }
+      });
+    } finally { page.off('console', onZ); }
+    if (z.zone) throw new Error('setGroundwater(false) still built the zone');
+    if (z.spun) throw new Error(`a state made with the zone was loaded by a page without one (${JSON.stringify(z.spun)})`);
+    if (!zw.length) throw new Error('a state made with the zone was refused without a word in the console');
+    out.noZone = `without the zone, the state made with it was refused: "${zw[0].slice(0, 120)}..."`;
+  }
   out.stale = `refused with a changed key, opened from the relaxed start (${b.storedM3.toFixed(0)} m3 on the land); the console said "${warned[0].slice(0, 120)}..."`;
 
   // 3. Moormans at 2048, no spun-up state: from the landscape menu, the page's own loop.

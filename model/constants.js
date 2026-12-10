@@ -356,18 +356,18 @@ export const SUB_COURANT = 0.5;                    // Courant number of the sub-
 // The groundwater zone under the layer (decision 123; docs/PLAN-GROUNDWATER-ZONE.md): Scanlon,
 // Raffensperger, Hornberger and Clapp 2000 (Water Resources Research 36(9), 2575-2586), their
 // three-component TOPMODEL of South Fork Brokenback Run (SFBR, 237 ha, Shenandoah National Park),
-// Table 2, lumped for that catchment and fitted on nothing here. Our layer above stands for their
-// storm-flow zone. Off until its parts are in (GROUNDWATER_ON). Not yet in the spun-up states' key
-// (SPUN_KEY_PREFIXES, main.js): the prefix joins it when the scenes are regenerated (its part 5).
-export const GROUNDWATER_ON = false;                 // off by default (Brad, 2026-12-06): against the gauges SFBR's lumped values overshoot the recession's memory and shape (decision 123, part 5); checks turn it on with setGroundwater
-export const GROUNDWATER_M_M = 0.0401;               // m, the zone's TOPMODEL m, mgw: "derived" from SFBR's master recession and held constant (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
+// Table 2, lumped for that catchment; mgw and C then fitted on White Oak Run (decision 127). Our
+// layer above stands for their storm-flow zone. In the spun-up states' key (SPUN_KEY_PREFIXES,
+// main.js), and the spun-up states keep the zone's deficit.
+export const GROUNDWATER_ON = true;                  // on by default (Brad, 2026-12-10, decision 127): fitted on White Oak Run, it brings the dry spells nearer all three gauges; rule 5 missed on NF Moormans' k by 0.002, and the recessions are a little slow
+export const GROUNDWATER_M_M = 0.006;                // m, the zone's TOPMODEL m, mgw: fitted on White Oak Run (decision 127; grid 6-40 mm, the rule's pick); SFBR's was 0.0401 (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
 export const GROUNDWATER_Q0_M_PER_H = 0.0056;        // m/h, Q0gw: the zone's outflow per unit area at zero mean deficit (Table 2)
-export const GROUNDWATER_C_PER_H = 0.06;             // 1/h, C: the storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
+export const GROUNDWATER_C_PER_H = 0.015;            // 1/h, C: fitted on White Oak Run (decision 127; grid 0.005-0.12, the rule's pick); SFBR's 0.06. The storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
 // SFBR's mean topographic index, ln(a / tan beta) with a in m, by multiple flow directions (Quinn et
 // al. 1991, as Wolock 1993, which the paper used), on 3DEP block-averaged to each cell size, over
 // the 237 ha basin (tools/sfbr_topoindex.py; decision 123): Q0gw = T0gw exp(-lambda), so T0gw =
 // Q0gw exp(lambda). By cell size (m): lambda.
-export const GROUNDWATER_RELAX_DAYS = 30;           // days of the relaxed start with the zone, after which its store is set to let out the recharge (Subsurface.startSteady, k.shift: the store relaxes over about m / R, 81 days, its pattern within weeks); chosen (2026-12-06, decision 123)
+export const GROUNDWATER_RELAX_DAYS = 30;           // days of the relaxed start with the zone, after which its store is set to let out the recharge (Subsurface.startSteady, k.shift: the store relaxes over about m / R, 12 days at mgw 6 mm (81 at SFBR's 40 mm), its pattern within weeks); chosen (2026-12-06, decision 123)
 export const GROUNDWATER_SFBR_LAMBDA = { 10: 6.40, 20: 6.77, 30: 7.01, 38: 7.17, 76: 7.58 };   // 10 and 20 m: our 1024 and 512 grids (and balanced power's 20 m cells); 30 m: the paper's; 38 and 76 m: the overview's
 export const GROUNDWATER_LAMBDA_AT_M = 'model';      // the cell size whose lambda sets T0gw: the grid's own (Claude (hub), decision 123, revisable): lambda falls on finer grids and T0 makes up for it, so the model on SFBR's own ground at its own cell size gives Scanlon's Qgw (a number of m: that cell size, e.g. 30 for the paper's DEM)
 
