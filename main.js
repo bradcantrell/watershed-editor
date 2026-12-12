@@ -200,7 +200,7 @@ async function start() {
   const canvas = document.getElementById('view');
   const state = {
     tool: 'look', running: true, waterRunning: true, beaversOn: true, beaverPace: BEAVER_PACE_DEFAULT_YR_PER_MIN, damStorms: false, waterSteps: C.WATER_STEPS_PER_FRAME, groundMode: 'storm',
-    groundwater: C.GROUNDWATER_ON, groundwaterOpts: { m: C.GROUNDWATER_M_M, cPerH: C.GROUNDWATER_C_PER_H },   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
+    groundwater: C.GROUNDWATER_ON, groundwaterOpts: { m: C.GROUNDWATER_M_M, cPerH: C.GROUNDWATER_C_PER_H, pattern: C.GROUNDWATER_PATTERN, dcM: C.GROUNDWATER_LEAK_DC_M },   // the groundwater zone under the layer (decision 123); checks set it, and the next landscape builds it
     last: performance.now(), frameMs: 0, readout: null, readoutAt: 0, readoutBusy: false, helpHidden: false,
     sectionAt: 0, sectionBusy: false, sectionData: null, recorder: null, gpuMs: null, gpuFrames: 0, gpuBusy: false,
     cutFillAt: 0, cutFillBusy: false, cutFillScale: null,
@@ -573,7 +573,7 @@ async function start() {
     if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     state.scene = kind === 'scene' && loaded ? { url: scene, meta: loaded.meta } : null;   // for the map looks' inked streams (decision 125)
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
-    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater || (state.groundwater && (subsurface.below.m0 !== state.groundwaterOpts.m || subsurface.cGw !== state.groundwaterOpts.cPerH / 3600))) {
+    if (!terrain || terrain.size !== size || terrain.cellSize !== cellSize || !!subsurface?.below !== state.groundwater || (state.groundwater && (subsurface.below.m0 !== state.groundwaterOpts.m || subsurface.cGw !== state.groundwaterOpts.cPerH / 3600 || subsurface.pattern !== state.groundwaterOpts.pattern || subsurface.dcM !== state.groundwaterOpts.dcM))) {
       const brush = terrain?.brush;
       section?.dispose();
       reading?.dispose();
@@ -592,7 +592,7 @@ async function start() {
         const gw = state.groundwaterOpts;
         const zone = new Subsurface(renderer, terrain, water, { T0: groundwaterT0(cellSize), form: 'exponential', m: gw.m });
         zone.m0 = gw.m;
-        subsurface = new Subsurface(renderer, terrain, water, { below: zone, cPerH: gw.cPerH });
+        subsurface = new Subsurface(renderer, terrain, water, { below: zone, cPerH: gw.cPerH, pattern: gw.pattern, dcM: gw.dcM });
         zone.attachAbove(subsurface);
       } else subsurface = new Subsurface(renderer, terrain, water);
       erosion = new Erosion(renderer, terrain, water);
@@ -702,7 +702,7 @@ async function start() {
     if (e.key !== spunKey()) { console.warn(`watershed: ${url}'s spun-up state for ${n} was made under other water constants (key ${e.key}, now ${spunKey()}); starting from the relaxed steady start instead. Regenerate it with dev/analysis/spin-scenes.mjs.`); return null; }
     if (e.encoding !== BYTES_ENCODING) throw new Error(`scene ${url}: unknown spun-up encoding "${e.encoding}"`);
     const zone = e.zoneDeficitMax_m !== undefined, gw = state.groundwaterOpts;
-    const zoneNow = state.groundwater && gw.m === C.GROUNDWATER_M_M && gw.cPerH === C.GROUNDWATER_C_PER_H;
+    const zoneNow = state.groundwater && gw.m === C.GROUNDWATER_M_M && gw.cPerH === C.GROUNDWATER_C_PER_H && gw.pattern === C.GROUNDWATER_PATTERN && gw.dcM === C.GROUNDWATER_LEAK_DC_M;
     if (zone !== zoneNow) { console.warn(`watershed: ${url}'s spun-up state for ${n} was made ${zone ? 'with' : 'without'} the groundwater zone, and the page now builds ${!state.groundwater ? 'none' : zone ? 'one with other settings' : 'one'}; starting from the relaxed steady start instead.`); return null; }
     const r = await fetch(new URL(e.file, new URL(url, location.href)));
     if (!r.ok) throw new Error(`scene ${url}: spun-up state ${r.status}`);
@@ -1980,9 +1980,10 @@ async function start() {
     get ecology() { return ecology; },
     get subsurface() { return subsurface; },
     // checks: the next newLandscape builds (or drops) the groundwater zone; opts (fits, decision 127): m (mgw, m) and cPerH (C, 1/h)
-    setGroundwater(on, { m = C.GROUNDWATER_M_M, cPerH = C.GROUNDWATER_C_PER_H } = {}) {
+    setGroundwater(on, { m = C.GROUNDWATER_M_M, cPerH = C.GROUNDWATER_C_PER_H, pattern = C.GROUNDWATER_PATTERN, dcM = C.GROUNDWATER_LEAK_DC_M } = {}) {
       if (!(m > 0) || !(cPerH > 0)) throw new Error(`the zone's mgw and C must be above 0, not ${m} m and ${cPerH} /h`);
-      state.groundwater = !!on; state.groundwaterOpts = { m, cPerH };
+      if (!['none', 'ramp', 'index'].includes(pattern) || !(dcM > 0)) throw new Error(`the layer's drainage pattern must be none, ramp or index, with Dc above 0, not ${pattern} and ${dcM} m`);
+      state.groundwater = !!on; state.groundwaterOpts = { m, cPerH, pattern, dcM };
     },
     get beaver() { return beaver; },
     get channel() { return channel; },

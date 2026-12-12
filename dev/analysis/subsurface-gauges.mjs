@@ -7,7 +7,8 @@
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
 // petMmPerDay, spinDays, seqDays, dryDays, channel (default true), groundwater (the zone under the layer,
-// decision 123; default the page's GROUNDWATER_ON), gwM (its mgw, m) and gwCPerH (C, 1/h; decision 127's fit) }, e.g.
+// decision 123; default the page's GROUNDWATER_ON), gwM (its mgw, m) and gwCPerH (C, 1/h; decision 127's fit),
+// gwPattern (the layer's drainage pattern, G3; default the page's GROUNDWATER_PATTERN) }, e.g.
 //   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
 // Writes out/gauge-runs/<site>-<label>.json (git-ignored).
 import fs from 'node:fs';
@@ -31,7 +32,7 @@ export async function run(page) {
     const { Fn, instancedArray, float } = await import('three/tsl');
     const w = window.watershed, C = w.constants, dev = w.renderer.backend.device;
     const url = `/out/gauge-scenes/${P.site}/scene.json`;
-    if (P.groundwater !== undefined) w.setGroundwater(P.groundwater, { m: P.gwM ?? C.GROUNDWATER_M_M, cPerH: P.gwCPerH ?? C.GROUNDWATER_C_PER_H });
+    if (P.groundwater !== undefined) w.setGroundwater(P.groundwater, { m: P.gwM ?? C.GROUNDWATER_M_M, cPerH: P.gwCPerH ?? C.GROUNDWATER_C_PER_H, pattern: P.gwPattern ?? C.GROUNDWATER_PATTERN });
     await w.newLandscape({ kind: 'scene', scene: url });
     const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
     const mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
@@ -60,6 +61,16 @@ export async function run(page) {
       let s = 0; for (const v of a) s += v; return s;   // m^3/s out of the gauge cell (its eight pipes)
     };
     const hourly = [], wetted = [];
+    // Where the water leaves the ground (G3), summed over the basin (m^3) at the end of the spin-up,
+    // of the storm sequence and of the dry spell: the layer's exfiltration and the zone's own (its
+    // seepage up through the layer).
+    const sources = [];
+    const snapSources = async (hour) => {
+      const A = dx * dx, L = await sub.readLedger(), Z = sub.below ? await sub.below.readLedger() : null;
+      let layer = 0, zone = 0;
+      for (let k = 0; k < mask.length; k++) if (mask[k]) { layer += L[4 * k + 1]; if (Z) zone += Z[4 * k + 1]; }
+      sources.push({ hour, layerM3: layer * A, zoneM3: zone * A });
+    };
     const totalDays = P.spinDays + P.seqDays + P.dryDays, stepsPerHour = Math.round(3600 / water.dt / P.BATCH);
     const raining = (hour) => { const day = hour / 24; if (day >= P.spinDays + P.seqDays) return false; const inCycle = hour % (P.STORM_EVERY_DAYS * 24); return inCycle < P.STORM_MM / P.STORM_MM_PER_H; };
     const t0 = performance.now();
@@ -79,6 +90,7 @@ export async function run(page) {
         wetted.push({ hour, cells: n, cells1mm: n1 });
       }
       if (hour % 24 === 23) await dev.queue.onSubmittedWorkDone();
+      if (hour + 1 === P.spinDays * 24 || hour + 1 === (P.spinDays + P.seqDays) * 24 || hour + 1 === totalDays * 24) await snapSources(hour + 1);
     }
     const u = await sub.readout();
     const zoneBuilt = !!sub.below;
@@ -86,7 +98,7 @@ export async function run(page) {
     W.restore(w);
     w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { zoneBuilt, hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells };
+    return { zoneBuilt, hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources };
   }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
@@ -119,6 +131,13 @@ export async function run(page) {
     bfi: { alphaK: +bfi(an, kMed).toFixed(3), alpha098: +bfi(an, 0.98).toFixed(3) },
     wettedNetwork: { beta: +beta.toFixed(2), cellsAtDryStart: wd[0]?.cells, cellsAtEnd: wd.at(-1)?.cells, basinCells: r.basinCells, channelCellsAtEnd: r.chanCells },
     under: r.under,
+    // Where the water left the ground in each period (mm over the basin): the layer's exfiltration,
+    // the zone's own, and what passed the gauge.
+    sources: r.sources.slice(1).map((e, n) => {
+      const s0 = r.sources[n], mm = (v) => +(v / r.areaM2 * 1000).toFixed(2);
+      const gauge = r.hourly.slice(s0.hour, e.hour).reduce((a, q) => a + q * 3600, 0);
+      return { fromDay: s0.hour / 24, toDay: e.hour / 24, layerMm: mm(e.layerM3 - s0.layerM3), zoneMm: mm(e.zoneM3 - s0.zoneM3), gaugeMm: mm(gauge) };
+    }),
   };
   const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly, wetted: r.wetted }, null, 1));

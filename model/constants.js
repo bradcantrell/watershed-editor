@@ -363,6 +363,16 @@ export const GROUNDWATER_ON = true;                  // on by default (Brad, 202
 export const GROUNDWATER_M_M = 0.006;                // m, the zone's TOPMODEL m, mgw: fitted on White Oak Run (decision 127; grid 6-40 mm, the rule's pick); SFBR's was 0.0401 (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
 export const GROUNDWATER_Q0_M_PER_H = 0.0056;        // m/h, Q0gw: the zone's outflow per unit area at zero mean deficit (Table 2)
 export const GROUNDWATER_C_PER_H = 0.015;            // 1/h, C: fitted on White Oak Run (decision 127; grid 0.005-0.12, the rule's pick); SFBR's 0.06. The storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
+// The layer's drainage to the zone, patterned (stage G3, open item 41): eq. 5's C per cell, its mean
+// over the grid kept at GROUNDWATER_C_PER_H. 'none': C everywhere. 'ramp': a leaky layer between
+// the two stores (Hantush and Jacob 1955, Trans. AGU 36(1), 95-100: leakage through the confining
+// bed in proportion to the head difference across it), C min(1, Dgw / Dc): free drainage while the
+// zone's table is below the leaky layer, less as it rises into it, none at saturation. 'index':
+// Scanlon et al. 2000's eq. 10, the storm-flow zone's deficit distributed by a / tan(beta) (their
+// "alternative index", not its ln), so the perched water at steady state goes as a / tan(beta):
+// C in proportion to tan(beta) / a.
+export const GROUNDWATER_PATTERN = 'index';           // 'none' | 'ramp' | 'index'; 'index' chosen (Brad, 2026-12-12, decision 128): on Doyles River saturation spreads over 50 min in index order, against 17 min with 'none', and the dry spells come nearer all three gauges; rule 5 missed on NF Moormans' k by 0.010, recorded as Brad's decision
+export const GROUNDWATER_LEAK_DC_M = 0.006;          // m, the ramp's Dc: the zone's deficit at which its table meets the leaky layer's base; chosen (G3 measured the ramp at 6, 38 and 76 mm on Doyles River, decision 128)
 // SFBR's mean topographic index, ln(a / tan beta) with a in m, by multiple flow directions (Quinn et
 // al. 1991, as Wolock 1993, which the paper used), on 3DEP block-averaged to each cell size, over
 // the 237 ha basin (tools/sfbr_topoindex.py; decision 123): Q0gw = T0gw exp(-lambda), so T0gw =

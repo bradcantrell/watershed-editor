@@ -55,10 +55,13 @@ export class Subsurface {
   // opts: T0 (m^2/s, this store's transmissivity at saturation), form ('exponential' | 'power'), m,
   // below (the groundwater zone under this layer), rechargeFrom (the layer above, whose pend.w is
   // this store's recharge), cPerH (1/h, eq. 5's C from this layer down to the zone below; for fits).
-  constructor(renderer, terrain, water, { T0 = C.SUB_T0_M2_PER_S, form, m, below = null, rechargeFrom = null, cPerH = C.GROUNDWATER_C_PER_H } = {}) {
+  constructor(renderer, terrain, water, { T0 = C.SUB_T0_M2_PER_S, form, m, below = null, rechargeFrom = null, cPerH = C.GROUNDWATER_C_PER_H, pattern = C.GROUNDWATER_PATTERN, dcM = C.GROUNDWATER_LEAK_DC_M } = {}) {
     this.renderer = renderer; this.terrain = terrain; this.water = water;
     if (!(cPerH > 0)) throw new Error(`the zone's C must be above 0 per hour, not ${cPerH}`);
     this.cGw = cPerH / 3600;
+    if (!['none', 'ramp', 'index'].includes(pattern)) throw new Error(`the layer's drainage pattern must be none, ramp or index, not ${pattern}`);
+    if (!(dcM > 0)) throw new Error(`the ramp's Dc must be above 0 m, not ${dcM}`);
+    this.pattern = pattern; this.dcM = dcM;
     this.T0 = T0; this.below = below; this.rechargeFrom = rechargeFrom;
     const n = terrain.cellCount;
     this.deficit = instancedArray(n, 'vec2');       // d, m of water below saturation to the surface, as a compensated pair (hi, lo), as the water's depth (decision 79)
@@ -72,6 +75,10 @@ export class Subsurface {
     // With the groundwater zone: x the wetter of the two stores' implied wetness indices, y the
     // smaller of their deficits (m), for the plants, the soaked ground, the overlay and the beds.
     if (below) this.wet = instancedArray(n, 'vec2');
+    // With the zone: eq. 5's C per cell over C (G3; GROUNDWATER_PATTERN): 1 ('none'); 1 / the mean of
+    // min(1, Dgw / Dc) at the steady start ('ramp', which multiplies it by its own min(1, Dgw / Dc)
+    // as the zone moves); (tan b / a) / its mean ('index'). Set by startSteady; cfSums its partial sums.
+    if (below) { this.cf = instancedArray(new Float32Array(n).fill(1), 'float'); this.cfSums = instancedArray(C.SUM_PARTS + 1, 'float'); }   // the last slot their total
     this.u = {
       dt: uniform(1),                                                // s, one sub-step
       recharge: uniform(0),                                          // m/s everywhere (checks; part 2 adds the bucket's)
@@ -80,6 +87,7 @@ export class Subsurface {
       // The transmissivity's form (part 3 tests both): 0 TOPMODEL's exponential, T0 exp(-d / m); 1 the
       // power law of Ambroise, Beven and Freer 1996, T0 (1 - d / mp)^n (0 beyond mp).
       form: uniform(C.SUB_FORM), m: uniform(C.SUB_M_M), n: uniform(C.SUB_POWER_N), mp: uniform(C.SUB_POWER_MAX_DEFICIT_M),
+      ramp: uniform(this.pattern === 'ramp' ? 1 : 0), dc: uniform(this.dcM),   // G3: the ramp on (1) and its Dc (m)
     };
     if (form !== undefined || m !== undefined) this.setTransmissivity({ form, m });
     this.time = 0;
@@ -157,7 +165,9 @@ export class Subsurface {
       let rech = u.recharge.mul(u.dt).add(pd.x), leak = u.leak.mul(u.dt);
       // The zone under it (eq. 5): the perched water drains at C, at most into the zone's room (its
       // deficit, less what already waits for it).
-      const down = below ? min(max(u.mp.sub(Dd.element(i).x), 0).mul(Cgw).mul(u.dt), max(below.deficit.element(i).x.sub(pd.w), 0)).toVar() : null;
+      // C per cell (G3): C times cf, and the ramp's min(1, Dgw / Dc); C dt at most 1 (no more than the
+      // perched water drains in a sub-step).
+      const down = below ? min(max(u.mp.sub(Dd.element(i).x), 0).mul(min(this.cFactor(i).mul(Cgw).mul(u.dt), 1)), max(below.deficit.element(i).x.sub(pd.w), 0)).toVar() : null;
       if (down) leak = leak.add(down);
       // The zone: the layer above's drainage is its recharge, taken in full.
       if (src) { const got = src.pend.element(i).w.toVar(); rech = rech.add(got); src.pend.element(i).w.assign(0); }   // read before it is cleared (TSL inlines a read where it is used)
@@ -314,14 +324,44 @@ export class Subsurface {
           const lnx = this._steadyR.div(T0).log().add(env.element(i).w);
           const dExp = lnx.mul(u.m.negate()), dPow = float(1).sub(exp(lnx.div(u.n))).mul(u.mp);
           let d = max(select(u.form.equal(1), dPow, dExp), 0);
-          if (below) d = select(below.deficit.element(i).x.greaterThan(0), max(d, max(u.mp.sub(this._steadyR.div(Cgw)), 0)), d);
+          if (below) d = select(below.deficit.element(i).x.greaterThan(0), max(d, max(u.mp.sub(this._steadyR.div(max(this.cFactor(i), 1e-12).mul(Cgw))), 0)), d);
           this.deficit.element(i).assign(vec2(d, 0));
           this.pend.element(i).assign(vec4(0, 0, d, 0));
         });
       })().compute(total, [C.WORKGROUP_SIZE]);
+      if (below) {   // G3: cf from the zone's steady start or the index, then over its mean
+        const SP = C.SUM_PARTS, perS = total / SP, cf = this.cf, sums = this.cfSums;
+        this.k.cfRaw = Fn(() => {
+          const i = int(instanceIndex);
+          If(i.lessThan(total), () => {
+            const ramp = min(max(below.deficit.element(i).x, 0).div(u.dc), 1);
+            const index = exp(min(env.element(i).w.negate(), 30));   // tan b / a (a / tan b = exp(the index))
+            cf.element(i).assign(select(u.ramp.equal(1), ramp, index));
+          });
+        })().compute(total, [C.WORKGROUP_SIZE]);
+        this.k.cfSum = Fn(() => {
+          const tid = int(instanceIndex), acc = float(0).toVar();
+          Loop(perS, ({ i: k }) => { acc.addAssign(cf.element(k.mul(SP).add(tid))); });
+          sums.element(tid).assign(acc);
+        })().compute(SP, [64]);
+        this.k.cfTotal = Fn(() => {   // one thread: each cell then reads one total, not SP parts (4 G reads at 2048)
+          const acc = float(0).toVar();
+          Loop(SP, ({ i: k }) => { acc.addAssign(sums.element(k)); });
+          sums.element(SP).assign(acc);
+        })().compute(1, [1]);
+        this.k.cfNorm = Fn(() => {
+          const i = int(instanceIndex);
+          If(i.lessThan(total), () => {
+            const mean = max(sums.element(SP).div(total), 1e-12);
+            cf.element(i).assign(select(u.ramp.equal(1), float(1), cf.element(i)).div(mean));
+          });
+        })().compute(total, [C.WORKGROUP_SIZE]);
+        this.k.cfOne = Fn(() => { const i = int(instanceIndex); If(i.lessThan(total), () => { cf.element(i).assign(1); }); })().compute(total, [C.WORKGROUP_SIZE]);
+      }
       this._steadyEnv = env;
     }
     this._steadyR.value = rechargeMPerS;
+    if (this.below) this.renderer.compute(this.pattern === 'none' ? this.k.cfOne : [this.k.cfRaw, this.k.cfSum, this.k.cfTotal, this.k.cfNorm]);
     this.renderer.compute(this.k.steady);
     if (relaxDays > 0 && deferred) {
       this.relaxing = { R: rechargeMPerS, days: relaxDays, left: relaxDays * 86400, lastDay: false, ticks: 0, subSteps: 0 };
@@ -391,6 +431,7 @@ export class Subsurface {
     return r;
   }
   async readPending() { return this._read(this.pend); }
+  async readCFactor() { return this.cf ? this._read(this.cf) : null; }   // G3: cf per cell (checks)
   // The transmissivity's form and parameters (part 3): { form: 'exponential' | 'power', m, n, mp }.
   setTransmissivity({ form, m, n, mp } = {}) {
     const u = this.u;
@@ -425,6 +466,11 @@ export class Subsurface {
     const lnT = select(u.form.equal(1), log(max(float(1).sub(d.div(u.mp)), 1e-6)).mul(u.n), d.div(u.m).negate());
     return lnT.add(Math.log(this.T0 / R));
   }
+  // eq. 5's C at cell i over C (G3): cf, times min(1, Dgw / Dc) with the ramp. A node.
+  cFactor(i) {
+    const u = this.u, ramp = min(max(this.below.deficit.element(i).x, 0).div(u.dc), 1);
+    return select(u.ramp.equal(1), ramp, float(1)).mul(this.cf.element(i));
+  }
   // With the groundwater zone (decision 123; Claude (hub)'s pick, revisable): the plants' wetness,
   // the soaked ground and the overlay read the wetter of the two stores, as Scanlon et al. 2000 let
   // both contribute to the surface's saturation. d1 is this layer's deficit at cell i (a node).
@@ -448,5 +494,5 @@ export class Subsurface {
     return out;
   }
 
-  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums, this.wet].filter(Boolean)) b.value.dispose?.(); this.below?.dispose(); }
+  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums, this.wet, this.cf, this.cfSums].filter(Boolean)) b.value.dispose?.(); this.below?.dispose(); }
 }

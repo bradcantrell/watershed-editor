@@ -2351,3 +2351,54 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - **The Doyles River card on the final spun-up state** (check 86, 512): before the first step, "the water is only starting to move, so its time to the edge is not known yet"; after 60 s of water, "carrying 0.04 m³/s, about a third of normal / flowing 0.08 m/s where it is deepest" (decision 120's reading at the 14-day state without the zone was "about a fifth of normal").
   - **Check 87 (the clock) and LM Studio:** with LM Studio's models loaded on the graphics card, full power reached 13 min/s at 1 week/s (63 steps a frame), and 1 day/s fell short of midnight in 60 s (17-18 h of water). The same held with the zone off and at 6712a3d's code, before the zone. Under the GPU lease, with LM Studio stopped, it passed. The check depends on having the card to itself; its limit is unchanged.
 - **Revisit:** `GROUNDWATER_ON`, `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`, `GROUNDWATER_RELAX_DAYS` in `model/constants.js`; `startSteady`, `relaxTick` in `model/subsurface.js`; `relaxFrame`, `RELAX_FRAME_MS`, `loadSpun` in `main.js`; `tools/gauge_targets.py`, `tools/gauge_scene.py`, `dev/analysis/gauge-basins.mjs`, `dev/analysis/doyles-saturation.mjs`; checks 41, 67, 69, 89, 100, 117; open items 13, 41.
+
+### 128. The layer's drainage to the groundwater zone patterned by the topographic index (stage G3; open item 41; on by default, Brad 2026-12-12)
+- **Date:** 2026-12-12. **Who:** Brad (chose the index alone, 2026-12-12, with the miss below recorded as his decision); Claude (hub) (the G3 brief, the targets, the index and one-column candidates, the source split); Claude (build).
+- **Why:** with the zone (decision 127) the layer starts as perched water, mp - R / C, wherever the zone has room: the same everywhere. In a storm most slopes then saturate together (open item 41: on Doyles River at 512, bands 2-5 of topographic index half saturated within 17 min, against 75 min without the zone).
+- **The candidates, measured** (`dev/analysis/g3-patterns.mjs`, Doyles River at 512 from the relaxed start, 40 mm/h for 600 min, five equal bands of topographic index):
+  - 'none': C everywhere (decision 127). Half saturated at - / 250 / 242 / 242 / 233 min, driest band first: 17 min over four bands.
+  - 'ramp': C min(1, Dgw / Dc), a leaky layer between the stores (Hantush and Jacob 1955), at Dc 6, 38 and 76 mm: 17-25 min. Set aside.
+  - **'index'**: Scanlon et al. 2000's eq. 10 form, C per cell in proportion to tan b / a, its mean over the grid kept at C (cf by band 2.6 / 1.3 / 0.74 / 0.33 / 0.043). Perched water at the steady start then goes as a / tan b. Half saturated at - / 250 / 242 / 233 / 200 min: **50 min, in index order**. A moderate storm (25 mm over 5 h) saturates 13 % of the wettest band and none of the others. Check 101: 2.46 % of the cover differs on the hills, 3.55 % on Doyles (limit 5 %).
+  - 'index' with one soil column (Claude (hub); TOPMODEL's single deficit to the surface, Beven and Kirkby 1979): the layer full to the surface where its deficit is at most mp - Dgw, the excess coming out of the ground. On Doyles it spread over 91 min in order, but against the gauges it failed.
+- **Against the gauges** (decision 127's plan, rule and targets from the 12-day start; dry level the median flow on dry days 2-14; no refit, mgw 6 mm and C 0.015 per hour as fitted):
+
+  | basin | run | k | b | m (mm) | dry level (mm/day) | rule 5 against zone-off |
+  |---|---|---|---|---|---|---|
+  | White Oak Run (512) | gauge (decision 107) | 0.853 | 1.32 | 5.9 | 0.78 | |
+  | | zone off | 0.862 | 1.13 | 2.97 | 0.491 | |
+  | | 'none' (decision 127) | 0.893 | 1.36 | 6.43 | 0.740 | (the fit's basin) |
+  | | index + column | 0.911 | 1.58 | 5.46 | 0.509 | |
+  | | column alone | 0.910 | 1.72 | 4.75 | 0.477 | |
+  | | **index** | 0.910 | 1.28 | 8.05 | **0.799** | rule 1: eligible |
+  | NF Moormans (1024) | gauge (decision 107) | 0.867 | 1.44 | 10.4 | 1.27 | |
+  | | zone off | 0.882 | 1.39 | 4.86 | 0.625 | |
+  | | 'none' | 0.899 | 1.43 | 7.56 | 0.824 | met |
+  | | index + column | 0.915 | 1.74 | 5.84 | 0.541 | missed (dry level, b, k) |
+  | | column alone | 0.907 | 1.74 | 5.15 | 0.515 | missed (dry level, b, k) |
+  | | **index** | 0.912 | 1.48 | 9.30 | **0.898** | dry level nearer; b -0.01; **k +0.030, over 0.02** |
+  | Rush River (1024) | gauge (this script) | 0.910 | 1.17 | 13.1 | 1.23 | |
+  | | zone off | 0.915 | 1.31 | 8.26 | 0.777 | |
+  | | 'none' | 0.919 | 0.97 | 10.16 | 0.938 | met |
+  | | index + column | 0.913 | 1.59 | 5.44 | 0.505 | missed (dry level, b) |
+  | | column alone | 0.901 | 1.53 | 4.63 | 0.498 | missed (dry level, b) |
+  | | **index** | 0.931 | 1.07 | 12.96 | **0.993** | met (dry level nearer; b -0.04; k +0.016) |
+
+- **Why the column failed** (where the water left the ground, mm over the basin, `sources` in `dev/analysis/subsurface-gauges.mjs`): with the column the layer's own exfiltration in the 14 dry days fell from 30-47 mm (index) to about 2 mm, all of it the column's excess. More perched water went down to the zone in the storms (43-49 mm out of the zone, against 28-30), but the zone gave the same in the dry days either way (10-12 mm). The storms' totals at the gauge were unchanged (44 / 52 / 40 mm); the dry days' fell from 13-15 to 8-9 mm. So the dry level fell and b steepened.
+- **Decision:** `GROUNDWATER_PATTERN` 'index', without the column. The plants read each store's own index, as before. The one-column code is removed rather than kept behind a flag: it touched the layer's move kernel, its steady start and the saturation read, and needed an extra slot in the layer's ledger. 'none' and 'ramp' stay as options for `setGroundwater` and the patterns script. **Rule 5 is missed on NF Moormans' k by 0.010** (0.030 further from the gauge than zone-off's, against 0.02 allowed; 'none' was 0.017); Brad chose the index all the same, and the miss is recorded here.
+- **What is still short:** the spread on Doyles is 50 min against 75 without the zone. The wettest band is half saturated at 200 min, against 175 without the zone, and the next at 233 against 225; the drier bands are as without it. Why the wettest band is later with the zone is not measured. Open item 41.
+- **Check 41 with the zone** (index): in its 200-min storm the foot of the test valley's slope is not half closed. Over 600 min the foot and middle close at 233 min and the top at 242 (layer alone: 200, 217, 233). So check 41 still runs the layer alone.
+- **The 400-min cycle** seen in the G3 runs (the soil bucket's drainage, S_uz / (S_i t_d), and infiltration closing over ECO_SATURATION_SMOOTH_M feeding back near saturation) is its own item, open item 42.
+- **The spun-up states, regenerated** with the index (the key changed with `GROUNDWATER_PATTERN`), the same days as decision 127's:
+
+  | scene | grid | days | out at the end (m³/s) | stored water on the last day | the zone's mean deficit (mm) |
+  |---|---|---|---|---|---|
+  | Doyles River | 512 | 14 | 0.301 (0.182 with 'none') | -3.6 % | 37.6 |
+  | Doyles River | 1024 | 28 | 0.167 (0.115) | -4.1 % | 40.3 |
+  | Moormans River | 512 | 14 | 1.35 (0.91) | -2.7 % | 36.8 |
+  | Moormans River | 1024 | 14 | 1.30 (0.77) | -3.1 % | 37.4 |
+  | overview | 512 | 28 | 3.38 (2.93) | +0.9 % | 28.8 |
+  | overview | 1024 | 42 | 4.88 (3.55) | +0.04 % | 36.2 |
+
+  More leaves the maps, and the scenes' stores fall faster on the last day (2.7-4.1 % against 1.3-1.8 % with 'none'): draining, not filling, so decision 127's rule (spin longer where still filling more than 1 % a day) asks for no more days.
+- **Check 118:** on Doyles River at 512 with the index: cf's mean is 1 (1.00000 over 262,144 cells), cf a / tan b is the same in every cell (within 8.6e-7 of its median), the layer's mean deficit at the start falls band to band with the index (99.5 / 99.1 / 98.5 / 96.6 / 63.8 mm), and setGroundwater refuses an unknown pattern.
+- **Revisit:** `GROUNDWATER_PATTERN`, `GROUNDWATER_LEAK_DC_M` in `model/constants.js`; `cFactor`, the cf kernels in `startSteady`, `readCFactor` in `model/subsurface.js`; `dev/analysis/g3-patterns.mjs`, `dev/analysis/subsurface-gauges.mjs`; checks 41, 101, 118; open items 41, 42.
