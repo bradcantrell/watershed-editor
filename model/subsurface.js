@@ -72,6 +72,7 @@ export class Subsurface {
     // z a copy of the deficit (m) for the bucket's drainage (its kernel has no room for another buffer).
     this.pend = instancedArray(n, 'vec4');
     this.sums = instancedArray(C.SUM_PARTS, 'vec4');   // whole-grid sums for the readout: x deficit, y exfiltration, z out through an edge, w recharge (m)
+    this.outTotal = instancedArray(1, 'float');   // the shift's whole-grid outflow (m), summed by one thread from sums
     // With the groundwater zone: x the wetter of the two stores' implied wetness indices, y the
     // smaller of their deficits (m), for the plants, the soaked ground, the overlay and the beds.
     if (below) this.wet = instancedArray(n, 'vec2');
@@ -227,10 +228,13 @@ export class Subsurface {
     // m ln(out / (R A)), with out what it let out (seeping up and through the edges) over the last
     // `steadyS` seconds, summed on the GPU (k.sums first): TOPMODEL's outflow goes as exp(-S / m).
     this.u.steadyR = uniform(0); this.u.steadyS = uniform(1);
-    this.k.shift = perCell((i) => {
+    this.k.outTotal = Fn(() => {   // one thread: each cell then reads one total, not SUM_PARTS parts (4 G reads at 2048)
       const acc = float(0).toVar();
       Loop(C.SUM_PARTS, ({ i: k }) => { const v = this.sums.element(k); acc.addAssign(v.y.add(v.z)); });
-      const ratio = acc.div(max(u.steadyR.mul(u.steadyS).mul(total), 1e-30));
+      this.outTotal.element(0).assign(acc);
+    })().compute(1, [1]);
+    this.k.shift = perCell((i) => {
+      const ratio = this.outTotal.element(0).div(max(u.steadyR.mul(u.steadyS).mul(total), 1e-30));
       const d0 = Dd.element(i).x, d = d0.add(u.m.mul(log(max(ratio, 1e-6))));
       Dd.element(i).assign(vec2(select(d0.greaterThan(0), max(d, 0), d0), 0));   // saturated cells stay so (they seep)
     });
@@ -377,7 +381,7 @@ export class Subsurface {
         this.renderer.compute(Z.k.clearLedger);
         this.step(86400);
         Z.u.steadyR.value = rechargeMPerS; Z.u.steadyS.value = 86400;
-        this.renderer.compute([Z.k.sums, Z.k.shift]);
+        this.renderer.compute([Z.k.sums, Z.k.outTotal, Z.k.shift]);
       } else this.step(relaxDays * 86400);
       this.u.recharge.value = keep;
       this.renderer.compute(this.k.clearPend);
@@ -407,7 +411,7 @@ export class Subsurface {
     this.u.recharge.value = keep;
     r.left -= span; r.ticks++; r.subSteps += Math.max(1, Math.ceil(span / lim));
     if (r.left > 1e-6) return false;
-    if (shift) { Z.u.steadyR.value = r.R; Z.u.steadyS.value = 86400; this.renderer.compute([Z.k.sums, Z.k.shift]); }
+    if (shift) { Z.u.steadyR.value = r.R; Z.u.steadyS.value = 86400; this.renderer.compute([Z.k.sums, Z.k.outTotal, Z.k.shift]); }
     this.renderer.compute(this.k.clearPend);
     if (Z) this.renderer.compute(Z.k.clearPend);
     this.relaxed = { ticks: r.ticks, subSteps: r.subSteps, days: r.days };
@@ -494,5 +498,5 @@ export class Subsurface {
     return out;
   }
 
-  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums, this.wet, this.cf, this.cfSums].filter(Boolean)) b.value.dispose?.(); this.below?.dispose(); }
+  dispose() { for (const b of [this.deficit, this.te, this.ledger, this.pend, this.sums, this.outTotal, this.wet, this.cf, this.cfSums].filter(Boolean)) b.value.dispose?.(); this.below?.dispose(); }
 }
