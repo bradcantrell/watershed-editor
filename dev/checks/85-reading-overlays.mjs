@@ -7,7 +7,10 @@
 //    it there leaves it 4; cells under the threshold are not streams.
 // In the page:
 // 3. On Doyles River with the water taken away, the time to the edge equals the walk's from 40 seeded
-//    cells, to 1 %. With the water, the worker's times beside the leaf's are reported.
+//    cells, to 1 %. With the water (once it has run LEAF_KNOWN_AFTER_S), the worker's times against the
+//    walk's on the same water (the still copy the field was worked out from, decision 129): where the
+//    walk reaches the edge none is over MAX_FIELD_OVER_LEAF times its time, and where it does not the
+//    field has no way out either; the spread over SPREAD_CELLS more cells is reported.
 // 4. The overlay's pass: on Doyles (1024) and Moormans River (2048), the worker's time is reported and
 //    the frames go on meanwhile (no frame waits longer than LONGEST_FRAME_MS for it).
 // 5. No readback each frame: with streams on the map, the page reads back no whole grid;
@@ -23,6 +26,9 @@ export const name = "reading the watershed: time to the edge, stream order, stre
 
 const SEEDED_CELLS = 40;       // cells compared on Doyles; chosen
 const LONGEST_FRAME_MS = 250;  // ms; a frame waiting longer than this for the worker fails; chosen (the readback's copy runs on the page)
+const MAX_FIELD_OVER_LEAF = 1e3;   // the field over the leaf's time, where the leaf reached the edge; chosen: far above any real disagreement (0.94-1.16 measured), far below a "no way out" (1e30) against a real time
+const SPREAD_CELLS = 300;          // seeded cells for the spread of field / walk on one snapshot; chosen
+const KNOWN_MAX_CALLS = 200;       // calls of 200 water steps at most while the water starts to move; chosen (LEAF_KNOWN_AFTER_S is a few of them)
 const SNAP_CELLS = 3;          // cells an NHD line's cell may be moved to the model's largest drainage nearby (the plan's snap, part 3); chosen
 
 const OPEN = { north: true, south: true, west: true, east: true };
@@ -68,7 +74,7 @@ export async function run(page) {
   }
 
   // 3-6 in the page.
-  const page1 = await page.evaluate(async ({ seeded, snap }) => {
+  const page1 = await page.evaluate(async ({ seeded, snap, knownMax, spreadCells }) => {
     const w = window.watershed, L = await import('/model/leaf.js'), { rng } = await import('/dev/lib/helpers.js');
     const res = {};
     w.resume();   // the harness pauses the page (checks drive frames); the overlays' refresh is the page's own loop
@@ -88,18 +94,49 @@ export async function run(page) {
       if (e > worst) { worst = e; worstAt = [i, j, Tf[k], tr.seconds]; }
     }
     res.dry = { worst, worstAt, ends };
-    // With the water: the worker's times beside the leaf's.
+    // With the water: the worker's times beside the leaf's, once the water moves (decision 129).
+    const known = async () => {
+      const { LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js'), q = w.renderer.backend.device.queue;
+      for (let s = 0; w.water.sinceDepthSet < LEAF_KNOWN_AFTER_S; s++) { if (s > knownMax) throw new Error(`the water did not run ${LEAF_KNOWN_AFTER_S} s (${w.water.sinceDepthSet} s)`); w.water.step(200); await q.onSubmittedWorkDone(); }
+    };
+    await known();
+    // The field against the walk on the same water: the inputs the field was worked out from (the
+    // leaf on later water may find a pond already flowing, decision 129).
     w.sidebar.choose('overlay', 'edgetime');
-    const t0 = performance.now(), info = await w.updateReading();
+    const t0 = performance.now(), info = await w.updateReading({ keepInputs: true });
+    if (!info || info.unknown) return { error: `Doyles: no time to the edge came back (${JSON.stringify(info && { unknown: info.unknown })})` };
+    if (info.still !== true || !info.inputs) return { error: 'Doyles: the time to the edge was not worked out from the still copy of the water' };
     res.doyles = { ms: info.ms, wallMs: Math.round(performance.now() - t0), stats: info.stats, maxOrder: info.maxOrder, size: N };
+    const field = info.time, I = info.inputs;
+    const sf = L.filledGround(I.ground, N, open), sr = L.drainageArea(sf, N, dx);
+    const gs = { N, dx, ground: I.ground, filled: sf, area: sr.area, rec: sr.rec, depth: I.depth, vel: I.vel, open, chan: I.chan, velKnown: true, sheetN: (k) => L.sheetNAt(I.coverA, I.coverW, I.use, I.lc, k), paved: (k) => L.pavedAt(I.lc, k) };
     for (let q = 0; q < 3; q++) await new Promise((r) => requestAnimationFrame(r));   // the buffer is sent with the next frame's overlay pass
     const times = new Float32Array(await w.renderer.getArrayBufferAsync(w.reading.data.value));
-    const ratios = [];
+    const cur = w.readingState.time;   // what the overlay draws: this field, or the page's own refresh since (the water runs)
+    const ratios = [], disagree = [];
+    const versus = (i, j) => {
+      const k = j * N + i, tr = L.walkLeaf(gs, [(i + 0.5) * dx, (j + 0.5) * dx]), f = field[k];
+      return { k, tr, f, out: tr.end === 'edge', fin: Number.isFinite(f) };
+    };
     for (let q = 0; q < 10; q++) {
-      const i = Math.floor((0.1 + 0.8 * r()) * N), j = Math.floor((0.1 + 0.8 * r()) * N), tr = await w.dropLeafAt((i + 0.5) * dx, (j + 0.5) * dx);
-      if (tr.end === 'edge') ratios.push(+(times[4 * (j * N + i)] / tr.seconds).toFixed(2));
+      const i = Math.floor((0.1 + 0.8 * r()) * N), j = Math.floor((0.1 + 0.8 * r()) * N), v = versus(i, j);
+      const shown = times[4 * v.k], want = v.fin ? v.f : 1e30, drawn = Number.isFinite(cur[v.k]) ? cur[v.k] : 1e30;
+      if (Math.abs(shown - drawn) > 1e-6 * Math.abs(drawn)) return { error: `Doyles: the overlay shows ${shown} s at ${i},${j}, the page's field ${cur[v.k]}` };
+      if (v.out) ratios.push(+(want / v.tr.seconds).toPrecision(3));
+      else if (v.fin) disagree.push(`${i},${j}: the field ${Math.round(v.f)} s, the walk ends '${v.tr.end}'`);
     }
     res.doyles.fieldOverLeaf = ratios.sort((a, b) => a - b);
+    res.doyles.disagree = disagree;
+    // The spread over more cells, the same snapshot.
+    const rs = rng(300), spread = [], both = { noWayWalkOut: 0, wayWalkNot: 0, walks: 0 };
+    for (let q = 0; q < spreadCells; q++) {
+      const i = Math.floor((0.1 + 0.8 * rs()) * N), j = Math.floor((0.1 + 0.8 * rs()) * N), v = versus(i, j);
+      both.walks++;
+      if (v.out && v.fin) spread.push(v.f / v.tr.seconds); else if (v.out) both.noWayWalkOut++; else if (v.fin) both.wayWalkNot++;
+    }
+    spread.sort((a, b) => a - b);
+    const pct = (p) => +spread[Math.min(spread.length - 1, Math.floor(p * spread.length))].toFixed(3);
+    res.doyles.spread = { ...both, bothOut: spread.length, min: pct(0), p05: pct(0.05), median: pct(0.5), p95: pct(0.95), max: pct(1) };
 
     await w.fillStreams();   // the streams filled on base flow, as a landscape opens in the app (decision 96)
     // 5. Readbacks: count them over 2 s on the map, with and without streams, the overlay 'water'.
@@ -120,7 +157,9 @@ export async function run(page) {
     for (let k = 0; k < N * N; k++) { if (D[4 * k + 2] >= STREAM_FLOW_MIN_M3_PER_S) own++; if (O[4 * k + 2] >= STREAM_FLOW_MIN_M3_PER_S) wide++; maxQ = Math.max(maxQ, D[4 * k + 2]); }
     res.streams = { own, wide, maxQ, waterMeshShown: w.view.waterMesh.visible };
     w.setStreams(false);
-    // The time to the edge shown with the water running: refreshes over 7 s.
+    // The time to the edge shown with the water running: refreshes over 7 s, once the water filled
+    // above has run LEAF_KNOWN_AFTER_S (before that the page waits for it, decision 129).
+    await known();
     w.sidebar.choose('overlay', 'edgetime'); w.wakeSim();
     const n0 = w.readingState.next;
     await count(7000);
@@ -166,22 +205,27 @@ export async function run(page) {
     await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-moormans/scene.json' });
     const T2 = w.terrain, gm = await T2.readGround(), fm = L.filledGround(gm, T2.size, T2.openEdges), dm = L.drainageArea(fm, T2.size, T2.cellSize);
     res.nhdMoormans = await nhd('rivanna-moormans', gm, dm.area, dm.rec);
+    await known();
     w.setView('orbit'); w.sidebar.choose('overlay', 'edgetime');
     let longest = 0, last = performance.now(), going = true;
     const watch = (async () => { while (going) { await new Promise((r) => requestAnimationFrame(r)); const now = performance.now(); longest = Math.max(longest, now - last); last = now; } })();
     const t1 = performance.now(), m = await w.updateReading();
     going = false; await watch;
+    if (!m || m.unknown) return { error: `Moormans: no time to the edge came back (${JSON.stringify(m)})` };
     res.moormans = { ms: m.ms, wallMs: Math.round(performance.now() - t1), stats: m.stats, maxOrder: m.maxOrder, size: T2.size, longestFrameMs: Math.round(longest) };
     return res;
     } finally {
       w.setStreams(false); w.setView('orbit'); w.sidebar.choose('overlay', 'water'); w.pause();
       await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
     }
-  }, { seeded: SEEDED_CELLS, snap: SNAP_CELLS });
+  }, { seeded: SEEDED_CELLS, snap: SNAP_CELLS, knownMax: KNOWN_MAX_CALLS, spreadCells: SPREAD_CELLS });
   if (page1.error) throw new Error(page1.error);
   const p = page1;
   if (p.dry.worst > 0.01) throw new Error(`Doyles dry: the time to the edge is ${(100 * p.dry.worst).toFixed(2)} % off the walk's at ${JSON.stringify(p.dry.worstAt)}`);
   if (!(p.dry.ends.edge > SEEDED_CELLS / 2)) throw new Error(`Doyles dry: only ${p.dry.ends.edge} of ${SEEDED_CELLS} walks reached the edge (${JSON.stringify(p.dry.ends)})`);
+  const offRatio = p.doyles.fieldOverLeaf.filter((v) => !(v <= MAX_FIELD_OVER_LEAF));
+  if (offRatio.length) throw new Error(`Doyles with the water: the time to the edge is ${offRatio.join(', ')} times the walk's on the same water where the walk reached the edge (at most ${MAX_FIELD_OVER_LEAF}; 1e30 / s is the field's "no way out")`);
+  if (p.doyles.disagree.length) throw new Error(`Doyles with the water: the field has a way out where the walk on the same water has none: ${p.doyles.disagree.join('; ')}`);
   if (!(p.doyles.stats.farthest > 0) || p.doyles.maxOrder < 3) throw new Error(`Doyles: no times or orders came back (${JSON.stringify(p.doyles)})`);
   if (p.reads.withStreams > 0 || p.reads.without > 0) throw new Error(`whole-grid readbacks on the map in 2 s: ${p.reads.without} without streams, ${p.reads.withStreams} with (none wanted)`);
   if (p.refreshes < 1 || p.refreshes > 2) throw new Error(`the time to the edge refreshed ${p.refreshes} times in 7 s with the water running (every 5 s wanted)`);
@@ -189,7 +233,9 @@ export async function run(page) {
   if (p.moormans.longestFrameMs > LONGEST_FRAME_MS) throw new Error(`Moormans River: a frame waited ${p.moormans.longestFrameMs} ms while the time to the edge was worked out`);
   const fmt = (r) => `${r.size}: worker ${Object.entries(r.ms).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v) : v}`).join(', ')} ms, ${r.wallMs} ms with the readback; half the map within ${(r.stats.half / 3600).toFixed(1)} h, the farthest ${(r.stats.farthest / 3600).toFixed(1)} h, no way out ${(100 * r.stats.noWayOut).toFixed(2)} %; highest order ${r.maxOrder}`;
   out.doylesDry = `${SEEDED_CELLS} cells, worst ${(100 * p.dry.worst).toExponential(1)} % off the walk (${JSON.stringify(p.dry.ends)})`;
-  out.doyles = fmt(p.doyles) + `; field / leaf with the water ${p.doyles.fieldOverLeaf.join(', ')}`;
+  out.doyles = fmt(p.doyles) + `; field / walk on the same water ${p.doyles.fieldOverLeaf.join(', ')}`;
+  const sp = p.doyles.spread;
+  out.doylesSpread = `${sp.walks} cells on the same water: ${sp.bothOut} out by both, field / walk ${sp.min} / ${sp.p05} / ${sp.median} / ${sp.p95} / ${sp.max} (min, 5 %, median, 95 %, max); no way out by the field but out by the walk ${sp.noWayWalkOut}, the other way ${sp.wayWalkNot}`;
   out.moormans = fmt(p.moormans) + `; longest frame meanwhile ${p.moormans.longestFrameMs} ms`;
   out.readbacks = `whole-grid readbacks in 2 s on the map: ${p.reads.without} without streams, ${p.reads.withStreams} with; the time to the edge refreshed ${p.refreshes} times in 7 s`;
   out.streams = `${p.streams.own} cells carry a stream, ${p.streams.wide} drawn once widened; largest flow ${p.streams.maxQ.toExponential(2)} m3/s`;

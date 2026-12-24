@@ -161,8 +161,10 @@ export class Channel {
   // The overlay into the plant overlay's buffer (set overlayTarget first).
   updateOverlay() { if (this.overlayTarget) this.renderer.compute(this._overlayKernel()); }
   // Per cell: { flow (smoothed, m^3/s), on (0/1), dir (0-7), width (m), bedDepth (the bed below the cell's ground, m) }.
-  async readField() {
-    const a = new Float32Array(await this.renderer.getArrayBufferAsync(this.field.value)), n = a.length / 4;
+  async readField() { return Channel.fieldFrom(new Float32Array(await this.renderer.getArrayBufferAsync(this.field.value))); }
+  // The field as readField gives it, from its buffer read back (four floats a cell).
+  static fieldFrom(a) {
+    const n = a.length / 4;
     const flow = new Float32Array(n), on = new Uint8Array(n), dir = new Uint8Array(n), width = new Float32Array(n), bedDepth = new Float32Array(n);
     for (let k = 0; k < n; k++) { const y = Math.round(a[4 * k + 1]); flow[k] = a[4 * k]; on[k] = y % 2; dir[k] = y >> 1; width[k] = a[4 * k + 2]; bedDepth[k] = a[4 * k + 3]; }
     return { flow, on, dir, width, bedDepth };

@@ -13,7 +13,7 @@
 // out), with whatever flows in them now, at least STREAM_FLOW_MIN_M3_PER_S, so they show at base
 // flow too; and off them, any cell carrying more than STREAM_OFF_NETWORK_M3_PER_S, as runoff
 // gathers in a storm.
-import { Fn, If, instancedArray, instanceIndex, uniform, int, float, vec4, max, clamp, log, select, fract } from 'three/tsl';
+import { Fn, If, instancedArray, instanceIndex, uniform, int, float, vec2, vec4, max, clamp, log, select, fract } from 'three/tsl';
 import * as C from './constants.js';
 
 export const READING_NO_WAY_OUT = 1e30;         // s, written where the water never reaches the edge
@@ -99,5 +99,63 @@ export class Reading {
     this.u.dilate.value = dilate; this.u.widenMin.value = widenMin; this.u.widenMax.value = widenMax;
     this.renderer.compute(mode === 'streams' ? [this.k.flow, this.k.overlay] : this.k.overlay);
   }
-  dispose() { this.data.value.dispose?.(); }
+  // One still set of what the time to the edge is worked out from, copied on the GPU in one frame
+  // (decision 129): read back one buffer a frame, as before (open item 36), the water moved on while
+  // they were read and the times mixed its moments, up to ~500 s of water apart at 1024 on Doyles.
+  // Built the first time it is wanted, 56 bytes a cell (224 MiB at 2048 on the GPU, and three.js's
+  // copy of each buffer in the page's memory), and freed with the landscape.
+  // Returns true once the copy is made; false where its buffers cannot be had (out of memory, or
+  // forceSnapshotFailure set by a check): a console warning, once, and the caller reads the water's
+  // own buffers as before.
+  async snapshot() {
+    if (this.snapFailed || this.disposed) return false;
+    const first = !this.snap, device = this.renderer.backend.device;
+    try {
+      if (this.forceSnapshotFailure) throw new Error('a failure forced by a check');
+      if (first) { this._buildSnapshot(); device.pushErrorScope('out-of-memory'); device.pushErrorScope('validation'); }
+      this.renderer.compute(this.snap.k[this.ecology.side]);
+      if (first) {
+        const [v, m] = [await device.popErrorScope(), await device.popErrorScope()];
+        if (v || m) throw new Error((m || v).message);
+      }
+      return true;
+    } catch (e) {
+      this._dropSnapshot(); this.snapFailed = true;
+      console.warn(`watershed: no room for a still copy of the water (${e.message}); the time to the edge reads it as it moves`);
+      return false;
+    }
+  }
+  _dropSnapshot() { if (this.snap) for (const node of Object.values(this.snap.b)) node.value.dispose?.(); this.snap = null; }
+  _buildSnapshot() {
+    const t = this.terrain, n = t.cellCount, W = this.water, E = this.ecology;
+    const b = { ground: instancedArray(n, 'float'), depth: instancedArray(n, 'float'), vel: instancedArray(n, 'vec2'), coverA: instancedArray(n, 'vec4'), coverW: instancedArray(n, 'float'), use: instancedArray(n, 'float'), chan: instancedArray(n, 'vec4') };
+    // Three kernels, dispatched together (one submission, no water step between them): one would bind
+    // 15 storage buffers, over WebGPU's default of 8 a stage.
+    const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(n), () => body(i)); })().compute(n, [C.WORKGROUP_SIZE]);
+    const water = perCell((i) => {
+      b.ground.element(i).assign(t.height.element(i).add(t.change.element(i)));   // as Terrain.readGround: height + change
+      b.depth.element(i).assign(W.depth.element(i));
+      b.vel.element(i).assign(vec2(W.velocity.element(i).x, W.velocity.element(i).y));
+    });
+    const plants = (side) => perCell((i) => {
+      b.coverA.element(i).assign(E.cover[side].element(i));
+      b.coverW.element(i).assign(E.coverW[side].element(i));
+      b.use.element(i).assign(E.landuse.element(i));
+    });
+    const chan = perCell((i) => { b.chan.element(i).assign(W.channel.element(i)); });
+    const copy = (side) => [water, plants(side), chan];
+    this.snap = { b, k: [copy(0), copy(1)] };
+  }
+  // One part of the last snapshot (Float32Array): ground, depth, vel (x and z a cell), coverA,
+  // coverW, use, chan (as the channel's field).
+  // null once disposed (a new landscape opened while a call read it).
+  async readSnapshot(part) {
+    if (this.disposed) return null;
+    if (!this.snap) throw new Error('Reading.readSnapshot: no snapshot taken');
+    const node = this.snap.b[part];
+    if (!node) throw new Error(`Reading.readSnapshot: no part '${part}'`);
+    const a = await this.renderer.getArrayBufferAsync(node.value);
+    return this.disposed ? null : new Float32Array(a);
+  }
+  dispose() { this.disposed = true; this.data.value.dispose?.(); this._dropSnapshot(); }
 }

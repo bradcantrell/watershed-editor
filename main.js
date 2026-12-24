@@ -958,21 +958,42 @@ async function start() {
     return c;
   }
   // times: false works out the network alone (one readback of the ground).
-  async function updateReading({ times = true } = {}) {
-    const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize;
+  // One at a time (decision 129): the page's loop and a direct call (a check, a film) share the
+  // still copy of the water, so a call waits for the one before it; else a second snapshot could
+  // replace the copy while the first's parts are being read.
+  function updateReading(opts = {}) {
+    const R = state.reading, run = (R.chain ?? Promise.resolve()).then(() => updateReadingNow(opts));
+    R.chain = run.catch(() => {});
+    return run;
+  }
+  // keepInputs (checks): also return a copy of the inputs the times were worked out from.
+  async function updateReadingNow({ times = true, keepInputs = false } = {}) {
+    const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize, rd = reading;   // rd: this landscape's, should a new one open meanwhile
+    // The water just put down is at rest: its times are not known yet, as the leaf's (decision 129).
+    if (times && water.sinceDepthSet < LEAF_KNOWN_AFTER_S) return { unknown: true };
     R.edits = state.groundEdits; R.open = JSON.stringify(terrain.openEdges); R.groundAt = performance.now();
     // One readback at a time, a frame between them: read back together, their copies on the page's
-    // thread landed in one frame (276 ms at 2048 on Moormans, open item 36). The velocity goes to the
-    // worker as it is on the GPU, which takes out x and z itself.
+    // thread landed in one frame (276 ms at 2048 on Moormans, open item 36). The times' inputs are
+    // first copied on the GPU in one frame and read from that copy, so they are all of one moment
+    // of the water (decision 129).
+    // Without room for the copy (Reading.snapshot warns once), the water's own buffers, as before.
     const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
-    const reads = times ? [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse(), () => channel.readField()] : [() => terrain.readGround()];
+    const still = times && await rd.snapshot();
+    const gone = () => gen !== R.gen || rd.disposed;   // a new landscape meanwhile
+    if (gone()) return null;
+    const part = (name) => () => rd.readSnapshot(name);
+    const reads = !times ? [() => terrain.readGround()]
+      : still ? [part('ground'), part('depth'), part('vel'), async () => ({ a: await rd.readSnapshot('coverA'), w: await rd.readSnapshot('coverW') }), part('use'), async () => { const a = await rd.readSnapshot('chan'); return a && Channel.fieldFrom(a); }]
+      : [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse(), () => channel.readField()];
     const got = [];
-    for (const f of reads) { got.push(await guarded('reading', f())); if (gen !== R.gen) return null; await nextFrame(); }
-    const [ground, depth, velRaw, cov, use, chan] = got;   // chan: the channel inside the cell, which the times follow (model/leaf.js)
+    for (const f of reads) { if (gone()) return null; got.push(await guarded('reading', f())); if (gone()) return null; await nextFrame(); }
+    const [ground, depth, v, cov, use, chan] = got;   // chan: the channel inside the cell, which the times follow (model/leaf.js)
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, velRaw, coverA: cov.a, coverW: cov.w, use, lc, chan } : { N, dx, open: terrain.openEdges, ground, times },
-      times ? [ground, depth, velRaw, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow] : [ground]);
+    const inputs = times && keepInputs ? { ground: ground.slice(), depth: depth.slice(), [still ? 'vel' : 'velRaw']: v.slice(), coverA: cov.a.slice(), coverW: cov.w.slice(), use: use.slice(), lc, chan: Object.fromEntries(Object.entries(chan).map(([k, a]) => [k, a.slice()])) } : undefined;
+    const vel = still ? { vel: v } : { velRaw: v };   // the copy keeps x and z; the water's buffer four floats a cell, which the worker takes apart
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, ...vel, coverA: cov.a, coverW: cov.w, use, lc, chan } : { N, dx, open: terrain.openEdges, ground, times },
+      times ? [ground, depth, v, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow] : [ground]);
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
@@ -980,13 +1001,14 @@ async function start() {
     await nextFrame();   // the upload's frame, then the readout's sums
     const maxOrder = out.order.reduce((a, b) => Math.max(a, b), 0);
     if (!times) return { ms: out.ms, maxOrder };
+    R.still = still;   // whether the times came from the still copy (checks)
     // For the readout: half the map's cells and the farthest, from a sample, and the share with no way out.
     const t = [];
     let none = 0, seen = 0;
     for (let k = 0; k < out.time.length; k += READING_SAMPLE) { seen++; if (Number.isFinite(out.time[k])) t.push(out.time[k]); else none++; }
     t.sort((a, b) => a - b);
     R.stats = { half: t.length ? t[Math.floor(t.length / 2)] : NaN, farthest: t.length ? t[t.length - 1] : NaN, noWayOut: seen ? none / seen : 0 };
-    return { ms: out.ms, stats: R.stats, maxOrder };
+    return { ms: out.ms, stats: R.stats, maxOrder, still, time: out.time, inputs };
   }
   // Undo the last change, to the ground or to the plants, whichever came last.
   function undo() {
@@ -1859,7 +1881,7 @@ async function start() {
     if (asked && reached !== null && reached !== undefined && state.waterRunning && !state.sim.asleep && state.groundMode !== 'longterm' && reached < SPEED_SHORT_SHARE * asked) lines.push(CLOCK_SHORT_LINE(speedText(asked), speedText(reached)));
     if (view.overlayName === 'edgetime') {
       const st = state.reading.stats;
-      lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : READING_WAIT_LINE);
+      lines.push(st && reading.hasTimes ? READING_LINE(tripTime(st.half), tripTime(st.farthest)) + (st.noWayOut >= 0.001 ? READING_NO_WAY_LINE(`${(100 * st.noWayOut).toFixed(1)} %`) : '') : water.sinceDepthSet < LEAF_KNOWN_AFTER_S ? CARD_UNKNOWN : READING_WAIT_LINE);
     }
     if (view.overlayName === 'cutfill' && state.cutFillScale) lines.push(state.mapLook ? READOUT_CUTFILL_LOOK(cm(state.cutFillScale), cm(state.fillScale)) : `cut / fill at full colour for <span class="hv">${cm(state.cutFillScale)}</span> worn away (pink) and <span class="hv">${cm(state.fillScale)}</span> laid down (green)`);
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
