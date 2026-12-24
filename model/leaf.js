@@ -14,7 +14,10 @@
 // - In a pond (still water deeper than LEAF_POND_M): its mean residence time, volume over outflow,
 //   V / Q, then on from the outlet (the pipes' flows out of it, decision 130). TR-55 takes a lake's travel time as zero (USDA SCS 1986, TR-55,
 //   p. 3-4, "Reservoirs or lakes"), because its travel time is the flood wave's; a leaf rides the water
-//   itself, which stays V / Q on average.
+//   itself, which stays V / Q on average. A pond on a channel still filling (more coming in than going
+//   out) holds the leaf while it fills to its rim, then V / Q full, and sends it on from where it
+//   spills, if that is sooner (decision 131; pondWay); off the channels, or past LEAF_FILL_MAX_S, the
+//   leaf stays.
 // - Otherwise: down the steepest of the 8 neighbours on the ground with its pits filled
 //   (model/fill.js, so every cell has a lower neighbour and the walk reaches an open edge), at TR-55's
 //   speeds: sheet flow for the first TR55_SHEET_MAX_FT (eq. 3-3), then shallow concentrated flow
@@ -73,6 +76,7 @@ export const LEAF_KNOWN_AFTER_S = 600;     // s of water after the depth was set
 export const LEAF_LOOP_VISITS = 6;        // steps the walk may take from one cell before it is caught in a loop (an eddy in a flood, a backwater against a dam, water carrying it back up to where the ground took it down): from then on that cell's way on is down the filled ground, which never comes back; chosen (half-cell steps along the water take 2 or 3 from a cell)
 export const LEAF_NO_OUTFLOW_M3_PER_S = 1e-6;   // m^3/s; a pond with less outflow keeps the leaf; chosen
 export const LEAF_LEVEL_M = 0.01;        // m; still water touching another only at a corner is the same pond if their surfaces are this level; chosen
+export const LEAF_FILL_MAX_S = SECONDS_PER_YEAR;   // s; a filling pond on a channel that would take longer than this to fill and pass the leaf on keeps it (no way out); chosen (a year: past the longest shipped trips' 24 days by far, and past what a still of the water can say)
 
 // Manning's n for sheet flow at cell k (TR-55 Table 3-1) from what grows there: coverA the plant
 // model's cover (4 per cell: cove, oak-pine, meadow, riparian), coverW its wetland, use its land use
@@ -154,11 +158,11 @@ export function drainageArea(filled, N, dx) {
 // The walk. g: { N, dx, ground (m), filled (filledGround), area (drainageArea's), depth (m), vel (Float32Array of x, z speed
 // pairs, m/s), open: { north, south, west, east }, sheetN(k) -> Manning's n at cell k, paved(k) -> bool }.
 // start: [x, z] in metres. Returns { points: [[x, z, t]], seconds, metres, end, parts }, end one of
-// 'edge' (left the map), 'pond' (a pond with no way out), 'hollow' (a dry hollow off the channels),
+// 'edge' (left the map), 'pond' (a pond with no way out: no outflow and not filling on a channel, or a fill past LEAF_FILL_MAX_S), 'hollow' (a dry hollow off the channels),
 // 'cap' (too long), 'unknown' (g.velKnown false). g.hollows (dryHollows(g)) is worked out if not
 // given. g.chan (optional): the channel field, as Channel.readField gives it.
 export function walkLeaf(g, start) {
-  if (g.velKnown === false) return { points: [[start[0], start[1], 0]], seconds: 0, metres: 0, end: 'unknown', parts: { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0 } };
+  if (g.velKnown === false) return { points: [[start[0], start[1], 0]], seconds: 0, metres: 0, end: 'unknown', parts: { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0, fill: 0 } };
   const H = g.hollows ?? dryHollows(g), waited = new Uint8Array(H.list.length);
   const { N, dx } = g, L = N * dx;
   const cellOf = (x, z) => [Math.min(N - 1, Math.max(0, Math.floor(x / dx))), Math.min(N - 1, Math.max(0, Math.floor(z / dx)))];
@@ -183,7 +187,7 @@ export function walkLeaf(g, start) {
   const pondy = (k) => standing(k) > LEAF_POND_M && speedAt(k) <= LEAF_STILL_M_PER_S;
 
   let [x, z] = start, t = 0, metres = 0, end = 'cap', sheetLeft = TR55_SHEET_MAX_FT * FT, sheet = null;
-  const parts = { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0 };
+  const parts = { sheet: 0, shallow: 0, water: 0, pond: 0, hollow: 0, fill: 0 };   // fill: waiting in a filling pond (pondWay)
   const points = [[x, z, 0]];
   const seenPond = new Uint8Array(N * N), visits = new Uint8Array(N * N), outletOf = new Map();
   for (let step = 0; step < LEAF_MAX_STEPS; step++) {
@@ -215,21 +219,20 @@ export function walkLeaf(g, start) {
     if (pondy(k) && !stuck) {
       // A pond: its volume over its outflow, then on from the outlet. Carried back into a pond it
       // has crossed, the leaf goes on from the outlet again (its time there is counted once).
-      let dt = 0, outlet;
+      let dt = 0, outlet, part = 'pond';
       if (seenPond[k]) {
         outlet = outletOf.get(k);
         if (outlet === undefined) { end = 'pond'; break; }   // a pond with no way out
       } else {
-        const p = pond(g, k, seenPond);
-        if (!(p.outflow > LEAF_NO_OUTFLOW_M3_PER_S) || (p.outlet < 0 && !p.toEdge)) { end = 'pond'; break; }
-        for (const c of p.list) outletOf.set(c, p.toEdge ? -1 : p.outlet);
-        dt = p.volume / p.outflow; outlet = p.toEdge ? -1 : p.outlet;
+        const w = pondWay(pond(g, k, seenPond));
+        if (!w) { end = 'pond'; break; }
+        for (const c of w.list) outletOf.set(c, w.outlet);
+        dt = w.dt; outlet = w.outlet; if (w.filling) part = 'fill';
       }
-      if (outlet === -1) { t += dt; parts.pond += dt; end = 'edge'; points.push([x, z, t]); break; }   // most of the pond leaves off the map
-      const p = { outlet };
-      const oi = p.outlet % N, oj = (p.outlet - oi) / N;
+      if (outlet === -1) { t += dt; parts[part] += dt; end = 'edge'; points.push([x, z, t]); break; }   // most of the pond leaves off the map
+      const oi = outlet % N, oj = (outlet - oi) / N;
       const nx = (oi + 0.5) * dx, nz = (oj + 0.5) * dx;
-      metres += Math.hypot(nx - x, nz - z); x = nx; z = nz; t += dt; parts.pond += dt;
+      metres += Math.hypot(nx - x, nz - z); x = nx; z = nz; t += dt; parts[part] += dt;
       points.push([x, z, t]);
       continue;
     }
@@ -284,7 +287,7 @@ export function walkLeaf(g, start) {
 }
 
 // Every cell's time to the map's edge (s; Infinity where the water has no way out: a dry hollow off
-// the channels, a pond with no outflow), by the walk's rules along the D8 receivers (g.rec,
+// the channels, a pond with no outflow that is not filling on a channel; pondWay), by the walk's rules along the D8 receivers (g.rec,
 // drainageArea's). A dry hollow on a channel adds its wait once, at the cell where the path leaves it:
 // the stretch after the sheet flow is summed downstream once for all cells (each cell's step plus its
 // receiver's time), then each cell adds its own sheet flow over its first TR55_SHEET_MAX_FT. On dry
@@ -317,7 +320,7 @@ export function edgeTimes(g) {
     if (seen[k] || !pondy(k)) continue;
     const p = pond(g, k, seen), id = ponds.length;
     for (const c of p.list) pondOf[c] = id;
-    ponds.push(p.outflow > LEAF_NO_OUTFLOW_M3_PER_S && (p.outlet >= 0 || p.toEdge) ? { dt: p.volume / p.outflow, outlet: p.toEdge ? -1 : p.outlet } : null);
+    ponds.push(pondWay(p));
   }
   // Each cell's next cell and step time after the sheet flow (-1: the edge; -2: no way out); and for
   // the sheet flow, each dry cell's step length, slope and shallow speed, and whether sheet flow
@@ -507,9 +510,89 @@ function pond(g, k0, seen) {
       if (q > 0) { outflow += q; if (q > most) { most = q; outlet = n; } }
     }
   }
-  for (const [n, q] of net) if (q > 0) { outflow += q; if (q > most) { most = q; outlet = n; } }
+  let inflow = 0;   // m^3/s into the pond from the cells around it (the nets the other way)
+  for (const [n, q] of net) if (q > 0) { outflow += q; if (q > most) { most = q; outlet = n; } } else inflow -= q;
   if (offMap > 0) { outflow += offMap; if (offMap > most) { most = offMap; outlet = -1; toEdge = true; } }
-  return { volume, outflow, outlet, toEdge, cells: cells.length, list: cells };
+  const ch = g.chan, onChannel = cells.some((k) => g.area[k] >= LEAF_CHANNEL_M2 || (!!ch && ch.on[k] > 0 && ch.width[k] > 0));
+  const spill = onChannel && inflow > outflow ? spillOf(g, cells) : null;
+  return { volume, outflow, inflow, outlet, toEdge, onChannel, spill, cells: cells.length, list: cells };
+}
+
+// Where a pond will spill as it fills, by the water's own pipes (model/water.js): the water rises
+// from the pond outwards, the lowest way first, through each of the 8 pipes once its surface is over
+// the pipe's sill, the higher of the two cells' ground, or along a channel link (a channel running
+// along the pipe into a channel cell, or the next cell's back into this one) the higher of their
+// channel beds. It spills into the first cell reached whose own bottom (its ground, or its channel's
+// bed) is lower than the highest sill passed, the rim (the far side of it), or off the map through an
+// open edge; the rim starts at the pond's own bottom, so a lower cell beside it is spilled into at once. Returns the rim (m), the water still needed to fill to
+// it (m^3: over the cells inside, what each holds at the rim less what it holds now, in a channel
+// cell its channel first, as model/water.js), and the cell it spills into (toEdge: off the map); null
+// past LEAF_POND_MAX_CELLS. Of equal sills the lower cell beyond goes first (where the water goes),
+// then the lower cell index, so the walk and the field find the same rim.
+function spillOf(g, cells) {
+  const { N, dx } = g, ground = g.ground, open = g.open, ch = g.chan;
+  const on = (k) => !!ch && ch.on[k] > 0 && ch.width[k] > 0;
+  const bottom = (k) => on(k) ? ground[k] - ch.bedDepth[k] : ground[k];
+  const holds = (k, level) => {   // m^3 a cell holds with its surface at level
+    if (!on(k)) return Math.max(0, level - ground[k]) * dx * dx;
+    const hb = ch.bedDepth[k], w = ch.width[k], b = ground[k] - hb;
+    return level <= b ? 0 : level <= ground[k] ? (level - b) * w * dx : hb * w * dx + (level - ground[k]) * dx * dx;
+  };
+  // A binary heap of [sill, bottom, cell, from] (cell -1: off the map from cell `from`, its bottom
+  // -Infinity), lowest sill first, then lowest bottom, then lowest cells.
+  const less = (a, b) => a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && (a[2] < b[2] || (a[2] === b[2] && a[3] < b[3])))));
+  const heap = [];
+  const push = (e) => { let i = heap.length; heap.push(e); while (i > 0) { const pi = (i - 1) >> 1; if (!less(e, heap[pi])) break; heap[i] = heap[pi]; i = pi; } heap[i] = e; };
+  const pop = () => {
+    const top = heap[0], last = heap.pop(), L = heap.length;
+    if (L) { let i = 0; for (;;) { let m = 2 * i + 1; if (m >= L) break; if (m + 1 < L && less(heap[m + 1], heap[m])) m++; if (!less(heap[m], last)) break; heap[i] = heap[m]; i = m; } heap[i] = last; }
+    return top;
+  };
+  const done = new Set(cells), inside = [];
+  const around = (k) => {
+    const i = k % N, j = (k - i) / N;
+    for (let pk = 0; pk < 8; pk++) {
+      const p = PIPES[pk], ni = i + p.ox, nj = j + p.oy;
+      if (ni < 0 || nj < 0 || ni >= N || nj >= N) {
+        const xs = ni < 0 ? open.west : ni >= N ? open.east : true, ys = nj < 0 ? open.north : nj >= N ? open.south : true;
+        if (xs && ys) push([on(k) && ch.dir[k] === pk ? bottom(k) : ground[k], -Infinity, -1, k]);
+        continue;
+      }
+      const m = nj * N + ni;
+      if (done.has(m)) continue;
+      const link = on(k) && on(m) && (ch.dir[k] === pk || ch.dir[m] === p.opp);
+      push([link ? Math.max(bottom(k), bottom(m)) : Math.max(ground[k], ground[m]), bottom(m), m, k]);
+    }
+  };
+  for (const k of cells) around(k);
+  let rim = -Infinity, into = -1, toEdge = false;
+  for (const k of cells) rim = Math.max(rim, bottom(k));
+  while (heap.length) {
+    if (done.size > LEAF_POND_MAX_CELLS) return null;
+    const [sill, , c, from] = pop();
+    if (c < 0) { rim = Math.max(rim, sill); into = from; toEdge = true; break; }
+    if (done.has(c)) continue;
+    if (bottom(c) < rim) { into = c; break; }
+    rim = Math.max(rim, sill);
+    done.add(c); inside.push(c); around(c);
+  }
+  if (into < 0) return null;
+  let need = 0;
+  for (const c of cells) need += Math.max(0, holds(c, rim) - g.depth[c] * dx * dx);
+  for (const c of inside) if (c !== into) need += Math.max(0, holds(c, rim) - g.depth[c] * dx * dx);
+  return { rim, need, into, toEdge };
+}
+
+// The way on from a pond (pond's result; null: none): its V / Q to its outlet; or, filling on a
+// channel (more comes in than goes out), held while it fills to its rim from the water coming in
+// less what goes out, (V_rim - V) / (I - Q), then V_rim / I passing through it full (the full pond's
+// V / Q, so the time does not jump as it fills), and on from where it spills (filling: true),
+// whichever is sooner (the hold only if it is within LEAF_FILL_MAX_S). Decision 131.
+function pondWay(p) {
+  const out = p.outflow > LEAF_NO_OUTFLOW_M3_PER_S && (p.outlet >= 0 || p.toEdge) ? p.volume / p.outflow : Infinity;
+  const s = p.spill, held = s ? s.need / (p.inflow - p.outflow) + (p.volume + s.need) / p.inflow : Infinity;
+  if (held < out && held <= LEAF_FILL_MAX_S) return { dt: held, outlet: s.toEdge ? -1 : s.into, filling: true, list: p.list };
+  return out < Infinity ? { dt: out, outlet: p.toEdge ? -1 : p.outlet, filling: false, list: p.list } : null;
 }
 // The water's surface at cell k as the water model has it: in a channel cell the channel's bed plus
 // the water in it, elsewhere the ground plus the depth.

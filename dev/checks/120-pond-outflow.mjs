@@ -11,8 +11,8 @@
 //    where their surfaces differ by more than LEAF_LEVEL_M, one where they are level.
 // 3. A pond whose outlet's own way (its channel's direction) leads back into it: the time to the edge
 //    has a way out there, as the walk.
-// 4. A pond on the open edge whose water leaves off the map: the walk reaches the edge with the
-//    pond's V / Q counted, and the time to the edge is that V / Q inside the pond.
+// 4. A pond on the open edge whose water leaves off the map, fed what it loses (so full, not
+//    filling): the walk reaches the edge with the pond's V / Q counted, and the time to the edge is that V / Q inside the pond.
 import { walkLeaf, edgeTimes, pondAround, filledGround, drainageArea, LEAF_LEVEL_M } from '../../model/leaf.js';
 import { PIPES } from '../../model/pipes.js';
 
@@ -83,6 +83,7 @@ export async function run() {
     for (let i = N - 3; i < N; i++) { const k = at(i, j); g.depth[k] = POND_M; cells.push(k); }
     g.flux.i[8 * at(N - 1, j) + E] = Q;   // off the map through the east edge
     stream(g, j, 5); for (const k of cells) { g.depth[k] = POND_M; g.vel[2 * k] = 0; g.flux.i[8 * k + E] = k === at(N - 1, j) ? Q : 0; }
+    g.flux.i[8 * at(N - 4, j) + E] = Q;   // the stream brings the pond what it loses: a full pond, not a filling one (decision 131)
     const T = edgeTimes(g), vq = cells.length * POND_M * DX * DX / Q, r = walkLeaf(g, [10.5 * DX, (j + 0.5) * DX]);
     if (r.end !== 'edge') throw new Error(`the leaf in a pond on the open edge ended '${r.end}'`);
     if (!(Math.abs(r.parts.pond - vq) <= TOL * vq)) throw new Error(`the leaf waited ${r.parts.pond} s in the pond on the edge, its V / Q is ${vq} s`);
