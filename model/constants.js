@@ -119,8 +119,11 @@ export const CLASSIC_NATURE_COEFF_S_PER_M = 1.5e-4;   // s/m; the classic coeffi
 export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
 export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa; 50 chosen in that range
 // Calibrated (part 4 B3): on Doyles River, at the default storm and ground speed 2000, the basin is lowered
-// 13.1 m/Myr (8.0 over the second half of 330 years), inside the 10Be basin-average range of the Virginia
-// Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015, Am. J. Sci. 315). Ten times more runs away.
+// 7.8 m/Myr (4.9 over the second half of 327 years) with the bare physics (no plants, channels or ground
+// water), inside the 10Be basin-average range of the Virginia Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015,
+// Am. J. Sci. 315). The coefficient was picked at 13.1 (8.0), before the dry-neighbour slope rule and the soil
+// thinning with slope; not picked again since. Run live, with plants, channels and ground water, 2.3 (1.2), below it
+// (decision 14's note). Ten times more runs away.
 export const SHEAR_TRANSPORT_COEFF = 1.5e-9;      // m^2/s per Pa^1.5
 // "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
 export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates
@@ -389,7 +392,7 @@ export const CHANNEL_Q_M3_PER_S = CHANNEL_HEAD_AREA_M2 * SUB_START_RECHARGE_MM_P
 export const CHANNEL_OFF_SHARE = 0.5;               // a channel cell stops being one when its smoothed flow falls below this share of CHANNEL_Q (hysteresis); chosen
 export const CHANNEL_DEM_CUT_M = 0.18;              // m, how deep the elevation model already cuts a stream's channel below its banks: NHDPlus HR's line cells on Doyles River at 10 m, the ground below the lower bank (W_bf / 2 + dx / 2 across the line) against the thalweg, the median of 20,435 cells (0.178; NF Moormans, held out, 78,741 cells, 0.179; decision 113). The channel's bed lies the bankfull depth less this below the ground
 export const CHANNEL_FILL_MIN_SLOPE = 1e-3;         // m/m, the least slope a spin-up's filling of the channels uses (filled flats are tilted by float32's smallest steps; as LEAF_MIN_SLOPE); chosen
-export const CHANNEL_DIR_MARGIN = 0.5;             // a channel cell's direction turns to another pipe only once that pipe sends out more than 1 + this times the old direction's (decision 113); chosen
+export const CHANNEL_DIR_MARGIN = 0.5;             // unused since decision 134 (the channel's way down is the routing's, not the flow's); kept until the spun states are made again, since it is in their key (main.js spunKey); was: a channel cell's direction turned to another pipe only once that pipe sent out more than 1 + this times the old direction's (decision 113); chosen
 export const CHANNEL_HOLD_S = 86400;                // s, the time scale the flow is smoothed over before it is set against CHANNEL_Q: a storm of a few hours does not make a channel on a hillslope, and a channel keeps through a dry day; chosen
 export const CHANNEL_BF_WIDTH = [12.964, 0.4294];   // W_bf = a DA^b (ft, mi^2): Lotspeich 2009, USGS SIR 2009-5206, Table 4, p. 10, the Piedmont of Virginia (R^2 0.913, n 17, DA 0.29-111 mi^2; extrapolated below 0.29). Stands in for the Blue Ridge, which has no Virginia curve (decision 110)
 export const CHANNEL_BF_DEPTH = [0.892, 0.3721];    // D_bf = a DA^b (ft, mi^2): the same table (mean bankfull depth)

@@ -1,8 +1,9 @@
 // The water under the ground against USGS gauges (open item 13, part 3; decisions 80, 81). On a
 // gauge's cut scene (dev/analysis/gauge-basins.mjs), with plants from NLCD acting, from the
 // ground's steady state: a design rain sequence, the annual rainfall in storms of STORM_MM every
-// STORM_EVERY_DAYS days, then a dry spell. The discharge through the gauge's cell is recorded each
-// hour, and the wetted stream network inside the basin every WET_EVERY_H hours. Reports the daily
+// STORM_EVERY_DAYS days, then a dry spell. The discharge is recorded as hourly means: everything the pipes
+// carry over the basin's edge, out less in (the gauge's cell alone missed what passed beside it: 23 %
+// of White Oak Run's storm flow with the channels of before decision 133); the cell's own is kept too, and the wetted stream network inside the basin every WET_EVERY_H hours. Reports the daily
 // hydrograph, the final recession (daily k, the shape b of -dq/dt ~ q^b, TOPMODEL's m from 1/q
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
@@ -23,6 +24,7 @@ const STORM_MM_PER_H = 4.5;     // mm/h, so a storm lasts 4 h; chosen (a soaking
 const WET_DEPTH_M = 0.01;       // m of water for a cell to count as wetted stream; chosen
 const WET_EVERY_H = 6;          // hours between counts of the wetted network; chosen
 const BATCH = 400;              // water steps between the bucket's and the layer's updates (100 s), as check 68
+const SAMPLES = 10;             // samples of the flow at the basin's edge in a batch, one every 10 s; chosen (BATCH must be a multiple)
 
 export async function run(page) {
   const plan = { label: 'run', spinDays: 12, seqDays: 24, dryDays: 14, tdScale: 1, ...JSON.parse(process.env.GAUGE_RUN || '{}') };
@@ -52,13 +54,39 @@ export async function run(page) {
     // `channel: false` runs without it, as before part 5 of docs/PLAN-SUBGRID-CHANNEL.md.
     const live = P.channel !== false && !!w.channel;
     if (live) { w.channel.frozen = false; w.channel.seed(); }
-    // The gauge cell's eight outflows, copied each hour by a one-thread kernel (no full readback).
-    const probe = instancedArray(2, 'vec4');
-    const copy = [water.flux, water.flux2].map((F) => Fn(() => { probe.element(0).assign(F.element(g * 2)); probe.element(1).assign(F.element(g * 2 + 1)); })().compute(1));
+    // The pipes over the basin's edge, both ways: each is a slot of the flow buffer with a weight a
+    // component (+1 leaving the basin, -1 coming in), copied each hour by a small kernel and summed
+    // here in double precision. The gauge cell's own eight outflows go first, for comparison.
+    const { PIPES } = await import('/model/pipes.js'), { instanceIndex, dot } = await import('three/tsl');
+    const at = (k, p) => 2 * k + (p.buf === 'A' ? 0 : 1), slots = new Map();
+    const weigh = (k, p, v) => { const s = at(k, p); if (!slots.has(s)) slots.set(s, [0, 0, 0, 0]); slots.get(s)['xyzw'.indexOf(p.c)] += v; };
+    for (let k = 0; k < N * N; k++) {
+      if (!mask[k]) continue;
+      const x = k % N, y = (k - x) / N;
+      for (const p of PIPES) {
+        const nx = x + p.ox, ny = y + p.oy;
+        if (nx < 0 || ny < 0 || nx >= N || ny >= N) throw new Error(`the basin of ${P.site} touches the map's edge at (${x}, ${y}): the water leaving there would not be counted`);
+        const m = ny * N + nx; if (mask[m]) continue;
+        weigh(k, p, 1); weigh(m, PIPES[p.opp], -1);
+      }
+    }
+    if (!mask[g] || !slots.size) throw new Error(`the gauge's cell is not in its basin (${P.site}), or the basin has no edge`);
+    const rows = [[2 * g, [1, 1, 1, 1]], [2 * g + 1, [1, 1, 1, 1]], ...slots];
+    const slotOf = instancedArray(new Int32Array(rows.map((r) => r[0])), 'int'), weightOf = instancedArray(new Float32Array(rows.flatMap((r) => r[1])), 'vec4'), probe = instancedArray(rows.length, 'float');
+    const copy = [water.flux, water.flux2].map((F) => Fn(() => { probe.element(instanceIndex).addAssign(dot(F.element(slotOf.element(instanceIndex)), weightOf.element(instanceIndex))); })().compute(rows.length));
+    const clear = Fn(() => { probe.element(instanceIndex).assign(0); })().compute(rows.length);
+    // The flow over the hour is the mean of SAMPLES a batch (spread through it, so not all just after the
+    // ground's update), summed on the GPU, not one snapshot: the
+    // flow at the edge swings by about a tenth from one moment to the next, and 24 snapshots a day left
+    // about 1 % on the daily flows, enough to move the recession's b by 0.1.
+    const hourlyCell = []; let samples = 0;
+    const sample = () => { w.renderer.compute(copy[water.cur]); samples++; };
     const readQ = async () => {
-      w.renderer.compute(copy[water.cur]);
+      if (samples !== stepsPerHour * P.SAMPLES) throw new Error(`${samples} samples of the flow in the hour, not ${stepsPerHour * P.SAMPLES}`);
       const a = new Float32Array(await w.renderer.getArrayBufferAsync(probe.value));
-      let s = 0; for (const v of a) s += v; return s;   // m^3/s out of the gauge cell (its eight pipes)
+      const n = samples; samples = 0; w.renderer.compute(clear);
+      hourlyCell.push((a[0] + a[1]) / n);
+      let s = 0; for (let r = 2; r < a.length; r++) s += a[r]; return s / n;   // m^3/s over the basin's edge, out less in
     };
     const hourly = [], wetted = [];
     // Where the water leaves the ground (G3), summed over the basin (m^3) at the end of the spin-up,
@@ -73,10 +101,10 @@ export async function run(page) {
     };
     const totalDays = P.spinDays + P.seqDays + P.dryDays, stepsPerHour = Math.round(3600 / water.dt / P.BATCH);
     const raining = (hour) => { const day = hour / 24; if (day >= P.spinDays + P.seqDays) return false; const inCycle = hour % (P.STORM_EVERY_DAYS * 24); return inCycle < P.STORM_MM / P.STORM_MM_PER_H; };
-    const t0 = performance.now();
+    const t0 = performance.now(); w.renderer.compute(clear);
     for (let hour = 0; hour < totalDays * 24; hour++) {
       water.setRain({ on: raining(hour), mmPerH: P.STORM_MM_PER_H });
-      for (let b = 0; b < stepsPerHour; b++) { water.step(P.BATCH); eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
+      for (let b = 0; b < stepsPerHour; b++) { for (let s = 0; s < P.SAMPLES; s++) { water.step(P.BATCH / P.SAMPLES); sample(); } eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
       hourly.push(await readQ());
       if (hour % P.WET_EVERY_H === 0) {
         // In a channel cell the water stands in the channel first (model/water.js): its depth there is
@@ -95,11 +123,12 @@ export async function run(page) {
     const u = await sub.readout();
     const zoneBuilt = !!sub.below;
     let chanCells = 0; if (w.channel) { const f = await w.channel.readField(); for (let k = 0; k < mask.length; k++) if (mask[k] && f.on[k]) chanCells++; }
+    for (const b of [slotOf, weightOf, probe]) b.value.dispose?.();
     W.restore(w);
     w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { zoneBuilt, hourly, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources };
-  }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH });
+    return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources };
+  }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH, SAMPLES });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
   const days = [];
@@ -123,8 +152,10 @@ export async function run(page) {
   const wd = r.wetted.filter((x) => x.hour >= (plan.spinDays + plan.seqDays + 2) * 24 && x.cells > 0);
   const wq = wd.map((x) => r.hourly[Math.min(x.hour, r.hourly.length - 1)]);
   const beta = wd.length > 2 && wq.every((q) => q > 0) ? lsq(wq.map(Math.log), wd.map((x) => Math.log(x.cells))) : NaN;
+  const total = (v) => v.slice(plan.spinDays * 24).reduce((a, c) => a + c, 0);
   const result = {
-    plan, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
+    plan, gaugeCellShare: +(total(r.hourlyCell) / total(r.hourly)).toFixed(4),   // of the basin's flow after the spin-up, what the gauge's cell alone carries
+    groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
     dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(3)),
     meanMmPerDaySequence: +mmDay(an.slice(0, plan.seqDays).reduce((a, c) => a + c, 0) / plan.seqDays).toFixed(3),
     recession: { kMedian: +kMed.toFixed(3), kDays: ks.length, b: +b.toFixed(2), mFitMm: +(mFit * 1000).toFixed(2) },
@@ -140,6 +171,6 @@ export async function run(page) {
     }),
   };
   const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly, wetted: r.wetted }, null, 1));
+  fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly, hourlyCell: r.hourlyCell, wetted: r.wetted }, null, 1));
   return { ...result, dailyMmPerDay: result.dailyMmPerDay.slice(plan.spinDays).join(' ') };
 }

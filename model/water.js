@@ -125,17 +125,28 @@ export class Water {
         const back = pipeInside(PIPES[p.opp], x, y, N).inside;
         const own = F.element(slot(i, p))[p.c].toVar();
         // de Almeida et al. 2012: the old flow through a pipe is a weighted mean of its own and
-        // the same pipe in the two neighbours along it (theta = 1 is plain Bates 2010).
+        // the same pipe in the two neighbours along it (theta = 1 is plain Bates 2010), off the channels.
         const lo = select(back, F.element(slot(idx(x.sub(p.ox), y.sub(p.oy)), p))[p.c], own);
         const hi = select(inside, F.element(slot(idx(x.add(p.ox), y.add(p.oy)), p))[p.c], own);
-        const fOld = own.mul(th).add(lo.add(hi).mul(side)).toVar();
+        const j = idx(x.add(p.ox), y.add(p.oy));
+        const zn = select(inside, t._ground(j), z).toVar();
+        const cj = chan(j, D.element(j), zn);
+        // A channel link: this cell's channel runs along p into a channel cell (or out through an
+        // open edge), or the neighbour's channel runs along p back into this one.
+        const linkIn = cj.on.and(cj.dir.equal(p.opp));
+        const link = ci.on.and(select(inside, cj.on.and(ci.dir.equal(pk).or(linkIn)), ci.dir.equal(pk))).toVar();
+        // The old flow of a pipe that touches a channel cell is its own (decision 133): the cells along
+        // the pipe's line are not the channel's neighbours. On a link at a bend they are off the river
+        // and carry nothing, and the mean with them kept 60 % of the channel's flow a step, so a
+        // meander carried a hundredth of Manning's. On a plain pipe beside a channel the mean took in a
+        // fifth of the channel's flow a step and pushed it on against a higher water level, until the
+        // cell was emptied every step (its speed then reads near dx / dt, 40 m/s at 10 m). The mean
+        // along the river's own links instead made tributaries' mouths pulse.
+        const fOld = select(ci.on.or(cj.on), own, own.mul(th).add(lo.add(hi).mul(side))).toVar();
         // Through an edge only if every edge the pipe crosses is open.
         const xs = ix ? ix.or((p.ox < 0 ? open.w : open.e).greaterThan(0.5)) : null;
         const ys = iy ? iy.or((p.oy < 0 ? open.n : open.s).greaterThan(0.5)) : null;
         const passable = xs && ys ? xs.and(ys) : (xs ?? ys);
-        const j = idx(x.add(p.ox), y.add(p.oy));
-        const zn = select(inside, t._ground(j), z).toVar();
-        const cj = chan(j, D.element(j), zn);
         const etan = select(inside, cj.eta, z).toVar();   // outside an open edge: dry ground at the same height
         const hflow = max(max(eta, etan).sub(max(z, zn)), 0).toVar();
         const hf = max(hflow, C.WATER_MIN_FLOW_DEPTH_M).toVar();
@@ -149,14 +160,11 @@ export class Water {
         const fCap = select(u.froudeMax.greaterThan(0), u.froudeMax.mul(hf.mul(g).sqrt()).mul(hf).mul(b), float(3.4e38));
         const ok = passable.and(hflow.greaterThan(C.WATER_MIN_FLOW_DEPTH_M));
         const plain = select(ok, min(pushed.div(friction), fCap), float(0));
-        // A channel link: this cell's channel runs along p into a channel cell (or out through an
-        // open edge), or the neighbour's channel runs along p back into this one. Its flow is the
-        // channel's (A2) through the smaller of the two channels' flow areas (A3, A4), rectangular
-        // (R = A / (w + 2 h)), with the channel's roughness (CHANNEL_N); the floodplain beside it
-        // carries the rest over b (1 - w / dx) at the floodplain's depth (A7, A8). One flow is kept
-        // a pipe, so the old flow is split between the two by their conveyance (decision 113).
-        const linkIn = cj.on.and(cj.dir.equal(p.opp));
-        const link = ci.on.and(select(inside, cj.on.and(ci.dir.equal(pk).or(linkIn)), ci.dir.equal(pk)));
+        // A channel link's flow is the channel's (A2) through the smaller of the two channels' flow
+        // areas (A3, A4), rectangular (R = A / (w + 2 h)), with the channel's roughness (CHANNEL_N);
+        // the floodplain beside it carries the rest over b (1 - w / dx) at the floodplain's depth
+        // (A7, A8). One flow is kept a pipe, so the old flow is split between the two by their
+        // conveyance (decision 113).
         const bedn = select(inside, cj.bed, ci.bed), wn = select(inside.and(cj.on), cj.w, ci.w);
         const etac = select(inside, etan, ci.bed);   // outside an open edge: a dry channel bed at the same height
         const hc = max(max(eta, etac).sub(max(ci.bed, bedn)), 0).toVar();

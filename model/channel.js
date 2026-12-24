@@ -13,10 +13,11 @@
 //   - The width below bankfull at a station, w = W_bf (Q / Q_bf)^b, b = 0.26 (Leopold and Maddock
 //     1953, USGS PP 252, p. 9), with Q the flow now, held between the channel's smallest flow
 //     (CHANNEL_OFF_SHARE x CHANNEL_Q) and Q_bf, and at most the cell's width.
-//   - The channel's direction (part 2): the pipe that sent out the most water, but only once it
-//     sends out more than 1 + CHANNEL_DIR_MARGIN times what the old direction's pipe does, so the
-//     channel does not jump between two pipes with about the same flow; kept while the cell sends
-//     out none. A new landscape starts from the steepest way down.
+//   - The channel's direction, its way down (decision 134): the river's topology, the pipe the
+//     long-term routing sends the most down (the filled surface's steepest), else the ground's
+//     steepest way down. Not the flow: the pipe most water leaves by left 41-47 % of the main
+//     stems' consecutive channel cells unlinked, and a river held back by a missing link has to
+//     overtop its banks. It changes when the routing does (a ground edit, erosion).
 //   - The channel's bed (decision 113, its second part): Lotspeich's bankfull depth, less what the
 //     elevation model already cuts. The 10 m DEM resolves part of a stream's channel, so the bed
 //     lies max(0, D_bf - CHANNEL_DEM_CUT_M) below the cell's ground, the cut measured along NHD's
@@ -71,20 +72,41 @@ export class Channel {
     // The bed's depth below the cell's ground: the bankfull depth less what the DEM already cuts.
     const bedDepth = (dbf) => max(dbf.sub(C.CHANNEL_DEM_CUT_M), 0);
     this.k = {};
-    // The flow through each cell now, from the buffer holding the current flows; the direction the
-    // most leaves by.
+    // The channel's way down (decision 134): the river's own topology, not the flow. The pipe the
+    // long-term routing sends the most down (on the filled surface: its D8 receiver, the steepest),
+    // so a link exists because the network says so and the flow along it may run either way
+    // (backwater, a pond behind a dam). Where the routing sends nothing on (an open edge's cells, a
+    // flat it leaves), the ground's steepest way down, the slope going on beyond an open edge.
+    const LW = lt.weights;
+    const downOf = (i, x, y) => {
+      const dir = float(0).toVar(), best = float(0).toVar();
+      PIPES.forEach((p, k) => {
+        const wk = LW.element(slot(i, p))[p.c];
+        If(wk.greaterThan(best), () => { best.assign(wk); dir.assign(float(k)); });
+      });
+      If(best.lessThanEqual(0), () => {
+        const z = ground(i).toVar(), bs = float(0).toVar();
+        PIPES.forEach((p, k) => {
+          const { ix, iy, inside } = pipeInside(p, x, y, N);
+          const xs = ix ? ix.or((p.ox < 0 ? open.w : open.e).greaterThan(0.5)) : null;
+          const ys = iy ? iy.or((p.oy < 0 ? open.n : open.s).greaterThan(0.5)) : null;
+          const passable = xs && ys ? xs.and(ys) : (xs ?? ys);
+          const zn = select(inside, ground(idx(cl(x.add(p.ox)), cl(y.add(p.oy)))), z.mul(2).sub(ground(idx(cl(x.sub(p.ox)), cl(y.sub(p.oy))))));
+          const sl = z.sub(zn).div((p.diag ? Math.SQRT2 : 1) * dx);
+          If(passable.and(sl.greaterThan(bs)), () => { bs.assign(sl); dir.assign(float(k)); });
+        });
+      });
+      return dir;
+    };
+    // The flow through each cell now, from the buffer holding the current flows; the way down.
     const makeUpdate = (F) => perCell((i, x, y) => {
       let out = float(0), inn = float(0);
-      const f = FD.element(i).toVar(), old = floor(f.y.mul(0.5)).toVar(), dir = old.toVar(), most = float(0).toVar(), oldOwn = float(0).toVar();
-      PIPES.forEach((p, k) => {
-        const own = F.element(slot(i, p))[p.c].toVar();
-        out = out.add(own);
-        If(own.greaterThan(most), () => { most.assign(own); dir.assign(float(k)); });
-        If(old.equal(float(k)), () => { oldOwn.assign(own); });
+      const f = FD.element(i).toVar(), dir = downOf(i, x, y);
+      PIPES.forEach((p) => {
+        out = out.add(F.element(slot(i, p))[p.c]);
         const back = pipeInside(PIPES[p.opp], x, y, N).inside;
         inn = inn.add(select(back, F.element(slot(idx(x.sub(p.ox), y.sub(p.oy)), p))[p.c], float(0)));
       });
-      If(most.lessThanEqual(oldOwn.mul(1 + C.CHANNEL_DIR_MARGIN)), () => { dir.assign(old); });
       const q = max(out, inn).toVar(), bf = bankfull(i);
       const wasOn = fract(f.y.mul(0.5)).greaterThan(0.25);
       const qs = f.x.add(q.sub(f.x).mul(float(1).sub(exp(u.dt.div(-C.CHANNEL_HOLD_S))))).toVar();
@@ -93,20 +115,11 @@ export class Channel {
     });
     this.k.updateA = makeUpdate(W.flux); this.k.updateB = makeUpdate(W.flux2);
     // A new landscape's field: the smoothed flow seeded with its base flow at the steady start, R a;
-    // the direction the steepest way down (beyond an open edge the slope goes on).
+    // the way down as the update's (decision 134).
     const R = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / C.SECONDS_PER_YEAR;
     this.k.seed = perCell((i, x, y) => {
       const a = max(lt.qA.element(i).div(max(lt.u.runoff, 1e-9)), dx * dx), q = a.mul(R).toVar(), bf = bankfull(i);
-      const z = ground(i).toVar(), dir = float(0).toVar(), best = float(0).toVar();
-      PIPES.forEach((p, k) => {
-        const { ix, iy, inside } = pipeInside(p, x, y, N);
-        const xs = ix ? ix.or((p.ox < 0 ? open.w : open.e).greaterThan(0.5)) : null;
-        const ys = iy ? iy.or((p.oy < 0 ? open.n : open.s).greaterThan(0.5)) : null;
-        const passable = xs && ys ? xs.and(ys) : (xs ?? ys);
-        const zn = select(inside, ground(idx(cl(x.add(p.ox)), cl(y.add(p.oy)))), z.mul(2).sub(ground(idx(cl(x.sub(p.ox)), cl(y.sub(p.oy))))));
-        const s = z.sub(zn).div((p.diag ? Math.SQRT2 : 1) * dx);
-        If(passable.and(s.greaterThan(best)), () => { best.assign(s); dir.assign(float(k)); });
-      });
+      const dir = downOf(i, x, y);
       FD.element(i).assign(vec4(q, pack(dir, q.greaterThanEqual(Qc)), width(q, bf), bedDepth(bf.dbf)));
     });
     // Part 3, soaking in (decision 114): a channel cell's water soaks in through the channel's bed,
