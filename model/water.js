@@ -414,6 +414,8 @@ export class Water {
 
   async _read(node, Type = Float32Array) { return new Type(await this.renderer.getArrayBufferAsync(node.value)); }
   readDepth() { return this._read(this.depth); }
+  // The pipes' current flows, m^3/s, 8 a cell in PIPES' order (axis W E N S, then diagonal NW NE SW SE).
+  readFlux() { return this._read(this.currentFlux); }
   // The depth with its compensation (hi + lo, decision 79), in double precision, for balances.
   async readDepthExact() {
     const [d, v] = await Promise.all([this._read(this.depth), this._read(this.velocity)]);

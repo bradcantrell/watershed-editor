@@ -11,12 +11,18 @@
 //    walk's on the same water (the still copy the field was worked out from, decision 129): where the
 //    walk reaches the edge none is over MAX_FIELD_OVER_LEAF times its time, and where it does not the
 //    field has no way out either; the spread over SPREAD_CELLS more cells is reported.
-// 4. The overlay's pass: on Doyles (1024) and Moormans River (2048), the worker's time is reported and
-//    the frames go on meanwhile (no frame waits longer than LONGEST_FRAME_MS for it).
+// 4. The overlay's pass: on Doyles (1024) and Moormans River (2048, its streams filled as the app opens
+//    it: it has no spun-up state there), the worker's time is reported and the frames go on meanwhile
+//    (no frame waits longer than LONGEST_FRAME_MS for it).
 // 5. No readback each frame: with streams on the map, the page reads back no whole grid;
 //    with the time to the edge shown, the page's loop refreshes it, no more often than every
 //    READING_REFRESH_MS (REFRESHES refreshes waited for, however fast the machine).
 // 6. Streams on the map: the network's cells draw at base flow, and more cells once widened on the map.
+// 8. The time to the edge against the walk on the shipped water (open item 44): Moormans River and
+//    the overview from their spun-up states at 512 and 1024, once the water has run
+//    LEAF_KNOWN_AFTER_S, the field from the still copy and the walk from SHIPPED_CELLS seeded cells
+//    on the same water: no cell where one has a way out and the other none. The share with no way
+//    out is reported (20 to 82 % before the ponds drained through 8 pipes).
 // 7. The model's stream orders against NHDPlus HR's (each NHD cell snapped within SNAP_CELLS to the drainage area nearest NHD's) (scenes/<name>/nhd-flowlines.json, from
 //    tools/nhd_flowlines.py) on Doyles River and Moormans River, reported: the order on each NHD line's
 //    cells, the named reaches at their lowest cell, and the network's density, with the threshold that
@@ -33,6 +39,8 @@ const REFRESH_MAX_FRAMES = 3000;   // frames at most to wait for them; chosen (a
 const REFRESH_MS = 5000;           // ms at least between refreshes with the water running: main.js READING_REFRESH_MS
 const SPREAD_CELLS = 300;          // seeded cells for the spread of field / walk on one snapshot; chosen
 const KNOWN_MAX_CALLS = 200;       // calls of 200 water steps at most while the water starts to move; chosen (LEAF_KNOWN_AFTER_S is a few of them)
+const SHIPPED_CELLS = 300;         // seeded cells compared on each shipped water (part 8); chosen
+const SHIPPED = [['rivanna-moormans', 512], ['rivanna-moormans', 1024], ['rivanna-overview', 512], ['rivanna-overview', 1024]];
 const SNAP_CELLS = 3;          // cells an NHD line's cell may be moved to the model's largest drainage nearby (the plan's snap, part 3); chosen
 
 const OPEN = { north: true, south: true, west: true, east: true };
@@ -113,7 +121,7 @@ export async function run(page) {
     res.doyles = { ms: info.ms, wallMs: Math.round(performance.now() - t0), stats: info.stats, maxOrder: info.maxOrder, size: N };
     const field = info.time, I = info.inputs;
     const sf = L.filledGround(I.ground, N, open), sr = L.drainageArea(sf, N, dx);
-    const gs = { N, dx, ground: I.ground, filled: sf, area: sr.area, rec: sr.rec, depth: I.depth, vel: I.vel, open, chan: I.chan, velKnown: true, sheetN: (k) => L.sheetNAt(I.coverA, I.coverW, I.use, I.lc, k), paved: (k) => L.pavedAt(I.lc, k) };
+    const gs = { N, dx, ground: I.ground, filled: sf, area: sr.area, rec: sr.rec, depth: I.depth, vel: I.vel, open, chan: I.chan, flux: I.flux, velKnown: true, sheetN: (k) => L.sheetNAt(I.coverA, I.coverW, I.use, I.lc, k), paved: (k) => L.pavedAt(I.lc, k) };
     for (let q = 0; q < 3; q++) await new Promise((r) => requestAnimationFrame(r));   // the buffer is sent with the next frame's overlay pass
     const times = new Float32Array(await w.renderer.getArrayBufferAsync(w.reading.data.value));
     const cur = w.readingState.time;   // what the overlay draws: this field, or the page's own refresh since (the water runs)
@@ -217,6 +225,8 @@ export async function run(page) {
 
     // 4. Moormans River at 2048: the worker's time, and the frames meanwhile.
     await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-moormans/scene.json' });
+    if (w.spun) return { error: 'Moormans River at 2048 opened from a spun-up state: part 4 fills its streams as the app does without one' };
+    if (!(await w.fillStreams())) return { error: 'Moormans River at 2048: the streams were not filled' };
     const T2 = w.terrain, gm = await T2.readGround(), fm = L.filledGround(gm, T2.size, T2.openEdges), dm = L.drainageArea(fm, T2.size, T2.cellSize);
     res.nhdMoormans = await nhd('rivanna-moormans', gm, dm.area, dm.rec);
     await known();
@@ -253,6 +263,34 @@ export async function run(page) {
   const sp = p.doyles.spread;
   out.doylesSpread = `${sp.walks} cells on the same water: ${sp.bothOut} out by both, field / walk ${sp.min} / ${sp.p05} / ${sp.median} / ${sp.p95} / ${sp.max} (min, 5 %, median, 95 %, max); no way out by the field but out by the walk ${sp.noWayWalkOut}, the other way ${sp.wayWalkNot}`;
   out.moormans = fmt(p.moormans) + `; longest frame meanwhile ${p.moormans.longestFrameMs} ms`;
+  // 8. The shipped water.
+  const shipped = await page.evaluate(async ({ cases, cells, knownMax }) => {
+    const w = window.watershed, L = await import('/model/leaf.js'), { rng } = await import('/dev/lib/helpers.js'), q = w.renderer.backend.device.queue, keep = w.state.gridCap, res = {};
+    try {
+      for (const [scene, cap] of cases) {
+        w.state.gridCap = cap; w.pause();
+        await w.newLandscape({ kind: 'scene', scene: `scenes/${scene}/scene.json` });
+        const N = w.terrain.size, dx = w.terrain.cellSize, open = w.terrain.openEdges, key = `${scene.replace('rivanna-', '')} ${N}`;
+        if (N !== cap || !w.spun) return { error: `${key}: not the shipped spun-up state at ${cap} (size ${N}, spun ${JSON.stringify(w.spun)})` };
+        for (let s = 0; w.water.sinceDepthSet < L.LEAF_KNOWN_AFTER_S; s++) { if (s > knownMax) return { error: `${key}: the water did not run ${L.LEAF_KNOWN_AFTER_S} s` }; w.water.step(200); await q.onSubmittedWorkDone(); }
+        const info = await w.updateReading({ keepInputs: true });
+        if (!info || info.unknown || info.still !== true || !info.inputs?.flux) return { error: `${key}: the time to the edge did not come from the still copy with the pipes' flows` };
+        const I = info.inputs, sf = L.filledGround(I.ground, N, open), sr = L.drainageArea(sf, N, dx);
+        const gs = { N, dx, ground: I.ground, filled: sf, area: sr.area, rec: sr.rec, depth: I.depth, vel: I.vel, open, chan: I.chan, flux: I.flux, velKnown: true, sheetN: (k) => L.sheetNAt(I.coverA, I.coverW, I.use, I.lc, k), paved: (k) => L.pavedAt(I.lc, k) };
+        const r = rng(300), off = []; let out = 0, offN = 0;
+        for (let c = 0; c < cells; c++) {
+          const i = Math.floor((0.1 + 0.8 * r()) * N), j = Math.floor((0.1 + 0.8 * r()) * N), k = j * N + i, tr = L.walkLeaf(gs, [(i + 0.5) * dx, (j + 0.5) * dx]), fin = Number.isFinite(info.time[k]);
+          if (tr.end === 'edge') out++;
+          if (fin !== (tr.end === 'edge') && offN++ < 5) off.push(`${i},${j}: the field ${fin ? Math.round(info.time[k]) + ' s' : 'no way out'}, the walk '${tr.end}'`);
+        }
+        res[key] = { noWayOut: info.stats.noWayOut, out, off: offN, examples: off };
+      }
+      return res;
+    } finally { w.state.gridCap = keep; w.pause(); await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED }); }
+  }, { cases: SHIPPED, cells: SHIPPED_CELLS, knownMax: KNOWN_MAX_CALLS });
+  if (shipped.error) throw new Error(shipped.error);
+  for (const [key, r] of Object.entries(shipped)) if (r.off) throw new Error(`${key}: the time to the edge and the walk on the same water differ in having a way out at ${r.off} of ${SHIPPED_CELLS} cells: ${r.examples.join('; ')}`);
+  out.shipped = Object.entries(shipped).map(([key, r]) => `${key}: ${r.out} of ${SHIPPED_CELLS} walks out, the field the same at all; no way out ${(100 * r.noWayOut).toFixed(2)} %`).join('; ');
   out.readbacks = `whole-grid readbacks in 2 s on the map: ${p.reads.without} without streams, ${p.reads.withStreams} with; the time to the edge refreshed ${rf.count} times, ${rf.gaps.join(', ')} ms apart (${rf.frames} frames)`;
   out.streams = `${p.streams.own} cells carry a stream, ${p.streams.wide} drawn once widened; largest flow ${p.streams.maxQ.toExponential(2)} m3/s`;
   for (const [k, r] of [['nhdDoyles', p.nhdDoyles], ['nhdMoormans', p.nhdMoormans]]) {

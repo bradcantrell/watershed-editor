@@ -49,10 +49,10 @@ export async function run(page) {
       const t0 = w.water.time;
       const lc = st.landcover && st.landcover.length === N * N ? st.landcover : null;
       const fieldOf = async () => {
-        const [ground, depth, velRaw, cov, use, chan] = await Promise.all([T.readGround(), w.water.readDepth(), w.water.readVelocityRaw(), w.ecology.readCover(), w.ecology.readLanduse(), w.channel.readField()]);
+        const [ground, depth, velRaw, cov, use, chan, fi] = await Promise.all([T.readGround(), w.water.readDepth(), w.water.readVelocityRaw(), w.ecology.readCover(), w.ecology.readLanduse(), w.channel.readField(), w.water.readFlux()]);
         const vel = new Float32Array(2 * N * N); for (let k = 0; k < N * N; k++) { vel[2 * k] = velRaw[4 * k]; vel[2 * k + 1] = velRaw[4 * k + 1]; }
         const open = T.openEdges, filled = L.filledGround(ground, N, open), { area, rec } = L.drainageArea(filled, N, dx);
-        return { depth, field: L.edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, chan, sheetN: (k) => L.sheetNAt(cov.a, cov.w, use, lc, k), paved: (k) => L.pavedAt(lc, k) }) };
+        return { depth, field: L.edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, chan, flux: { i: fi }, sheetN: (k) => L.sheetNAt(cov.a, cov.w, use, lc, k), paved: (k) => L.pavedAt(lc, k) }) };
       };
       const A = await fieldOf();
       let calls = 0, flooded = false, loopStarted = false;

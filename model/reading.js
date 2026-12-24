@@ -102,8 +102,9 @@ export class Reading {
   // One still set of what the time to the edge is worked out from, copied on the GPU in one frame
   // (decision 129): read back one buffer a frame, as before (open item 36), the water moved on while
   // they were read and the times mixed its moments, up to ~500 s of water apart at 1024 on Doyles.
-  // Built the first time it is wanted, 56 bytes a cell (224 MiB at 2048 on the GPU, and three.js's
-  // copy of each buffer in the page's memory), and freed with the landscape.
+  // Built the first time it is wanted, 88 bytes a cell (352 MiB at 2048 on the GPU, and three.js's
+  // copy of each buffer in the page's memory), and freed with the landscape. The pipes' flows are in it
+  // for the ponds' outflow (open item 44).
   // Returns true once the copy is made; false where its buffers cannot be had (out of memory, or
   // forceSnapshotFailure set by a check): a console warning, once, and the caller reads the water's
   // own buffers as before.
@@ -113,7 +114,7 @@ export class Reading {
     try {
       if (this.forceSnapshotFailure) throw new Error('a failure forced by a check');
       if (first) { this._buildSnapshot(); device.pushErrorScope('out-of-memory'); device.pushErrorScope('validation'); }
-      this.renderer.compute(this.snap.k[this.ecology.side]);
+      this.renderer.compute([...this.snap.k[this.ecology.side], this.snap.flux[this.water.currentFlux === this.water.flux ? 0 : 1]]);
       if (first) {
         const [v, m] = [await device.popErrorScope(), await device.popErrorScope()];
         if (v || m) throw new Error((m || v).message);
@@ -128,7 +129,7 @@ export class Reading {
   _dropSnapshot() { if (this.snap) for (const node of Object.values(this.snap.b)) node.value.dispose?.(); this.snap = null; }
   _buildSnapshot() {
     const t = this.terrain, n = t.cellCount, W = this.water, E = this.ecology;
-    const b = { ground: instancedArray(n, 'float'), depth: instancedArray(n, 'float'), vel: instancedArray(n, 'vec2'), coverA: instancedArray(n, 'vec4'), coverW: instancedArray(n, 'float'), use: instancedArray(n, 'float'), chan: instancedArray(n, 'vec4') };
+    const b = { ground: instancedArray(n, 'float'), depth: instancedArray(n, 'float'), vel: instancedArray(n, 'vec2'), coverA: instancedArray(n, 'vec4'), coverW: instancedArray(n, 'float'), use: instancedArray(n, 'float'), chan: instancedArray(n, 'vec4'), fluxA: instancedArray(n, 'vec4'), fluxD: instancedArray(n, 'vec4') };
     // Three kernels, dispatched together (one submission, no water step between them): one would bind
     // 15 storage buffers, over WebGPU's default of 8 a stage.
     const perCell = (body) => Fn(() => { const i = int(instanceIndex); If(i.lessThan(n), () => body(i)); })().compute(n, [C.WORKGROUP_SIZE]);
@@ -144,10 +145,13 @@ export class Reading {
     });
     const chan = perCell((i) => { b.chan.element(i).assign(W.channel.element(i)); });
     const copy = (side) => [water, plants(side), chan];
-    this.snap = { b, k: [copy(0), copy(1)] };
+    // The pipes' flows from whichever of the water's two flow buffers holds the current ones.
+    const flux = (F) => perCell((i) => { b.fluxA.element(i).assign(F.element(i.mul(2))); b.fluxD.element(i).assign(F.element(i.mul(2).add(1))); });
+    this.snap = { b, k: [copy(0), copy(1)], flux: [flux(W.flux), flux(W.flux2)] };
   }
   // One part of the last snapshot (Float32Array): ground, depth, vel (x and z a cell), coverA,
-  // coverW, use, chan (as the channel's field).
+  // coverW, use, chan (as the channel's field), fluxA and fluxD (the axis and diagonal pipes' flows,
+  // m^3/s, in PIPES' order).
   // null once disposed (a new landscape opened while a call read it).
   async readSnapshot(part) {
     if (this.disposed) return null;

@@ -1,7 +1,7 @@
 // The time to the edge and the stream order for the map (stage 4 part 2), worked out off the page's
 // thread so the frames go on meanwhile. In: { id, N, dx, open, ground, and for the times (times:
-// true) depth, vel, coverA, coverW, use, lc, and chan, the channel field as Channel.readField gives
-// it, or none } (arrays as read back). Out: { id, time (Float32Array, s;
+// true) depth, vel, coverA, coverW, use, lc, chan, the channel field as Channel.readField gives
+// it, or none, and flux, the pipes' flows as model/leaf.js's pond takes them, or none } (arrays as read back). Out: { id, time (Float32Array, s;
 // null without times), order (Uint8Array), ms }. With card: k (and names, the scene's u16 names or
 // null), it answers the stream card for cell k instead (streamCard in model/leaf.js; stage 4 part 3):
 // { id, card (null off the streams), ms }. With profile: [x, z] m (and change, the ground's change
@@ -15,7 +15,7 @@ let last = null;   // { N, ground, filled, area, rec, order }
 const same = (a, b) => { if (a.length !== b.length) return false; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false; return true; };
 
 self.onmessage = (e) => {
-  const { id, N, dx, open, ground, times, card, profile, change, names, depth, velRaw, coverA, coverW, use, lc, chan, chanArea, velKnown } = e.data, ms = {};
+  const { id, N, dx, open, ground, times, card, profile, change, names, depth, velRaw, coverA, coverW, use, lc, chan, chanArea, velKnown, flux } = e.data, ms = {};
   // The velocity as read back, four floats a cell: x and z taken out here, off the page's thread (open item 36).
   let vel = e.data.vel;
   if (velRaw) { vel = new Float32Array(2 * N * N); for (let k = 0; k < N * N; k++) { vel[2 * k] = velRaw[4 * k]; vel[2 * k + 1] = velRaw[4 * k + 1]; } }
@@ -30,7 +30,7 @@ self.onmessage = (e) => {
     } else ms.reused = true;
     const { filled, area, rec, order } = last;
     if (card !== undefined || profile !== undefined) {
-      const g = { N, dx, ground, filled, area, rec, order, depth, vel, open, chan, chanArea, velKnown, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) };
+      const g = { N, dx, ground, filled, area, rec, order, depth, vel, open, chan, chanArea, velKnown, flux, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) };
       if (profile !== undefined) {
         const p = longProfile(g, profile, change); ms.profile = performance.now() - t;
         self.postMessage({ id, profile: p, ms }, ['along', 'x', 'z', 't', 'ground', 'depth', 'change', 'flow'].map((key) => p[key].buffer));
@@ -40,7 +40,7 @@ self.onmessage = (e) => {
       self.postMessage({ id, card: c, ms });
       return;
     }
-    const time = times ? edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, chan, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) }) : null;
+    const time = times ? edgeTimes({ N, dx, ground, filled, area, rec, depth, vel, open, chan, flux, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) }) : null;
     if (times) ms.times = performance.now() - t;
     self.postMessage({ id, time, order: order.slice(), ms }, time ? [time.buffer] : []);
   } catch (err) {

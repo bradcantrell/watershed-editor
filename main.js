@@ -864,12 +864,12 @@ async function start() {
   // The stream card at (x, z) m (stage 4 part 3): null off the streams. One readback, then the worker.
   async function cardAt(x, z) {
     const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
-    const [ground, depth, vel, cov, use, field, qa] = await guarded('card', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), longTerm.readDischarge()]));
+    const [ground, depth, vel, cov, use, field, qa, fi] = await guarded('card', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), longTerm.readDischarge(), water.readFlux()]));
     const velKnown = water.sinceDepthSet >= LEAF_KNOWN_AFTER_S;
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx)));
     const names = state.names && state.names.grid.length === N * N ? state.names.grid : null;
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)) }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow]);
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, flux: { i: fi }, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)) }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow, fi]);
     if (gen !== state.reading.gen || !out.card) return null;
     const c = out.card;
     if (c.flooded) { c.lines = floodedLines(c); return c; }   // off the streams, deep water: no drainage area, so no flow against normal
@@ -920,10 +920,10 @@ async function start() {
   // every cell. One readback, then the worker; drawn in the section panel while its card is open.
   async function profileAt(x, z) {
     const gen = state.reading.gen, N = terrain.size, dx = terrain.cellSize;
-    const [ground, change, depth, vel, cov, use, chan] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField()]));
+    const [ground, change, depth, vel, cov, use, chan, fi] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), water.readFlux()]));
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const velKnown = water.sinceDepthSet >= LEAF_KNOWN_AFTER_S;   // the leaf's walk as dropLeafAt's
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan, velKnown }, [ground, change, depth, vel, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow]);
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan, flux: { i: fi }, velKnown }, [ground, change, depth, vel, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow, fi]);
     if (gen !== state.reading.gen) return null;
     return out.profile;
   }
@@ -986,17 +986,18 @@ async function start() {
     if (gone()) return null;
     const part = (name) => () => rd.readSnapshot(name);
     const reads = !times ? [() => terrain.readGround()]
-      : still ? [part('ground'), part('depth'), part('vel'), async () => ({ a: await rd.readSnapshot('coverA'), w: await rd.readSnapshot('coverW') }), part('use'), async () => { const a = await rd.readSnapshot('chan'); return a && Channel.fieldFrom(a); }]
-      : [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse(), () => channel.readField()];
+      : still ? [part('ground'), part('depth'), part('vel'), async () => ({ a: await rd.readSnapshot('coverA'), w: await rd.readSnapshot('coverW') }), part('use'), async () => { const a = await rd.readSnapshot('chan'); return a && Channel.fieldFrom(a); }, part('fluxA'), part('fluxD')]
+      : [() => terrain.readGround(), () => water.readDepth(), () => water.readVelocityRaw(), () => ecology.readCover(), () => ecology.readLanduse(), () => channel.readField(), () => water.readFlux()];
     const got = [];
     for (const f of reads) { if (gone()) return null; got.push(await guarded('reading', f())); if (gone()) return null; await nextFrame(); }
-    const [ground, depth, v, cov, use, chan] = got;   // chan: the channel inside the cell, which the times follow (model/leaf.js)
+    const [ground, depth, v, cov, use, chan, fa, fd] = got;   // chan: the channel inside the cell, which the times follow (model/leaf.js)
+    const flux = !times ? null : still ? { a: fa, d: fd } : { i: fa };   // the pipes' flows, for the ponds' outflow (open item 44)
     if (gen !== R.gen) return null;   // a new landscape meanwhile
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
-    const inputs = times && keepInputs ? { ground: ground.slice(), depth: depth.slice(), [still ? 'vel' : 'velRaw']: v.slice(), coverA: cov.a.slice(), coverW: cov.w.slice(), use: use.slice(), lc, chan: Object.fromEntries(Object.entries(chan).map(([k, a]) => [k, a.slice()])) } : undefined;
+    const inputs = times && keepInputs ? { ground: ground.slice(), depth: depth.slice(), [still ? 'vel' : 'velRaw']: v.slice(), coverA: cov.a.slice(), coverW: cov.w.slice(), use: use.slice(), lc, chan: Object.fromEntries(Object.entries(chan).map(([k, a]) => [k, a.slice()])), flux: Object.fromEntries(Object.entries(flux).map(([k, a]) => [k, a.slice()])) } : undefined;
     const vel = still ? { vel: v } : { velRaw: v };   // the copy keeps x and z; the water's buffer four floats a cell, which the worker takes apart
-    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, ...vel, coverA: cov.a, coverW: cov.w, use, lc, chan } : { N, dx, open: terrain.openEdges, ground, times },
-      times ? [ground, depth, v, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow] : [ground]);
+    const out = await askWorker(times ? { N, dx, open: terrain.openEdges, ground, times, depth, ...vel, coverA: cov.a, coverW: cov.w, use, lc, chan, flux } : { N, dx, open: terrain.openEdges, ground, times },
+      times ? [ground, depth, v, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow, ...Object.values(flux)] : [ground]);
     if (gen !== R.gen || terrain.size !== N) return null;
     reading.setData(out.time, out.order);
     R.ms = out.ms;
@@ -1387,12 +1388,12 @@ async function start() {
   }
   async function dropLeafAt(x, z) {
     const N = terrain.size, dx = terrain.cellSize;
-    const [ground, depth, vel, cov, use, chan] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField()]));
+    const [ground, depth, vel, cov, use, chan, fi] = await guarded('leaf', Promise.all([terrain.readGround(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), water.readFlux()]));
     const open = terrain.openEdges;
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const sheetN = (k) => sheetNAt(cov.a, cov.w, use, lc, k), paved = (k) => pavedAt(lc, k);
     const filled = filledGround(ground, N, open), { area } = drainageArea(filled, N, dx);
-    const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved, chan, velKnown: water.sinceDepthSet >= LEAF_KNOWN_AFTER_S }, [x, z]);
+    const trip = walkLeaf({ N, dx, ground, filled, area, depth, vel, open, sheetN, paved, chan, flux: { i: fi }, velKnown: water.sinceDepthSet >= LEAF_KNOWN_AFTER_S }, [x, z]);
     const at = (px, pz) => { const i = Math.min(N - 1, Math.max(0, Math.floor(px / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(pz / dx))), k = j * N + i; return ground[k] + Math.max(0, depth[k]); };
     const path = trip.points.map(([px, pz, t]) => ({ x: px, y: at(px, pz), z: pz, t }));
     // The last trip from (about) the same spot: kept as a ghost to compare.
