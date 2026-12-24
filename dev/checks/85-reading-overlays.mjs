@@ -14,7 +14,8 @@
 // 4. The overlay's pass: on Doyles (1024) and Moormans River (2048), the worker's time is reported and
 //    the frames go on meanwhile (no frame waits longer than LONGEST_FRAME_MS for it).
 // 5. No readback each frame: with streams on the map, the page reads back no whole grid;
-//    with the time to the edge shown, it refreshes no more often than every few seconds.
+//    with the time to the edge shown, the page's loop refreshes it, no more often than every
+//    READING_REFRESH_MS (REFRESHES refreshes waited for, however fast the machine).
 // 6. Streams on the map: the network's cells draw at base flow, and more cells once widened on the map.
 // 7. The model's stream orders against NHDPlus HR's (each NHD cell snapped within SNAP_CELLS to the drainage area nearest NHD's) (scenes/<name>/nhd-flowlines.json, from
 //    tools/nhd_flowlines.py) on Doyles River and Moormans River, reported: the order on each NHD line's
@@ -27,6 +28,9 @@ export const name = "reading the watershed: time to the edge, stream order, stre
 const SEEDED_CELLS = 40;       // cells compared on Doyles; chosen
 const LONGEST_FRAME_MS = 250;  // ms; a frame waiting longer than this for the worker fails; chosen (the readback's copy runs on the page)
 const MAX_FIELD_OVER_LEAF = 1e3;   // the field over the leaf's time, where the leaf reached the edge; chosen: far above any real disagreement (0.94-1.16 measured), far below a "no way out" (1e30) against a real time
+const REFRESHES = 3;               // the page's own refreshes waited for; chosen (two gaps)
+const REFRESH_MAX_FRAMES = 3000;   // frames at most to wait for them; chosen (about 50 s at 60 frames/s, ten times the two gaps)
+const REFRESH_MS = 5000;           // ms at least between refreshes with the water running: main.js READING_REFRESH_MS
 const SPREAD_CELLS = 300;          // seeded cells for the spread of field / walk on one snapshot; chosen
 const KNOWN_MAX_CALLS = 200;       // calls of 200 water steps at most while the water starts to move; chosen (LEAF_KNOWN_AFTER_S is a few of them)
 const SNAP_CELLS = 3;          // cells an NHD line's cell may be moved to the model's largest drainage nearby (the plan's snap, part 3); chosen
@@ -74,7 +78,7 @@ export async function run(page) {
   }
 
   // 3-6 in the page.
-  const page1 = await page.evaluate(async ({ seeded, snap, knownMax, spreadCells }) => {
+  const page1 = await page.evaluate(async ({ seeded, snap, knownMax, spreadCells, refreshes, refreshMaxFrames }) => {
     const w = window.watershed, L = await import('/model/leaf.js'), { rng } = await import('/dev/lib/helpers.js');
     const res = {};
     w.resume();   // the harness pauses the page (checks drive frames); the overlays' refresh is the page's own loop
@@ -159,11 +163,21 @@ export async function run(page) {
     w.setStreams(false);
     // The time to the edge shown with the water running: refreshes over 7 s, once the water filled
     // above has run LEAF_KNOWN_AFTER_S (before that the page waits for it, decision 129).
+    // The page's own refreshes, however fast the machine: wait for REFRESHES of them (at most
+    // REFRESH_MAX_FRAMES frames) and time the gaps between their starts (each start is a request to
+    // the worker). The first comes at once (choosing the overlay asks for it).
     await known();
     w.sidebar.choose('overlay', 'edgetime'); w.wakeSim();
-    const n0 = w.readingState.next;
-    await count(7000);
-    res.refreshes = w.readingState.next - n0;
+    {
+      const R = w.readingState, starts = [];
+      let seen = R.next, frames = 0;
+      while (starts.length < refreshes && frames < refreshMaxFrames) {
+        await new Promise((f) => requestAnimationFrame(f)); frames++; w.wakeSim();
+        if (R.next !== seen) { seen = R.next; starts.push(performance.now()); }
+      }
+      const gaps = starts.slice(1).map((t, n) => Math.round(t - starts[n]));
+      res.refreshes = { count: starts.length, gaps, frames, ...(starts.length < refreshes ? { state: { water: Math.round(w.water.time), sinceDepthSet: Math.round(w.water.sinceDepthSet), busy: R.busy, force: R.force, sinceLast: Math.round(performance.now() - R.at), overlay: w.view.overlayName, hasTimes: w.reading.hasTimes, running: w.state.running, next: R.next } } : {}) };
+    }
     rb.getArrayBufferAsync = orig;
     res.reads = { without, withStreams };
 
@@ -218,7 +232,7 @@ export async function run(page) {
       w.setStreams(false); w.setView('orbit'); w.sidebar.choose('overlay', 'water'); w.pause();
       await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
     }
-  }, { seeded: SEEDED_CELLS, snap: SNAP_CELLS, knownMax: KNOWN_MAX_CALLS, spreadCells: SPREAD_CELLS });
+  }, { seeded: SEEDED_CELLS, snap: SNAP_CELLS, knownMax: KNOWN_MAX_CALLS, spreadCells: SPREAD_CELLS, refreshes: REFRESHES, refreshMaxFrames: REFRESH_MAX_FRAMES });
   if (page1.error) throw new Error(page1.error);
   const p = page1;
   if (p.dry.worst > 0.01) throw new Error(`Doyles dry: the time to the edge is ${(100 * p.dry.worst).toFixed(2)} % off the walk's at ${JSON.stringify(p.dry.worstAt)}`);
@@ -228,7 +242,9 @@ export async function run(page) {
   if (p.doyles.disagree.length) throw new Error(`Doyles with the water: the field has a way out where the walk on the same water has none: ${p.doyles.disagree.join('; ')}`);
   if (!(p.doyles.stats.farthest > 0) || p.doyles.maxOrder < 3) throw new Error(`Doyles: no times or orders came back (${JSON.stringify(p.doyles)})`);
   if (p.reads.withStreams > 0 || p.reads.without > 0) throw new Error(`whole-grid readbacks on the map in 2 s: ${p.reads.without} without streams, ${p.reads.withStreams} with (none wanted)`);
-  if (p.refreshes < 1 || p.refreshes > 2) throw new Error(`the time to the edge refreshed ${p.refreshes} times in 7 s with the water running (every 5 s wanted)`);
+  const rf = p.refreshes;
+  if (rf.count < REFRESHES) throw new Error(`the time to the edge refreshed ${rf.count} times in ${rf.frames} frames with the water running (${REFRESHES} wanted): ${JSON.stringify(rf.state)}`);
+  if (rf.gaps.some((g) => g < REFRESH_MS)) throw new Error(`the time to the edge refreshed after ${rf.gaps.join(', ')} ms with the water running (every ${REFRESH_MS} ms at most wanted)`);
   if (!(p.streams.own > 0) || !(p.streams.wide >= p.streams.own) || p.streams.waterMeshShown) throw new Error(`streams on the map: ${JSON.stringify(p.streams)}`);
   if (p.moormans.longestFrameMs > LONGEST_FRAME_MS) throw new Error(`Moormans River: a frame waited ${p.moormans.longestFrameMs} ms while the time to the edge was worked out`);
   const fmt = (r) => `${r.size}: worker ${Object.entries(r.ms).map(([k, v]) => `${k} ${typeof v === 'number' ? Math.round(v) : v}`).join(', ')} ms, ${r.wallMs} ms with the readback; half the map within ${(r.stats.half / 3600).toFixed(1)} h, the farthest ${(r.stats.farthest / 3600).toFixed(1)} h, no way out ${(100 * r.stats.noWayOut).toFixed(2)} %; highest order ${r.maxOrder}`;
@@ -237,7 +253,7 @@ export async function run(page) {
   const sp = p.doyles.spread;
   out.doylesSpread = `${sp.walks} cells on the same water: ${sp.bothOut} out by both, field / walk ${sp.min} / ${sp.p05} / ${sp.median} / ${sp.p95} / ${sp.max} (min, 5 %, median, 95 %, max); no way out by the field but out by the walk ${sp.noWayWalkOut}, the other way ${sp.wayWalkNot}`;
   out.moormans = fmt(p.moormans) + `; longest frame meanwhile ${p.moormans.longestFrameMs} ms`;
-  out.readbacks = `whole-grid readbacks in 2 s on the map: ${p.reads.without} without streams, ${p.reads.withStreams} with; the time to the edge refreshed ${p.refreshes} times in 7 s`;
+  out.readbacks = `whole-grid readbacks in 2 s on the map: ${p.reads.without} without streams, ${p.reads.withStreams} with; the time to the edge refreshed ${rf.count} times, ${rf.gaps.join(', ')} ms apart (${rf.frames} frames)`;
   out.streams = `${p.streams.own} cells carry a stream, ${p.streams.wide} drawn once widened; largest flow ${p.streams.maxQ.toExponential(2)} m3/s`;
   for (const [k, r] of [['nhdDoyles', p.nhdDoyles], ['nhdMoormans', p.nhdMoormans]]) {
     out[k] = `${JSON.stringify(r.summary)}; cells agreeing ${r.cellsAgree}; named ${JSON.stringify(r.named)}; density: NHD ${r.nhdCells} cells, the model ${r.modelCells} at 0.1 km2, NHD's matched at ${r.thresholdMatchingKm2} km2`;

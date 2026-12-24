@@ -966,10 +966,13 @@ async function start() {
     R.chain = run.catch(() => {});
     return run;
   }
-  // keepInputs (checks): also return a copy of the inputs the times were worked out from.
-  async function updateReadingNow({ times = true, keepInputs = false } = {}) {
+  // keepInputs (checks): also return a copy of the inputs the times were worked out from. wanted (the
+  // page's loop): asked when the call starts and between its reads; a call no longer wanted (another
+  // overlay chosen while it waited its turn) stops there and reads no more.
+  async function updateReadingNow({ times = true, keepInputs = false, wanted = null } = {}) {
     const R = state.reading, gen = R.gen, N = terrain.size, dx = terrain.cellSize, rd = reading;   // rd: this landscape's, should a new one open meanwhile
     // The water just put down is at rest: its times are not known yet, as the leaf's (decision 129).
+    if (wanted && !wanted()) return null;
     if (times && water.sinceDepthSet < LEAF_KNOWN_AFTER_S) return { unknown: true };
     R.edits = state.groundEdits; R.open = JSON.stringify(terrain.openEdges); R.groundAt = performance.now();
     // One readback at a time, a frame between them: read back together, their copies on the page's
@@ -979,7 +982,7 @@ async function start() {
     // Without room for the copy (Reading.snapshot warns once), the water's own buffers, as before.
     const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
     const still = times && await rd.snapshot();
-    const gone = () => gen !== R.gen || rd.disposed;   // a new landscape meanwhile
+    const gone = () => gen !== R.gen || rd.disposed || (wanted && !wanted());   // a new landscape meanwhile, or no longer wanted
     if (gone()) return null;
     const part = (name) => () => rd.readSnapshot(name);
     const reads = !times ? [() => terrain.readGround()]
@@ -1941,13 +1944,14 @@ async function start() {
       }
       const R = state.reading;
       if (!R.busy) {
-        const wantTimes = view.overlayName === 'edgetime', wantNetwork = view.overlayName === 'order' || (state.streams && view.mode === 'plan');
+        const wantTimesNow = () => view.overlayName === 'edgetime', wantNetworkNow = () => view.overlayName === 'order' || (state.streams && view.mode === 'plan');
+        const wantTimes = wantTimesNow(), wantNetwork = wantNetworkNow();
         const groundChanged = R.edits !== state.groundEdits || R.open !== JSON.stringify(terrain.openEdges)
           || (awake && (erosionSettings.on || state.groundMode === 'longterm') && now - R.groundAt > READING_GROUND_REFRESH_MS);
         const times = wantTimes && water.sinceDepthSet >= LEAF_KNOWN_AFTER_S && (R.force || ((awake || !reading.hasTimes) && now - R.at > READING_REFRESH_MS));
         if (times || (wantNetwork && (!reading.hasOrder || groundChanged))) {
           R.at = now; R.busy = true; R.force = false;
-          updateReading({ times }).catch(skipTimeout).catch((e) => console.error(`watershed: the time to the edge failed: ${e.message || e}`)).finally(() => { R.busy = false; R.at = performance.now(); });
+          updateReading({ times, wanted: times ? wantTimesNow : wantNetworkNow }).catch(skipTimeout).catch((e) => console.error(`watershed: the time to the edge failed: ${e.message || e}`)).finally(() => { R.busy = false; R.at = performance.now(); });
         }
       }
       drawFurniture();
