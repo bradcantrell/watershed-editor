@@ -2537,3 +2537,29 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   The overview's unlinked pairs are open item 47 (144 of 1,224 when it was written, on an earlier kernel; 147 of 1,227 on the final one). The reading there, that the check's trunk and the routing part on conditioned flats, is not proved.
 - **Checks:** 95 (rewritten: the way down is the routing's, flows set by hand do not turn it, none changes over 3 h of base flow); 123, parts 2 and 3 (the page's own field on a made meander, and a walled one running back up its channel with every way down kept); 124, part 1 (at least 90 % of the main stem's outflow through links; the first limit, 95 % of pairs linked, failed on the overview and was replaced after that, so it is a limit set knowing the result).
 - **Revisit:** `downOf` in `model/channel.js`; checks 95, 123, 124; open item 47.
+
+### 135. The soil's drainage delay t_d from Scanlon et al. 2000: 21 h/m, not 960 (open item 42; Claude (hub), 2026-12-24)
+
+- **Decision:** `SUB_TD_S_PER_M` is 21 hours per metre of deficit, Scanlon et al. 2000's value for South Fork Brokenback Run (Table 2, TD 21.00 h "per unit saturation deficit"). It was 960 h/m, chosen in decision 81 and kept in decision 82 because it shaped White Oak Run's recession. That recession was read at one cell, in snapshots, with channels that carried too little (decision 133), so the evidence for it is gone.
+- **What the source is:** a calibrated value of one model in one Blue Ridge catchment, not a measurement. It is near the low end of Hornberger et al. 1985's 4-300 h/m and just above their median, 16.5. The layer's pattern, C's form and the zone's structure come from the same model (decisions 123, 128).
+- **The unit, and a check that uses no gauge:** 1 / t_d is the fastest the unsaturated store can drain, when it fills the deficit. At 21 h per metre that is 48 mm/h, between the model's own conductivities for the soil matrix (6.8 mm/h) and forest topsoil (63). Per cm or per mm it would be under 0.5 mm/h. 960 h/m is 1 mm/h, slower than either.
+- **Set before any gauge was scored with it.** Only the size of the swing was read from the White Oak Run test.
+- **What moves** (one run each):
+
+  | | 960 h/m | 21 h/m |
+  |---|---|---|
+  | White Oak Run, dry weather: the hourly flow's swing (open item 42) | 4.99 % | 0.11 % |
+  | Doyles River at 512, 14 days without rain: outflow | 0.317 m³/s | 0.322 m³/s |
+  | then: saturated cells, the layer's mean deficit | 2.5 %, 93.9 mm | 2.6 %, 93.8 mm |
+  | 25 mm over 5 h: peak; runoff in 77 h | 2.31 m³/s; 2.2 % of the rain | 2.35 m³/s; 2.3 % |
+  | 90 mm over 3 h: peak | 84 m³/s | 92 m³/s |
+  | **90 mm over 3 h: runoff in the 51 h from its start** | **13 % of the rain** | **26 %** |
+  | 40 mm/h (decision 128's storm): index bands half saturated, driest first | - / 250 / 242 / 233 / 200 min | - / 200 / 192 / 183 / 150 min |
+  | 25 mm over 5 h (decision 128's storm): the wettest band saturated | 13 % | 19 % |
+  | check 41, the test valley: foot, middle, top half closed | 200 min, not in the storm, not in the storm | 142, 158, 183 min |
+  | check 80, the opening: water before the first frame; on the land | 2.3 h; 11,473 m³ | 0.5 h; 10,498 m³ |
+
+  The big storm's extra runoff comes after its peak: the water above field capacity reaches the layer in hours, where it waited in the soil for days, and comes out as return flow. Whether 13 or 26 % is nearer the truth is to be looked at against the gauges' own storms of 60-120 mm, after the groundwater zone's refit is committed. Saturation still spreads in index order over the same 50 minutes, 50 minutes earlier, and no longer cycles.
+- **The plants' margin (check 101)** is 2.46 / 3.55 % at both values, but that check looks at the steady start, before the bucket drains, so it cannot see t_d. The dry-spell row is the evidence so far that the plants' wetness hardly moves. What would see it: the same comparison of cover, zone on and off, after the water has run, from the spun-up state and some days after a storm of 25 mm. To be done once the spun-up states are made again.
+- **Checks:** 41, 49, 68, 79, 80, 89 and 101 pass at 21 h/m, with Doyles River's 512 state made again for the test only. 86 failed there because its 1024 state was not. **All the shipped spun-up states are stale from this commit** (their key holds t_d) and are made again with the new scene format; until then 86 and 89 fail on this branch. The full suite was not run at this commit.
+- **Revisit:** `SUB_TD_S_PER_M`; `k.bucket` in `model/ecology.js`; decisions 81, 82; open item 42.
