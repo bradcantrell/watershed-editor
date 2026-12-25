@@ -1,6 +1,7 @@
 // The relaxed start over frames (decision 127). With the groundwater zone the water under the
 // ground relaxes in sub-steps of under half a minute, too many to run before the page draws. On the
 // user's openings the landscape shows at once and the relaxation runs a slice a frame.
+// The zone is off by default (decision 136), so the check turns it on for itself.
 // The hills at 1024 from the sidebar, as a person opens them (seed 2, grown):
 // 1. a frame of the new landscape is drawn within FIRST_FRAME_MS of the click, with the relaxation
 //    still pending (the scene opened once before, without the zone: its first fetch and shaders,
@@ -20,7 +21,6 @@ export async function run(page) {
     const w = window.watershed, C = w.constants, S0 = w.subsurface, proto = Object.getPrototypeOf(S0);
     const keepRunning = w.state.running, keepCap = w.state.gridCap, keepSeed = w.sidebar.param('seed'), keepGrid = w.sidebar.param('grid'), orig = proto.relaxTick;
     if (keepCap < 1024) return { skip: `this graphics card's grid cap is ${keepCap}` };
-    if (!C.GROUNDWATER_ON) return { error: 'the groundwater zone is off: this check is for its relaxed start' };
     let ended = null, wantedFill = null;
     // At the relaxation's end: the page paused and the fill dropped, so the start can be read as it is.
     proto.relaxTick = function (n) {

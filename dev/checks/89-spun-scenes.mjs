@@ -4,7 +4,8 @@
 //    groundwater zone on (decision 127) the file holds the zone's deficit and the zone opens on it.
 // 2. A stale file is refused: with the scene's key changed (as if a water constant had changed since
 //    it was made), the scene opens from the relaxed steady start instead, and says so in the console.
-//    So is a state made with the zone when the page builds none (a check's setGroundwater(false)).
+//    So is a state made with the zone when the page builds none, or without it when the page builds
+//    one (a check's setGroundwater with the default turned round).
 // 3. Where there is no spun-up state (Moormans at 2048, from the landscape menu as a person would),
 //    the page does not rest while water is still arriving: if it rests within WATCH_WATER_S of
 //    water, the water on the land must not have risen over the receding rule's span before it.
@@ -70,8 +71,8 @@ export async function run(page) {
   if (b.spun) throw new Error(`a stale spun-up state was loaded (${JSON.stringify(b.spun)})`);
   if (!warned.length) throw new Error('a stale spun-up state was refused without a word in the console');
   if (b.storedM3 > 0.1 * a.storedM3) throw new Error(`refused, but ${b.storedM3.toFixed(0)} m3 is on the land at the open (the spun-up state's was ${a.storedM3.toFixed(0)})`);
-  // 2b. Made with the zone, opened by a page that builds none.
-  if (a.zoneOn) {
+  // 2b. Made with the zone and opened by a page that builds none, or the other way round.
+  {
     const zw = [];
     const onZ = (m) => { if (m.type() === 'warning' && /groundwater zone/.test(m.text())) zw.push(m.text()); };
     page.on('console', onZ);
@@ -79,7 +80,7 @@ export async function run(page) {
     try {
       z = await page.evaluate(async () => {
         const w = window.watershed, keep = w.state.gridCap;
-        w.state.gridCap = 512; w.setGroundwater(false);
+        w.state.gridCap = 512; w.setGroundwater(!w.constants.GROUNDWATER_ON);
         try {
           await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
           return { spun: w.spun, zone: !!w.subsurface.below };
@@ -89,10 +90,10 @@ export async function run(page) {
         }
       });
     } finally { page.off('console', onZ); }
-    if (z.zone) throw new Error('setGroundwater(false) still built the zone');
-    if (z.spun) throw new Error(`a state made with the zone was loaded by a page without one (${JSON.stringify(z.spun)})`);
-    if (!zw.length) throw new Error('a state made with the zone was refused without a word in the console');
-    out.noZone = `without the zone, the state made with it was refused: "${zw[0].slice(0, 120)}..."`;
+    if (z.zone === a.zoneOn) throw new Error(`setGroundwater(${!a.zoneOn}) ${z.zone ? 'still built' : 'did not build'} the zone`);
+    if (z.spun) throw new Error(`a state made ${a.zoneOn ? 'with' : 'without'} the zone was loaded by a page ${a.zoneOn ? 'without' : 'with'} one (${JSON.stringify(z.spun)})`);
+    if (!zw.length) throw new Error(`a state made ${a.zoneOn ? 'with' : 'without'} the zone was refused without a word in the console`);
+    out.otherZone = `${a.zoneOn ? 'without' : 'with'} the zone, the state made ${a.zoneOn ? 'with' : 'without'} it was refused: "${zw[0].slice(0, 120)}..."`;
   }
   out.stale = `refused with a changed key, opened from the relaxed start (${b.storedM3.toFixed(0)} m3 on the land); the console said "${warned[0].slice(0, 120)}..."`;
 

@@ -2037,6 +2037,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Who:** Claude (hub) (prose and cite checks, the README section); Claude (build).
 
 ### 123. A groundwater zone under the TOPMODEL layer, from Scanlon et al. 2000's South Fork Brokenback Run (approved; docs/PLAN-GROUNDWATER-ZONE.md)
+- **Status:** Its default is off again since decision 136 (2026-12-25).
 - **Date:** 2026-12-06. **Who:** Brad (approved the recommended path: SFBR's values, nothing fitted); Claude (hub) (where the zone's water comes back up, revisable; the build design); Claude (build).
 - **What.** A second store under our layer, Scanlon, Raffensperger, Hornberger and Clapp 2000's groundwater zone (*Water Resources Research* 36(9), 2575-2586), with their values for South Fork Brokenback Run (SFBR, Table 2), lumped for that catchment and fitted on nothing here. Both gauges (White Oak Run, NF Moormans) stay fair tests.
   - **The zone:** TOPMODEL's exponential store, Qgw = Q0gw exp(-S̄gw / mgw) (eq. 1), with mgw = 0.0401 m. It is a second instance of the layer's code (`model/subsurface.js`), with its own transmissivity at saturation, moving cell to cell on the ground's slope.
@@ -2248,6 +2249,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Revisit:** `BEAVER_PACE_DEFAULT_YR_PER_MIN`, `beaverClock`, `beaversPresent` in `main.js`; check 116.
 
 ### 127. The groundwater zone fitted on White Oak Run, held out on NF Moormans and Rush River (decision 123's option (c); on by default, Brad 2026-12-10)
+- **Status:** **No longer the default (Brad, 2026-12-25, decision 136):** the zone is off until it has a form that can fit. An exponential store cannot follow the gauges' recessions whatever mgw and C are. The fit below stands as the record of what was done.
 - **Date:** 2026-12-09. **Who:** Brad (asked for option (c), 2026-12-08: "fix them"); Claude (hub) (the plan: 2 free parameters at most, a coarse grid with every score kept, the held-out table before the zone goes on; Rush River approved; the rule committed before the grid is scored); Claude (build).
 - **The third basin, held out:** Rush River at Washington, VA (USGS 01662500), on the Blue Ridge's east slope out of Shenandoah National Park. Searched (NWIS, stream sites with daily discharge, 2-60 km², Virginia Blue Ridge): it is the only one with 10 or more years. Deep Run near Grottoes (01628150, 3.1 km²) has 3 (1979-82), Gooney Run (01630700) 7, Moormans near White Hall (02032000, round NF Moormans) 3; the long records further south are Valley and Ridge, Piedmont or plateau farmland.
   - Cut from 3DEP 1/3″ as the Rivanna scenes (`tools/gauge_scene.py`: a 2048 parent in out/gauge-src/, conditioned with the page's code), then `dev/analysis/gauge-basins.mjs` (priority flood, D8, the gauge snapped 94 m, within the 100 m allowed): 37.97 km² against USGS's 37.8, a 1024 cut (12 cells of pad, not 16: the basin is 1,000 cells across).
@@ -2356,6 +2358,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Note (2026-12-24):** the fit was scored on the gauge's cell alone, once an hour, on the kernel before decision 133. On the kernel of now, read over the whole basin's edge as hourly means, the picked values miss rule 1 on White Oak Run (b) and rule 5 on NF Moormans (k); Rush River passes. Not refitted; the table is in decision 133.
 
 ### 128. The layer's drainage to the groundwater zone patterned by the topographic index (stage G3; open item 41; on by default, Brad 2026-12-12)
+- **Status:** **Not in use while the zone is off (Brad, 2026-12-25, decision 136).** `GROUNDWATER_PATTERN` stays 'index' for when the zone is on.
 - **Date:** 2026-12-12. **Who:** Brad (chose the index alone, 2026-12-12, with the miss below recorded as his decision); Claude (hub) (the G3 brief, the targets, the index and one-column candidates, the source split); Claude (build).
 - **Why:** with the zone (decision 127) the layer starts as perched water, mp - R / C, wherever the zone has room: the same everywhere. In a storm most slopes then saturate together (open item 41: on Doyles River at 512, bands 2-5 of topographic index half saturated within 17 min, against 75 min without the zone).
 - **The candidates, measured** (`dev/analysis/g3-patterns.mjs`, Doyles River at 512 from the relaxed start, 40 mm/h for 600 min, five equal bands of topographic index):
@@ -2653,11 +2656,33 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - Rupp and Selker 2006 (Water Resour. Res. 42; abstract): a sloping aquifer whose conductivity grows as a power of height has b between 1 and 2 late in the recession. Bogaart et al. 2013 (Water Resour. Res. 49; abstract) dispute it for uniform conductivity.
   - Tashie, Scaife and Band 2019 (Hydrol. Process. 33, 2561-2575; its section on b read in the full text): at Coweeta, the pooled days give b between 1 and 1.5, for the stream and for a model with conductivity falling exponentially with depth, while single recessions are far steeper. So a pooled b is partly the mix of recessions, not one store's shape. Our score is pooled for gauge and model alike.
   - No published power-law zone, or its n, was found for the Blue Ridge. A value would have to be fitted.
-- **Open, for Brad:** whether the zone stays on meanwhile; the water balance first, since it moves every score and is not the zone's doing; then the zone's form, if one is still wanted.
+- **Open, for Brad:** whether the zone stays on meanwhile (answered below); the water balance first, since it moves every score and is not the zone's doing; then the zone's form, if one is still wanted.
 - **The zone on against off on three winters: how it will be read, written before 1992 and 1986 are run** (Claude (hub) asked for it: one winter should not settle a default). White Oak Run's 1992, 1991 and 1986 pooled; today's 6 mm / 0.015 per hour against no zone; nothing fitted; `tools/gauge_fit.py onoff`.
   1. For each of k, b, m and the dry level: the difference from the gauge, on and off, beside that gauge's tolerance (rule 2), and which is nearer. If the two misses differ by less than twice the model's noise, neither is.
   2. *Off fits better* if off is within the tolerance on both b and the dry level and on is not. *On fits better* if it is the other way round. If both are, or neither is, the three winters do not settle it, and the table goes to Brad without a recommendation from this test. k and m are reported and do not decide.
   3. The winter's total flow stands beside each against the gauge's. **If the model's is more than 10 % off, the match is not clean:** multiplying every flow by one factor leaves b (and k) as they are and moves the dry level, so then only b's part of the result is relied on, and that is said. (10 % is chosen. In 1991 both were about a third over, so this is expected to apply.)
   4. Each winter alone is printed for its scatter, not to decide.
-- **Nothing becomes the default from this decision.** Claude (hub) sees the whole table first.
+- **Result of the three winters (2026-12-25): off fits better.** The reading was committed (813094c) before 1992 and 1986 were run. In brackets the difference from the gauge; tolerances pooled k 0.023, b 0.200, m 1.13 mm, dry level 0.244 mm/day.
+
+  | White Oak Run | k | b | m (mm) | dry level (mm/day) | flow (mm) | recessions / pairs | outside the tolerance |
+  |---|---|---|---|---|---|---|---|
+  | **1992, 1991, 1986 pooled:** gauge | 0.857 | 1.33 | 5.28 | 0.630 | 1095 | 27 / 154 | |
+  | zone on | 0.888 (+0.031) | 1.87 (+0.54) | 8.90 (+3.62) | 0.929 (+0.299) | 1442 (+32 %) | 32 / 205 | k, b, m, dry level |
+  | zone off | 0.836 (-0.022) | 1.50 (+0.18) | 4.47 (-0.81) | 0.654 (+0.024) | 1441 (+32 %) | 33 / 207 | none |
+  | 1992 alone: gauge | 0.847 | 1.19 | 5.76 | 0.702 | 328 | 10 / 42 | |
+  | zone on | 0.886 (+0.039) | 1.66 (+0.47) | 9.13 (+3.37) | 1.024 (+0.321) | 464 (+42 %) | 14 / 63 | b |
+  | zone off | 0.833 (-0.014) | 1.46 (+0.27) | 4.54 (-1.22) | 0.732 (+0.029) | 468 (+43 %) | 14 / 71 | b, by 0.002 |
+  | 1991 alone: gauge | 0.851 | 1.40 | 5.52 | 0.678 | 327 | 9 / 50 | |
+  | zone on | 0.882 (+0.031) | 1.91 (+0.52) | 7.74 (+2.21) | 0.933 (+0.254) | 434 (+33 %) | 8 / 61 | b |
+  | zone off | 0.821 (-0.030) | 1.43 (+0.03) | 3.86 (-1.67) | 0.651 (-0.028) | 431 (+32 %) | 8 / 63 | none |
+  | 1986 alone: gauge | 0.866 | 1.49 | 4.15 | 0.606 | 441 | 8 / 62 | |
+  | zone on | 0.900 (+0.033) | 1.99 (+0.50) | 9.24 (+5.09) | 0.848 (+0.243) | 545 (+24 %) | 10 / 81 | b, m, dry level |
+  | zone off | 0.851 (-0.016) | 1.60 (+0.11) | 4.78 (+0.62) | 0.577 (-0.028) | 542 (+23 %) | 11 / 73 | none |
+
+  - Pooled, off is nearer on all four measures. In each winter alone it is nearer on all four too, except k in 1991, where the two do not differ.
+  - **The match is not clean:** both runs carry 32 % more flow than the gauge, so by point 3 only b's part is relied on. On b, off passes (0.175 against 0.200 allowed) and on fails (0.538). The dry level's agreement with the zone off may be luck: with a third less flow it would sit well under the gauge.
+  - Off passes on b, and not by much: it is high in all three winters. This is one basin, and the one the layer was fitted on. NF Moormans and Rush River, where the zone had helped the dry level (decision 127), have not been run with real rain.
+- **Brad's two decisions (2026-12-25, through Claude (hub)):**
+  1. The stream fixes (decisions 133-135, and the beds) ship without waiting for the groundwater.
+  2. The zone goes off by default until it has a form that can fit, if the three winters agree. They do, by the reading above, so **`GROUNDWATER_ON` is false.** The code, its constants and its checks stay.
 - **Revisit:** `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`; `tools/gauge_rain.py`, `tools/gauge_score.py`, `tools/gauge_fit.py`; decisions 123, 127, 133, 135.

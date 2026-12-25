@@ -362,7 +362,7 @@ export const SUB_COURANT = 0.5;                    // Courant number of the sub-
 // Table 2, lumped for that catchment; mgw and C then fitted on White Oak Run (decision 127). Our
 // layer above stands for their storm-flow zone. In the spun-up states' key (SPUN_KEY_PREFIXES,
 // main.js), and the spun-up states keep the zone's deficit.
-export const GROUNDWATER_ON = true;                  // on by default (Brad, 2026-12-10, decision 127): fitted on White Oak Run, it brings the dry spells nearer all three gauges; rule 5 missed on NF Moormans' k by 0.002, and the recessions are a little slow
+export const GROUNDWATER_ON = false;                 // off by default until it has a form that can fit (Brad, 2026-12-25, decision 136): an exponential store bends the recession too much (b 2, the gauges 1.2-1.5), and over White Oak Run's three winters of real rain the model without it is nearer the gauge. It was on from 2026-12-10 (decision 127)
 export const GROUNDWATER_M_M = 0.006;                // m, the zone's TOPMODEL m, mgw: fitted on White Oak Run (decision 127; grid 6-40 mm, the rule's pick); SFBR's was 0.0401 (Scanlon et al. 2000, Table 2); Qgw = Q0gw exp(-S / mgw) (eq. 1)
 export const GROUNDWATER_Q0_M_PER_H = 0.0056;        // m/h, Q0gw: the zone's outflow per unit area at zero mean deficit (Table 2)
 export const GROUNDWATER_C_PER_H = 0.015;            // 1/h, C: fitted on White Oak Run (decision 127; grid 0.005-0.12, the rule's pick); SFBR's 0.06. The storm-flow zone's drainage to the groundwater zone, Qv = sum min[C (Smaxsf - Ssf,i), Sgw,i] A_i (eq. 5; "C [T^-1] is a simple transfer coefficient"); here per cell, min[C (mp - d), d_gw], with mp (SUB_POWER_MAX_DEFICIT_M, 0.1 m) for their Smaxsf (0.08 m)
