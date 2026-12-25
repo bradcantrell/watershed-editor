@@ -8,14 +8,14 @@
 // since the landscape was made), the long profile from there (longProfile; stage 4 part 5):
 // { id, profile, ms }.
 // The filled ground and its routing are kept, and used again while the ground does not change.
-import { filledGround, drainageArea, edgeTimes, strahler, sheetNAt, pavedAt, streamCard, longProfile } from './leaf.js';
+import { streamsWithLines, filledGround, drainageArea, edgeTimes, strahler, sheetNAt, pavedAt, streamCard, longProfile } from './leaf.js';
 
 let last = null;   // { N, ground, filled, area, rec, order }
 
 const same = (a, b) => { if (a.length !== b.length) return false; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false; return true; };
 
 self.onmessage = (e) => {
-  const { id, N, dx, open, ground, times, card, profile, change, names, depth, velRaw, coverA, coverW, use, lc, chan, chanArea, velKnown, flux } = e.data, ms = {};
+  const { id, N, dx, open, ground, times, card, profile, change, names, depth, velRaw, coverA, coverW, use, lc, chan, chanArea, velKnown, flux, lines } = e.data, ms = {};
   // The velocity as read back, four floats a cell: x and z taken out here, off the page's thread (open item 36).
   let vel = e.data.vel;
   if (velRaw) { vel = new Float32Array(2 * N * N); for (let k = 0; k < N * N; k++) { vel[2 * k] = velRaw[4 * k]; vel[2 * k + 1] = velRaw[4 * k + 1]; } }
@@ -30,7 +30,9 @@ self.onmessage = (e) => {
     } else ms.reused = true;
     const { filled, area, rec, order } = last;
     if (card !== undefined || profile !== undefined) {
-      const g = { N, dx, ground, filled, area, rec, order, depth, vel, open, chan, chanArea, velKnown, flux, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) };
+      // The streams with the scene's lines (open item 58), kept while the lines and the ground do not change.
+      if (lines && !(last.streams && same(last.streams.lines.area, lines.area) && same(last.streams.lines.way, lines.way))) last.streams = { ...streamsWithLines(rec, lines, N, dx), lines };
+      const g = { N, dx, ground, filled, area, rec, order, streams: lines ? last.streams : null, depth, vel, open, chan, chanArea, velKnown, flux, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) };
       if (profile !== undefined) {
         const p = longProfile(g, profile, change); ms.profile = performance.now() - t;
         self.postMessage({ id, profile: p, ms }, ['along', 'x', 'z', 't', 'ground', 'depth', 'change', 'flow'].map((key) => p[key].buffer));

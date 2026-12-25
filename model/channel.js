@@ -34,6 +34,7 @@
 
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec4, max, min, select, exp, pow, floor, fract, clamp, smoothstep } from 'three/tsl';
 import * as C from './constants.js';
+import { offMapArea } from './leaf.js';
 import { PIPES, pipeInside } from './pipes.js';
 
 const FT_M = 0.3048, FT3_M3 = 0.3048 ** 3, MI2_M2 = 1609.344 ** 2;
@@ -198,6 +199,9 @@ export class Channel {
     if (over && (over.depth.length !== n || over.way.length !== n || over.area.length !== n)) throw new Error(`Channel.setBedOver: ${over.depth.length} depths and ${over.way.length} ways for ${n} cells`);
     for (let k = 0; k < n; k++) { a[4 * k] = over ? over.depth[k] : -1; a[4 * k + 1] = over ? over.way[k] : -1; a[4 * k + 2] = over ? over.area[k] : -1; a[4 * k + 3] = 0; }
     this.bedOver.value.needsUpdate = true;
+    // The lines for the stream card (model/leaf.js streamsWithLines, offMapArea), on the CPU; null without any.
+    this.lines = over ? { area: Float32Array.from(over.area), way: Int8Array.from(over.way) } : null;
+    if (this.lines) this.lines.offMap = offMapArea(this.lines, this.terrain.size);
   }
   // A new landscape: the field from the steady start's base flow (the long-term routing must be current).
   seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams, this.k.soak] : [this.k.seed, this.k.soak]); this.time = 0; }

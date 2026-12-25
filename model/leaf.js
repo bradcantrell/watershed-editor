@@ -155,6 +155,59 @@ export function drainageArea(filled, N, dx) {
   return { area, rec };
 }
 
+// The streams where a scene gives its rivers' lines (decision 137): their cells' own drainage area
+// and way down, and off them what drains to a cell without crossing a line. The averaged ground's
+// network runs beside a river's line, with the river's drainage on a cell that carries nothing and a
+// gully's on one beside the river (open item 58). lines: { area (m^2, over 0 on a line's cells), way
+// (the pipe's index down the line, -1 none), offMap (offMapArea) }. A line cell's area is the line's
+// own, but where the map drains under LINE_FED_SHARE of it there and it does not come from beyond
+// the edge: a cell a larger river only clips, or a side channel, which NHD gives the whole river's
+// area. There it is what the map drains to it: the slopes and side streams down to the lines, summed
+// down the lines' ways. Returns { area, next, beyond, aside } a cell, next -1 at an end, beyond 1
+// where over LINE_BEYOND_SHARE of the river's area comes in over the map's edge, aside 1 on those cells
+// clipped or beside a river (their water may be the river's, so it is not set against normal).
+export const LINE_FED_SHARE = 0.5;      // of a line's drainage area; chosen (the least the card calls "about normal": a river the map feeds less than wholly keeps its own area)
+export const LINE_BEYOND_SHARE = 0.1;   // of a line's drainage area; chosen
+export function streamsWithLines(rec, lines, N, dx) {
+  const n = N * N, area = new Float32Array(n).fill(dx * dx), next = Int32Array.from(rec), inflow = new Int32Array(n), queue = new Int32Array(n);
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0) {
+    const p = PIPES[lines.way[k]], i = k % N + (p?.ox ?? 0), j = Math.floor(k / N) + (p?.oy ?? 0);
+    next[k] = p && i >= 0 && j >= 0 && i < N && j < N ? j * N + i : -1;
+  } else if (rec[k] >= 0) inflow[rec[k]]++;
+  let head = 0, tail = 0;
+  for (let k = 0; k < n; k++) if (!inflow[k]) queue[tail++] = k;
+  while (head < tail) { const k = queue[head++]; if (lines.area[k] > 0 || rec[k] < 0) continue; area[rec[k]] += area[k]; if (--inflow[rec[k]] === 0) queue[tail++] = rec[k]; }
+  // Down the lines: area holds what drains to each line cell from beside it.
+  const into = new Uint8Array(n), beyond = new Uint8Array(n), aside = new Uint8Array(n), stack = [], onLine = (k) => k >= 0 && lines.area[k] > 0;
+  for (let k = 0; k < n; k++) if (onLine(k) && onLine(next[k])) into[next[k]]++;
+  for (let k = 0; k < n; k++) if (onLine(k) && !into[k]) stack.push(k);
+  while (stack.length) { const k = stack.pop(), m = next[k]; if (!onLine(m)) continue; area[m] += area[k]; if (!--into[m]) stack.push(m); }
+  for (let k = 0; k < n; k++) if (onLine(k)) {
+    beyond[k] = lines.offMap[k] > LINE_BEYOND_SHARE * lines.area[k] ? 1 : 0;
+    if (beyond[k] || area[k] >= LINE_FED_SHARE * lines.area[k]) area[k] = lines.area[k]; else aside[k] = 1;
+  }
+  return { area, next, beyond, aside };
+}
+// The part of each line cell's drainage area (m^2) whose streams come in over the map's edge: a line
+// that starts at the edge (LINE_EDGE_CELLS) with nothing on the map running into it brings its whole
+// area from beyond, and it is summed down the lines. The map gives such a river no water, so its flow
+// is not set against normal where this is over a tenth (streamsWithLines). A river that leaves the map and
+// comes back counts too: its water left with it.
+const LINE_EDGE_CELLS = 1;   // cells from the outermost in which a line that starts has come in over the edge; chosen
+export function offMapArea(lines, N) {
+  const n = N * N, off = new Float32Array(n), into = new Uint8Array(n), stack = [];
+  const next = (k) => { const p = PIPES[lines.way[k]]; if (!p) return -1; const i = k % N + p.ox, j = Math.floor(k / N) + p.oy; return i >= 0 && j >= 0 && i < N && j < N && lines.area[j * N + i] > 0 ? j * N + i : -1; };
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0) { const m = next(k); if (m >= 0) into[m]++; }
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0 && !into[k]) {
+    const i = k % N, j = (k - i) / N;
+    if (Math.min(i, j, N - 1 - i, N - 1 - j) <= LINE_EDGE_CELLS) off[k] = lines.area[k];
+    stack.push(k);
+  }
+  while (stack.length) { const k = stack.pop(), m = next(k); if (m < 0) continue; off[m] += off[k]; if (!--into[m]) stack.push(m); }
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0) off[k] = Math.min(off[k], lines.area[k]);
+  return off;
+}
+
 // The walk. g: { N, dx, ground (m), filled (filledGround), area (drainageArea's), depth (m), vel (Float32Array of x, z speed
 // pairs, m/s), open: { north, south, west, east }, sheetN(k) -> Manning's n at cell k, paved(k) -> bool }.
 // start: [x, z] in metres. Returns { points: [[x, z, t]], seconds, metres, end, parts }, end one of
@@ -622,6 +675,11 @@ export const CARD_FLOODED_M = 0.05;   // m; water standing deeper than this off 
 //    speed, trip }, flooded ground, not a stream (no drainage area, so no flow against normal);
 // 4. else null.
 // So a stream's card never has a drainage area under LEAF_CHANNEL_M2.
+// Where the scene gives its rivers' lines (g.streams, streamsWithLines; open item 58), before all of
+// that: the nearest running stream, a channel cell on a line with the line's own area or one off the
+// lines with what drains to it since the last line, so a gully's own stream is still read where it is
+// nearer than the river; as near as each other, the line, then the larger. None running: the nearest
+// of the same, dry. A line's card has no order (0) and no name, nor has a stream below one the network's order: both come from the averaged ground's network.
 export function streamCard(g, k0, names = null) {
   const { N, dx } = g, i0 = k0 % N, j0 = (k0 - i0) / N;
   const nearest = (ok, size) => {
@@ -634,8 +692,15 @@ export function streamCard(g, k0, names = null) {
     }
     return k;
   };
-  let k = nearest((m) => g.area[m] >= LEAF_CHANNEL_M2, (m) => g.area[m]), area = k >= 0 ? g.area[k] : 0;
-  if (k < 0 && g.chan && g.chanArea) {
+  const S = g.streams, onLine = (m) => !!S && S.lines.area[m] > 0;
+  let k, area;
+  if (S) {
+    const size = (m) => (onLine(m) ? 1e15 : 0) + S.area[m], stream = (m) => S.area[m] >= LEAF_CHANNEL_M2;
+    k = nearest((m) => stream(m) && g.chan?.on[m] > 0, size);
+    if (k < 0) k = nearest(stream, size);
+    area = k >= 0 ? S.area[k] : 0;
+  } else { k = nearest((m) => g.area[m] >= LEAF_CHANNEL_M2, (m) => g.area[m]); area = k >= 0 ? g.area[k] : 0; }
+  if (k < 0 && !S && g.chan && g.chanArea) {
     k = nearest((m) => g.chan.on[m] > 0 && g.chanArea[m] >= LEAF_CHANNEL_M2, (m) => g.chanArea[m]);
     if (k >= 0) area = g.chanArea[k];
   }
@@ -646,11 +711,12 @@ export function streamCard(g, k0, names = null) {
     return { flooded: true, cell: k0, depth, speed: Math.hypot(g.vel[2 * k0], g.vel[2 * k0 + 1]), trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
   }
   // The name, or the first one downstream.
-  let nameId = names ? names[k] : 0, tributary = false;
-  if (names && !nameId) { for (let m = g.rec[k], s = 0; m >= 0 && s < N * N; m = g.rec[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
-  const { discharge, speed } = flowAcross(g, k, CARD_SNAP_CELLS);
+  const line = onLine(k);
+  let nameId = names && !line ? names[k] : 0, tributary = false;
+  if (names && !nameId && !line) { const to = S?.next ?? g.rec; for (let m = to[k], s = 0; m >= 0 && s < N * N && !onLine(m); m = to[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
+  const { discharge, speed, cell: flowCell } = flowAcross(g, k, CARD_SNAP_CELLS);
   const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
-  return { cell: k, area, order: g.order ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+  return { cell: k, flowCell, area, line, fromBeyond: line && S.beyond[k] > 0, aside: line && S.aside[k] > 0, order: g.order && !line && !(S && S.area[k] < 0.99 * g.area[k]) ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
 }
 
 // The flow across the stream at cell k: across the line through the moving water carrying the most
@@ -660,28 +726,64 @@ export function streamCard(g, k0, names = null) {
 // (g.flux) the discharge is what they carry from cells on one side of the line to cells on the other,
 // so it is exact for a stream one cell wide at any angle; from the cells' velocities alone (depth x
 // the speed along the flow x the cell width) such a stream running diagonally reads sqrt(2) too much.
+// Only the stream at k is counted (open items 54, 58): its own cells up and down from k, where the
+// drainage stays within CARD_SAME_STREAM of k's, and water that is no stream of its own (a wide
+// river's other cells, a flood beside it). At a mouth a tributary's card so leaves the river out.
+export const CARD_SAME_STREAM = 1.25;   // times the drainage area at k, more or less, a cell of the same stream may have; chosen (a tributary under a fifth of the river may join)
+const otherStreams = (g, k, reach) => {
+  const { N } = g, A = g.streams?.area ?? g.area, to = g.streams?.next ?? g.rec, a0 = A?.[k];
+  if (!A || !to || !(a0 >= LEAF_CHANNEL_M2)) return { other: () => false, own: null, above: -1 };
+  const same = (m) => A[m] <= a0 * CARD_SAME_STREAM && A[m] >= a0 / CARD_SAME_STREAM, own = new Set([k]);
+  for (let m = to[k], s = 0; m >= 0 && s < reach && same(m) && !own.has(m); m = to[m], s++) own.add(m);
+  let above = -1;   // the stream's cell that runs into k
+  for (let c = k, s = 0; s < reach; s++) {
+    const i = c % N, j = (c - i) / N; let up = -1;
+    for (const p of PIPES) { const x = i + p.ox, y = j + p.oy, m = y * N + x; if (x >= 0 && y >= 0 && x < N && y < N && to[m] === c && (up < 0 || A[m] > A[up])) up = m; }
+    if (up < 0 || !same(up) || own.has(up)) break;
+    own.add(up); if (!s) above = up; c = up;
+  }
+  // Without the lines a cell of about the same drainage is taken for the same stream's, wide as it is.
+  return { other: (m) => A[m] >= LEAF_CHANNEL_M2 && !own.has(m) && (g.streams ? true : !same(m)), own, above };
+};
 export function flowAcross(g, k, snap = CARD_SNAP_CELLS) {
-  const { N, dx } = g, ki = k % N, kj = Math.floor(k / N), F = g.flux;
+  const { N, dx } = g, ki = k % N, kj = Math.floor(k / N), F = g.flux, { other, own, above } = otherStreams(g, k, snap + CARD_ACROSS_CELLS);
   const fq = !F ? null : F.i ? (m, pk) => F.i[8 * m + pk] : (m, pk) => (pk < 4 ? F.a[4 * m + pk] : F.d[4 * m + pk - 4]);
   const carried = (m) => { if (!fq) return g.depth[m] * Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]); let q = 0; for (let pk = 0; pk < 8; pk++) q += fq(m, pk); return q; };
-  let w = -1, most = 0;
-  for (let dj = -snap; dj <= snap; dj++) for (let di = -snap; di <= snap; di++) {
+  // Wet, and moving: a channel cell with water going through its pipes is, though over the whole cell it is a film.
+  const throughCell = (m) => { let q = 0; PIPES.forEach((p, pk) => { const i = m % N - p.ox, j = Math.floor(m / N) - p.oy; if (i >= 0 && j >= 0 && i < N && j < N) q += fq(j * N + i, pk); }); return Math.max(q, carried(m)); };   // the larger of what comes in and goes out
+  const running = (m) => !!fq && !!g.chan && g.chan.on[m] > 0 && throughCell(m) > 0, wet = (m) => g.depth[m] > LEAF_WET_M || running(m);
+  // The stream at k itself where it runs: with the scene's lines its speed and its way are read there
+  // too, without them at the strongest water near, if there is any that is not another stream's.
+  // Without them the water may pass k a cell aside (the network is the ground's, not the water's), so
+  // what runs through the stream's cell just above counts too: it has nowhere else to go.
+  const here = running(k), hereQ = !here ? 0 : !g.streams && above >= 0 && running(above) ? Math.max(throughCell(k), throughCell(above)) : throughCell(k);
+  let w = here && g.streams ? k : -1, most = w >= 0 ? hereQ : 0;
+  for (const only of g.streams && own ? [true, false] : [false]) if (w < 0) for (let dj = -snap; dj <= snap; dj++) for (let di = -snap; di <= snap; di++) {
     const i = ki + di, j = kj + dj;
     if (i < 0 || j < 0 || i >= N || j >= N) continue;
     const m = j * N + i;
-    if (!(g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6)) continue;
+    if (other(m) || (only && !own.has(m)) || !(running(m) || (g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6))) continue;
     const c = carried(m);
     if (c > most) { w = m; most = c; }
   }
-  if (w < 0) return { discharge: 0, speed: 0 };
-  const vx = g.vel[2 * w], vz = g.vel[2 * w + 1], speed = Math.hypot(vx, vz);
-  const tx = vx / speed, tz = vz / speed, nx = -tz, nz = tx, wi = w % N, wj = Math.floor(w / N);
+  if (w < 0 && here) { w = k; most = hereQ; }
+  if (w < 0) return { discharge: 0, speed: 0, cell: -1 };
+  let vx = g.vel[2 * w], vz = g.vel[2 * w + 1], speed = Math.hypot(vx, vz);
+  if (!(speed > 1e-6)) {   // a film over the cell has no velocity of its own: the way its pipes run, in and out, and the channel's speed, flow over cross-section
+    vx = 0; vz = 0;
+    PIPES.forEach((p, pk) => { const l = Math.hypot(p.ox, p.oy), i = (w % N) - p.ox, j = Math.floor(w / N) - p.oy, q = fq(w, pk) + (i >= 0 && j >= 0 && i < N && j < N ? fq(j * N + i, pk) : 0); vx += q * p.ox / l; vz += q * p.oy / l; });
+    const l = Math.hypot(vx, vz), A = (g.chan.width?.[w] ?? 0) * standingDepth(g, w);
+    speed = A > 0 ? most / A : 0;
+    if (!(l > 0)) return { discharge: 0, speed, cell: w };
+    vx /= l; vz /= l;
+  } else { vx /= speed; vz /= speed; }
+  const tx = vx, tz = vz, nx = -tz, nz = tx, wi = w % N, wj = Math.floor(w / N);
   let discharge = 0; const reach = { 1: 0, [-1]: 0 };   // cells wet each side
   for (const side of [1, -1]) for (let s = side === 1 ? 0 : 1; s <= CARD_ACROSS_CELLS; s++) {
     const i = Math.floor(wi + 0.5 + side * s * nx), j = Math.floor(wj + 0.5 + side * s * nz);
     if (i < 0 || j < 0 || i >= N || j >= N) break;
     const m = j * N + i, d = g.depth[m];
-    if (!(d > LEAF_WET_M)) break;
+    if (!wet(m) || other(m)) break;
     reach[side] = s;
     if (!fq) discharge += d * (g.vel[2 * m] * tx + g.vel[2 * m + 1] * tz) * dx;
   }
@@ -691,16 +793,20 @@ export function flowAcross(g, k, snap = CARD_SNAP_CELLS) {
     const slack = Math.SQRT1_2 + 1e-6, R = Math.ceil(Math.max(reach[1], reach[-1])) + 2;
     const at = (i, j) => ({ t: (i - wi) * tx + (j - wj) * tz, s: (i - wi) * nx + (j - wj) * nz }), eps = -1e-6;
     for (let j = Math.max(0, wj - R); j <= Math.min(N - 1, wj + R); j++) for (let i = Math.max(0, wi - R); i <= Math.min(N - 1, wi + R); i++) {
-      const a = at(i, j);
+      const a = at(i, j), aside = other(j * N + i);   // another stream's water counts only where it runs into this one's own cells
       for (let pk = 0; pk < 8; pk++) {
         const q = fq(j * N + i, pk); if (!(q > 0)) continue;
         const b = at(i + PIPES[pk].ox, j + PIPES[pk].oy), mid = (a.s + b.s) / 2;
+        if (aside || g.streams) { const to = (j + PIPES[pk].oy) * N + i + PIPES[pk].ox; if (aside ? !own.has(to) : other(to)) continue; }
         if ((a.t < eps) === (b.t < eps) || mid > reach[1] + slack || mid < -reach[-1] - slack) continue;
         discharge += a.t < eps ? q : -q;
       }
     }
   }
-  return { discharge: Math.max(0, discharge), speed };
+  // Within its banks all the stream's water is in its own cell. Over them, what crosses the line, or
+  // the cell's own where that is more (a stream that turns within the line's reach crosses it twice).
+  if (here) discharge = standingDepth(g, k) <= (g.chan.bedDepth?.[k] ?? 0) ? hereQ : Math.max(discharge, hereQ);
+  return { discharge: Math.max(0, discharge), speed, cell: w };
 }
 
 // The long profile (stage 4 part 5): the leaf's walk from `start` ([x, z] m) down to where it ends,
@@ -727,7 +833,7 @@ export function longProfile(g, start, change = null) {
     const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx))), k = j * N + i;
     out.along[s] = d; out.x[s] = x; out.z[s] = z; out.t[s] = a[2] + (b[2] - a[2]) * f;
     out.ground[s] = g.ground[k]; out.depth[s] = g.depth[k]; out.change[s] = change ? change[k] : 0;
-    out.flow[s] = flowAcross(g, k, g.area[k] >= LEAF_CHANNEL_M2 ? CARD_SNAP_CELLS : 0).discharge;
+    out.flow[s] = flowAcross(g, k, (g.streams?.area ?? g.area)[k] >= LEAF_CHANNEL_M2 ? CARD_SNAP_CELLS : 0).discharge;
   }
   out.t[n - 1] = w.seconds;
   return out;

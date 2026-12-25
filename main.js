@@ -118,6 +118,7 @@ const LEAF_UNKNOWN = 'the water is only starting to move, so drop the leaf again
 const LEAF_BEFORE = (t) => `, against ${t} last time from here`;
 // The words on the map looks (decision 125, a study): the live callouts, the time-to-the-edge lines
 // and the furniture. Prose-linted by Claude (hub) before the study's stills.
+const LOOK_FLOW_ALONE = (q) => `${q} m³/s`;   // a river with much of its basin off the map (streamsWithLines in model/leaf.js)
 const LOOK_FLOW = (q, against) => `${q} m³/s, ${against}`;            // the main stem's flow, live
 const LOOK_FLOW_DRY = 'dry now';
 const LOOK_LEAF = (t, d) => `the leaf, ${t} and ${d} so far`;          // the leaf's time and distance so far, live
@@ -166,8 +167,11 @@ const CARD_LOW_BANDS = [[0.05, 'less than a twentieth of normal'], [0.15, 'about
 const CARD_NAME = (n) => n;
 const CARD_TRIBUTARY = (n) => `unnamed tributary of ${n}`;
 const CARD_UNNAMED = 'unnamed stream';
+const CARD_ON_LINE = 'stream';   // on a river's surveyed line, whose name the card does not know yet (open item 58)
 const CARD_AREA = (a) => `drains ${a} km&sup2;`;
 const CARD_FLOW = (q, against) => `carrying ${q} m&sup3;/s, ${against}`;
+const CARD_FLOW_ALONE = (q) => `carrying ${q} m&sup3;/s`;   // a river with much of its basin off the map, or a side channel: not set against normal
+const CARD_OFF_MAP = 'part of its basin is off this map, so it carries less here than the real stream';
 const CARD_DRY = 'dry now';
 const CARD_SPEED = (v) => `flowing ${v} m/s where it is strongest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
@@ -477,7 +481,7 @@ async function start() {
     const ratio = c.discharge / c.normal, n = Math.round(ratio);
     const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low(ratio) : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
     const ground = await terrain.readGround();
-    state.flowCallout = { at: [x, ground[best], z], text: c.discharge < CARD_DRY_M3_PER_S ? LOOK_FLOW_DRY : LOOK_FLOW(fix(c.discharge), against), discharge: c.discharge, ratio };
+    state.flowCallout = { at: [x, ground[best], z], text: c.discharge < CARD_DRY_M3_PER_S ? LOOK_FLOW_DRY : c.fromBeyond || c.aside ? LOOK_FLOW_ALONE(fix(c.discharge)) : LOOK_FLOW(fix(c.discharge), against), discharge: c.discharge, ratio };
     return c;
   }
   // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
@@ -933,7 +937,7 @@ async function start() {
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const i = Math.min(N - 1, Math.max(0, Math.floor(x / dx))), j = Math.min(N - 1, Math.max(0, Math.floor(z / dx)));
     const names = state.names && state.names.grid.length === N * N ? state.names.grid : null;
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, flux: { i: fi }, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)) }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow, fi]);
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, card: j * N + i, names, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan: field, flux: { i: fi }, velKnown, chanArea: qa.map((v) => Math.max(v / Math.max(longTerm.u.runoff.value, 1e-9), dx * dx)), lines: channel.lines }, [ground, depth, vel, cov.a, cov.w, use, field.on, field.dir, field.width, field.bedDepth, field.flow, fi]);
     if (gen !== state.reading.gen || !out.card) return null;
     const c = out.card;
     if (c.flooded) { c.lines = floodedLines(c); return c; }   // off the streams, deep water: no drainage area, so no flow against normal
@@ -951,11 +955,12 @@ async function start() {
     const km2 = c.area / 1e6, ratio = c.discharge / c.normal, n = Math.round(ratio);
     const against = c.discharge >= c.q2 ? AGAINST.flood(n) : ratio < CARD_NORMAL_BANDS[0] ? AGAINST.low(ratio) : ratio < CARD_NORMAL_BANDS[1] ? AGAINST.normal : AGAINST.times(n);
     const dry = c.discharge < CARD_DRY_M3_PER_S, trip = tripLine(c.trip);
-    const flow = c.flowUnknown ? [CARD_UNKNOWN] : dry ? [CARD_DRY] : [CARD_FLOW(fix(c.discharge), against), CARD_SPEED(c.speed.toFixed(2))];
+    const flow = c.flowUnknown ? [CARD_UNKNOWN] : dry ? [CARD_DRY] : [c.fromBeyond || c.aside ? CARD_FLOW_ALONE(fix(c.discharge)) : CARD_FLOW(fix(c.discharge), against), CARD_SPEED(c.speed.toFixed(2))];
     return [
-      c.name ? (c.tributary ? CARD_TRIBUTARY(c.name) : CARD_NAME(c.name)) : CARD_UNNAMED,
+      c.name ? (c.tributary ? CARD_TRIBUTARY(c.name) : CARD_NAME(c.name)) : c.line ? CARD_ON_LINE : CARD_UNNAMED,
       CARD_AREA(km2 >= 1 ? km2.toFixed(1) : km2.toFixed(2)),
       ...flow,
+      ...(c.fromBeyond ? [CARD_OFF_MAP] : []),
       ...(c.order > 0 ? [CARD_ORDER(c.order)] : []),   // 0: a stream a flood has buried, off the D8 network (model/leaf.js streamCard)
       ...(c.flowUnknown && trip === CARD_UNKNOWN ? [] : [trip]),   // said once
     ];
@@ -987,7 +992,7 @@ async function start() {
     const [ground, change, depth, vel, cov, use, chan, fi] = await guarded('profile', Promise.all([terrain.readGround(), terrain.readChange(), water.readDepth(), water.readVelocity(), ecology.readCover(), ecology.readLanduse(), channel.readField(), water.readFlux()]));
     const lc = state.landcover && state.landcover.length === N * N ? state.landcover : null;
     const velKnown = water.sinceDepthSet >= LEAF_KNOWN_AFTER_S;   // the leaf's walk as dropLeafAt's
-    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan, flux: { i: fi }, velKnown }, [ground, change, depth, vel, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow, fi]);
+    const out = await askWorker({ N, dx, open: terrain.openEdges, ground, profile: [x, z], change, depth, vel, coverA: cov.a, coverW: cov.w, use, lc, chan, flux: { i: fi }, velKnown, lines: channel.lines }, [ground, change, depth, vel, cov.a, cov.w, use, chan.on, chan.dir, chan.width, chan.bedDepth, chan.flow, fi]);
     if (gen !== state.reading.gen) return null;
     return out.profile;
   }
