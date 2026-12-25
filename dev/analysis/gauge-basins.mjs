@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'out', 'gauge-scenes');
-const SNAP_CELLS = 10;      // cells; chosen (100 m: gauge coordinates are given to 1 second of arc, about 30 m)
+const SNAP_CELLS = 10;      // cells; chosen (100 m: gauge coordinates are given to 1 second of arc, about 30 m); a gauge's own `snap` replaces it
+const AREA_TOL = 0.03;      // relative; the basin's area against USGS's, chosen (the four gauges are within 1 %; Gooney Run past the tributary below its gauge is 4.6 % over)
 const PAD_CELLS = 16;       // cells of ground kept round the basin; chosen
 // USGS NWIS site records (drainage areas as published; UTM 17N from their latitude and longitude).
 const MOORMANS = path.join(ROOT, 'scenes', 'rivanna-moormans');
@@ -22,6 +23,8 @@ const GAUGES = [
   { site: '02031500', name: 'North Fork Moormans River near White Hall', e: 697080, n: 4223784, area_km2: 29.0, src: MOORMANS },
   // Decision 127's held-out basin: 38.71400749, -78.1511105 (NAD83).
   { site: '01662500', name: 'Rush River at Washington', e: 747703, n: 4288894, area_km2: 37.8, src: path.join(ROOT, 'out', 'gauge-src', 'rush-river'), pad: 12 },   // 1,000 cells across: 12 cells of pad fit it in 1024
+  // The fresh test for a refit of decision 127 (its record not scored before the pick): 38.83511474, -78.2319454 (NAD83).
+  { site: '01630700', name: 'Gooney Run near Glen Echo', e: 740266, n: 4302120, area_km2: 53.1, src: path.join(ROOT, 'out', 'gauge-src', 'gooney-run'), pad: 4, snap: 2 },   // 1,014 cells across: 4 cells of pad fit it in 1024; a tributary joins 15 m below the gauge (55.5 km^2), so it snaps two cells at most
 ];
 
 // Only when run itself: the harness imports the scripts beside its page runs (--dir=dev/analysis).
@@ -57,14 +60,16 @@ for (let q = order.length - 1; q >= 0; q--) { const k = order[q]; if (rcv[k] >= 
 for (const g of GAUGES.filter((x) => x.src === SRC && (!want.length || want.includes(x.site)))) {
   const gx = (g.e - E0) / dx, gy = (N0 - g.n) / dx;
   let bk = -1;
-  for (let y = Math.floor(gy) - SNAP_CELLS; y <= Math.floor(gy) + SNAP_CELLS; y++) for (let x = Math.floor(gx) - SNAP_CELLS; x <= Math.floor(gx) + SNAP_CELLS; x++) {
-    if (x < 0 || y < 0 || x >= N || y >= N || Math.hypot(x - gx, y - gy) > SNAP_CELLS) continue;
+  for (let y = Math.floor(gy) - (g.snap ?? SNAP_CELLS); y <= Math.floor(gy) + (g.snap ?? SNAP_CELLS); y++) for (let x = Math.floor(gx) - (g.snap ?? SNAP_CELLS); x <= Math.floor(gx) + (g.snap ?? SNAP_CELLS); x++) {
+    if (x < 0 || y < 0 || x >= N || y >= N || Math.hypot(x - gx, y - gy) > (g.snap ?? SNAP_CELLS)) continue;
     const k = y * N + x; if (bk < 0 || acc[k] > acc[bk]) bk = k;
   }
   const memo = new Int8Array(N * N); memo[bk] = 1;
   const inBasin = (k) => { const p = []; let c = k; while (c >= 0 && memo[c] === 0) { p.push(c); c = rcv[c]; } const v = c >= 0 && memo[c] === 1 ? 1 : -1; for (const q of p) memo[q] = v; return v === 1; };
   let x0 = N, y0 = N, x1 = 0, y1 = 0, cells = 0;
   for (let k = 0; k < N * N; k++) if (inBasin(k)) { cells++; const x = k % N, y = (k / N) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const km2 = cells * dx * dx / 1e6;
+  if (Math.abs(km2 / g.area_km2 - 1) > AREA_TOL) throw new Error(`${g.site} ${g.name}: the basin drains ${km2.toFixed(2)} km^2 against USGS's ${g.area_km2}: the gauge snapped to the wrong cell`);
   // A square cut of one of the page's grid sizes (256, 512, 1024, 2048), centred on the basin.
   const span = Math.max(x1 - x0, y1 - y0) + 1 + 2 * (g.pad ?? PAD_CELLS), M = [256, 512, 1024, 2048].find((s) => s >= span);
   const cx = Math.round((x0 + x1) / 2), cy = Math.round((y0 + y1) / 2);

@@ -6,6 +6,12 @@
 // of White Oak Run's storm flow with the channels of before decision 133); the cell's own is kept too, and the wetted stream network inside the basin every WET_EVERY_H hours. Reports the daily
 // hydrograph, the final recession (daily k, the shape b of -dq/dt ~ q^b, TOPMODEL's m from 1/q
 // against t), Eckhardt's base-flow index with two alphas, and how the wetted network contracts.
+// With `rain`, a file of out/gauge-rain/ (tools/gauge_rain.py), the design storms are replaced by one winter's real
+// rain, mm in each hour from local midnight, and the potential evapotranspiration of each day; the days are then
+// the gauge's own calendar days, and tools/gauge_score.py scores the run and the gauge the same way.
+// Three harmless changes measure the model's own noise: batch (water steps between the bucket's and the layer's
+// updates, default BATCH), rainShiftH (the real rain that many hours later) and startLateH (the run starts that many
+// hours into the spin-up).
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
 // petMmPerDay, spinDays, seqDays, dryDays, channel (default true), groundwater (the zone under the layer,
 // decision 123; default the page's GROUNDWATER_ON), gwM (its mgw, m) and gwCPerH (C, 1/h; decision 127's fit),
@@ -29,6 +35,18 @@ const SAMPLES = 10;             // samples of the flow at the basin's edge in a 
 export async function run(page) {
   const plan = { label: 'run', spinDays: 12, seqDays: 24, dryDays: 14, tdScale: 1, ...JSON.parse(process.env.GAUGE_RUN || '{}') };
   if (!plan.site) throw new Error('GAUGE_RUN needs a site');
+  // Real rain: { firstDay, spinDays, mm: [one an hour], petMmPerDay: [one a day] }.
+  const real = plan.rain ? JSON.parse(fs.readFileSync(path.join(ROOT, 'out', 'gauge-rain', plan.rain), 'utf8')) : null;
+  if (real) {
+    if (real.site !== plan.site) throw new Error(`${plan.rain} is the rain of ${real.site}, not ${plan.site}`);
+    if (real.mm.length !== 24 * real.petMmPerDay.length || ![...real.mm, ...real.petMmPerDay].every((v) => v >= 0)) throw new Error(`${plan.rain}: an hour of rain or a day of evapotranspiration is missing`);
+    const h = plan.rainShiftH ?? 0;
+    if (!Number.isInteger(h)) throw new Error('rainShiftH is a whole number of hours');
+    real.mm = real.mm.map((_, i) => real.mm[i - h] ?? 0);
+    plan.spinDays = real.spinDays; plan.seqDays = real.petMmPerDay.length - real.spinDays; plan.dryDays = 0;
+  }
+  const batch = plan.batch ?? BATCH;
+  if (batch % SAMPLES || (plan.startLateH ?? 0) >= 24 * plan.spinDays) throw new Error('batch is a multiple of SAMPLES, startLateH within the spin-up');
   const r = await page.evaluate(async (P) => {
     const W = await import('/dev/lib/water-helpers.js');
     const { Fn, instancedArray, float } = await import('three/tsl');
@@ -103,7 +121,9 @@ export async function run(page) {
     const raining = (hour) => { const day = hour / 24; if (day >= P.spinDays + P.seqDays) return false; const inCycle = hour % (P.STORM_EVERY_DAYS * 24); return inCycle < P.STORM_MM / P.STORM_MM_PER_H; };
     const t0 = performance.now(); w.renderer.compute(clear);
     for (let hour = 0; hour < totalDays * 24; hour++) {
-      water.setRain({ on: raining(hour), mmPerH: P.STORM_MM_PER_H });
+      if (P.real && hour < (P.startLateH ?? 0)) { hourly.push(NaN); hourlyCell.push(NaN); continue; }
+      if (P.real) { water.setRain({ on: P.real.mm[hour] > 0, mmPerH: P.real.mm[hour] }); eco.u.pet.value = P.real.petMmPerDay[Math.floor(hour / 24)] * 1e-3 / 86400; }
+      else water.setRain({ on: raining(hour), mmPerH: P.STORM_MM_PER_H });
       for (let b = 0; b < stepsPerHour; b++) { for (let s = 0; s < P.SAMPLES; s++) { water.step(P.BATCH / P.SAMPLES); sample(); } eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
       hourly.push(await readQ());
       if (hour % P.WET_EVERY_H === 0) {
@@ -128,12 +148,18 @@ export async function run(page) {
     w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources };
-  }, { ...plan, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH, SAMPLES });
+  }, { ...plan, real, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH: batch, SAMPLES });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
   const days = [];
   for (let d = 0; d * 24 < r.hourly.length; d++) { const h = r.hourly.slice(d * 24, d * 24 + 24); days.push(h.reduce((a, b) => a + b, 0) / h.length); }
   const mmDay = (q) => q * 86400 / r.areaM2 * 1000;
+  if (real) {   // the days and the hours only: tools/gauge_score.py scores them as it scores the gauge
+    const result = { plan, rain: { file: plan.rain, firstDay: real.firstDay, totalMm: +real.mm.slice(24 * real.spinDays).reduce((a, v) => a + v, 0).toFixed(1) }, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1), dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(5)) };
+    const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly }, null, 1));
+    return { file: `${plan.site}-${plan.label}.json`, wallMinutes: result.wallMinutes };   // no score and no flow in the log
+  }
   const an = days.slice(plan.spinDays);                 // the sequence and the dry spell
   const dry = days.slice(plan.spinDays + plan.seqDays);   // the final recession
   // Daily k on the final recession, skipping the 2 days after the storm (as the gauges' analysis).

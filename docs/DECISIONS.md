@@ -2563,3 +2563,45 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **The plants' margin (check 101)** is 2.46 / 3.55 % at both values, but that check looks at the steady start, before the bucket drains, so it cannot see t_d. The dry-spell row is the evidence so far that the plants' wetness hardly moves. What would see it: the same comparison of cover, zone on and off, after the water has run, from the spun-up state and some days after a storm of 25 mm. To be done once the spun-up states are made again.
 - **Checks:** 41, 49, 68, 79, 80, 89 and 101 pass at 21 h/m, with Doyles River's 512 state made again for the test only. 86 failed there because its 1024 state was not. **All the shipped spun-up states are stale from this commit** (their key holds t_d) and are made again with the new scene format; until then 86 and 89 fail on this branch. The full suite was not run at this commit.
 - **Revisit:** `SUB_TD_S_PER_M`; `k.bucket` in `model/ecology.js`; decisions 81, 82; open item 42.
+
+### 136. The groundwater zone's refit: the rule, before any run is scored (Brad; Claude (hub), 2026-12-24)
+
+- **Decision (Brad, through Claude (hub)):** fit mgw and C again on White Oak Run by a new rule, with the channels of decision 133 and the t_d of decision 135. The misses in decision 133 stay on record.
+- **What was known when the rule was written.** Claude (build) proposed it after seeing those misses. It passed up a comparison it knew would flatter the model. NF Moormans and Rush River had been scored before, so they are reported as already seen. Gooney Run is the one fresh test: none of its flows is read until the pick is committed (`tools/gauge_fit.py` refuses).
+- **Real rain (Brad's choice, A).** The design storms, one every 6 days, leave the model one usable recession (12 pairs of days) against the gauge's 158. A: the real rain of dormant seasons, model and gauge on the same days. Passed over: B, design storms of varied size and spacing, because our choice of sizes and gaps could steer b; C, the design storms as they are, because one long recession is then set against a pooled record.
+- **The rain** (`tools/gauge_rain.py`; no flow is read to choose or build it):
+  - NOAA nClimGrid-Daily, the mean over each basin: one product for all four, no station to choose and no ratio. White Oak Run's seasons are 1.06 times Charlottesville's, 0.83 times Big Meadows' and 1.41 times the Shenandoah Valley stations'.
+  - Its day ends at about 8 in the morning: measured against 24 h sums at two hourly stations, 1952-2009 (r 0.83-0.96; ending at midnight 0.61-0.75). Each day's total is spread over those 24 h by the nearest hourly station with 95 % of the season's hours, so the model's days are the gauge's.
+  - Weak point: that station is 101 km away for NF Moormans and 86 km for White Oak Run's 1992. The daily totals do not depend on it; the timing within the day is rough.
+  - Snow falls as rain. Potential evapotranspiration is Hamon 1961's (USGS WSP 1839-M), by month, none in a month below 0 °C.
+- **The winters:** the three nearest the median November-April rain that have an hourly station. White Oak Run 1992, 1991, 1986 (the year they end); NF Moormans 1960, 1963, 1957; Rush River 1954, 1974, 1960; Gooney Run 2008, 2007, 2006 (2005 and 2004 are nearer than 2006 and have no hourly station).
+- **Three winters, not the two first planned,** changed after looking at how well the gauges already seen are known, before any model run. With two, White Oak Run's dry level is known to ± 0.44 on 0.68 mm/day, which rejects almost nothing; with three, ± 0.24 on 0.63. The grid's winter is 1991, not the nearest: 1992 alone gives ± 0.87.
+
+  | gauge, three winters | recessions / pairs | k | b | dry level (mm/day) |
+  |---|---|---|---|---|
+  | White Oak Run | 27 / 154 | 0.857 ± 0.023 | 1.33 ± 0.14 | 0.63 ± 0.24 |
+  | NF Moormans | 25 / 105 | 0.908 ± 0.015 | 1.47 ± 0.17 | 0.84 ± 0.44 |
+  | Rush River | 22 / 78 | 0.910 ± 0.011 | 1.15 ± 0.22 | 0.91 ± 0.52 |
+
+  (± is two standard errors, before the model's noise.)
+- **The rule** (`tools/gauge_fit.py` is the same rule as code):
+  1. Model and gauge are scored on the same winters and calendar days by one function (`tools/gauge_score.py`), each on its own recessions, 1 November to 30 April. Winters are pooled by pooling recessions.
+  2. The tolerance on a measure is 2 √(gauge se² + model noise²). The gauge's se is a bootstrap over its recessions in those winters: an upper bound, since model and gauge share the weather.
+  3. The grid: White Oak Run at 512, mgw 6, 10, 15, 25, 40 mm × C 0.005, 0.015, 0.03, 0.06, 0.12 per hour, winter 1991. Eligible: b and the dry level both within tolerance. Under 10 pairs of recession days: not eligible.
+  4. The eligible are ranked by |k - the gauge's|. The best 5 go on to 1992 and 1986, and with them any point tied with the fifth within the model's noise on k. Today's 6 mm, 0.015 per hour goes on too; if it did not earn its place it is a comparison and cannot be picked.
+  5. The pick, on the three winters pooled: eligible again by 3, then the smallest miss on k. Points within the model's noise on k of the best are tied, and the smaller |ln(m / the gauge's m)| wins. (Decision 127's last tie-break, the base-flow index, is dropped: the scorer does not compute it.)
+  6. None eligible at either stage: no pick, and it goes to Brad. A pick on the grid's edge is reported before the grid is extended. A pick no nearer the gauge than today's values is said so prominently.
+  7. The pick is committed, then run unchanged on the other three basins, zone on and off, three winters each, Gooney Run last. The zone passes on a basin if its dry level is nearer the gauge's than without the zone, and neither b nor k is further from the gauge than without it by more than that basin's tolerance. **This is a loose test, and a pass is not proof of a fit:** the plain differences are reported beside it, as are the pick's own misses on White Oak Run.
+  8. Second looks, never used to pick: the gauges' full records; the scores without recessions that have a snow day (1 mm or more, mean below 1 °C) in them or in the 10 days before; storm runoff (decision 135). Rush River keeps few recessions without snow.
+- **The model's noise** (sd of the measure over five runs of White Oak Run's 1991 at today's values: as it is; the bucket and the layer updated every 60 s, not 100; the rain 2 h earlier; 2 h later; the start 6 h later). k 0.0005, b 0.069, m 0.004 mm, dry level 0.016 mm/day. An exact repeat is identical to the last digit, so it says nothing and is not counted.
+
+  | against the run as it is | k | b | m (mm) | dry level (mm/day) | recessions / pairs |
+  |---|---|---|---|---|---|
+  | updated every 60 s | -0.0010 | -0.012 | +0.003 | +0.001 | 0 / 0 |
+  | rain 2 h earlier | +0.0004 | -0.148 | -0.001 | +0.034 | 0 / +4 |
+  | rain 2 h later | +0.0003 | -0.104 | +0.008 | -0.008 | +1 / +1 |
+  | start 6 h later | 0.0000 | 0.000 | 0.000 | 0.000 | 0 / 0 |
+
+  Nearly all of it is the rain's timing, which moves days in and out of the recessions, and it falls on b. Both shifts lower b, so b as run may sit high. The noise on k is so small that the ties in 4 and 5 will seldom apply, although the gauge's own k is known only to about 0.01: a pick may win by less than the gauge can tell. Measured on one winter and one basin, and used for all of them.
+- **Nothing becomes the default from this decision.** Claude (hub) sees the whole table first.
+- **Revisit:** `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`; `tools/gauge_rain.py`, `tools/gauge_score.py`, `tools/gauge_fit.py`; decisions 123, 127, 133, 135.
