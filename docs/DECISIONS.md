@@ -2603,5 +2603,61 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | start 6 h later | 0.0000 | 0.000 | 0.000 | 0.000 | 0 / 0 |
 
   Nearly all of it is the rain's timing, which moves days in and out of the recessions, and it falls on b. Both shifts lower b, so b as run may sit high. The noise on k is so small that the ties in 4 and 5 will seldom apply, although the gauge's own k is known only to about 0.01: a pick may win by less than the gauge can tell. Measured on one winter and one basin, and used for all of them.
+- **Result (2026-12-25): no point is eligible, so no pick (rule 6).** The rule was committed (849529f) before any run was scored, and it was not changed. Nothing was run on the other winters or basins, and Gooney Run's flows are unread. The grid is neither widened nor loosened (Claude (hub)); it is for Brad.
+
+  White Oak Run, winter 1991 (difference from the gauge in brackets). Gauge: k 0.8509, b 1.395, m 5.52 mm, dry level 0.678 mm/day, 9 recessions / 50 pairs. Tolerance: b 0.186, dry level 0.495 (k 0.038, m 2.8 mm, not used for eligibility).
+
+  | mgw (mm) | C (1/h) | k | b | m (mm) | dry level (mm/day) | recessions / pairs |
+  |---|---|---|---|---|---|---|
+  | 6 | 0.005 | 0.8778 (+0.0268) | 1.839 (+0.444) | 7.86 | 0.940 (+0.261) | 9 / 65 |
+  | 6 | 0.015 | 0.8815 (+0.0306) | 1.910 (+0.515) | 7.74 | 0.933 (+0.254) | 8 / 61 |
+  | 6 | 0.03 | 0.8819 (+0.0309) | 1.775 (+0.380) | 7.18 | 0.908 (+0.229) | 8 / 61 |
+  | 6 | 0.06 | 0.8812 (+0.0303) | 1.893 (+0.498) | 6.92 | 0.874 (+0.196) | 8 / 65 |
+  | 6 | 0.12 | 0.8785 (+0.0275) | 1.688 (+0.293) | 6.57 | 0.840 (+0.161) | 8 / 65 |
+  | 10 | 0.005 | 0.8872 (+0.0363) | 1.990 (+0.595) | 9.38 | 1.035 (+0.357) | 9 / 65 |
+  | 10 | 0.015 | 0.8958 (+0.0449) | 1.907 (+0.512) | 11.23 | 1.098 (+0.420) | 10 / 66 |
+  | 10 | 0.03 | 0.9007 (+0.0498) | 2.009 (+0.615) | 10.84 | 1.080 (+0.402) | 9 / 60 |
+  | 10 | 0.06 | 0.9030 (+0.0521) | 2.223 (+0.828) | 10.58 | 1.060 (+0.382) | 9 / 63 |
+  | 10 | 0.12 | 0.9017 (+0.0508) | 2.013 (+0.619) | 10.45 | 1.049 (+0.371) | 8 / 63 |
+  | 15 | 0.005 | 0.8957 (+0.0448) | 2.218 (+0.823) | 9.97 | 1.063 (+0.385) | 9 / 64 |
+  | 15 | 0.015 | 0.9099 (+0.0590) | 1.994 (+0.600) | 14.83 | 1.208 (+0.530) | 10 / 66 |
+  | 15 | 0.03 | 0.9075 (+0.0566) | 1.988 (+0.593) | 15.27 | 1.323 (+0.644) | 9 / 65 |
+  | 15 | 0.06 | 0.9134 (+0.0625) | 2.101 (+0.706) | 14.88 | 1.265 (+0.587) | 9 / 59 |
+  | 15 | 0.12 | 0.9145 (+0.0636) | 2.177 (+0.782) | 14.90 | 1.239 (+0.561) | 9 / 59 |
+  | 25 | 0.005 | 0.9002 (+0.0493) | 2.448 (+1.054) | 10.39 | 1.065 (+0.387) | 9 / 63 |
+  | 25 | 0.015 | 0.9268 (+0.0759) | 2.180 (+0.785) | 18.25 | 1.354 (+0.676) | 10 / 66 |
+  | 25 | 0.03 | 0.9288 (+0.0778) | 2.008 (+0.613) | 21.99 | 1.522 (+0.844) | 9 / 65 |
+  | 25 | 0.06 | 0.9297 (+0.0788) | 2.067 (+0.672) | 22.95 | 1.592 (+0.913) | 10 / 68 |
+  | 25 | 0.12 | 0.9346 (+0.0837) | 2.121 (+0.727) | 23.29 | 1.551 (+0.873) | 9 / 56 |
+  | 40 | 0.005 | 0.9036 (+0.0527) | 2.488 (+1.093) | 10.32 | 1.035 (+0.356) | 9 / 62 |
+  | 40 | 0.015 | 0.9352 (+0.0843) | 2.236 (+0.841) | 15.99 | 1.417 (+0.739) | 11 / 60 |
+  | 40 | 0.03 | 0.9420 (+0.0911) | 1.963 (+0.568) | 29.25 | 1.702 (+1.024) | 10 / 57 |
+  | 40 | 0.06 | 0.9457 (+0.0948) | 1.988 (+0.593) | 34.52 | 1.869 (+1.191) | 11 / 60 |
+  | 40 | 0.12 | 0.9488 (+0.0979) | 2.076 (+0.682) | 35.18 | 1.835 (+1.157) | 11 / 65 |
+  | *zone off* | *not a candidate* | 0.8208 (-0.0301) | 1.427 (+0.032) | 3.86 | 0.651 (-0.028) | 8 / 63 |
+
+  Every point fails on b, by 0.29 to 1.09; 13 of the 25 pass on the dry level. mgw 6 mm, the grid's edge, holds the best value of every measure, and today's 6 / 0.015 fails with the rest. **With the zone off, run afterwards as a diagnosis, the same winter is within tolerance on all four measures.** One winter and one basin; the zone off is too quick (k 0.03 under), the zone on too slow (0.03 over).
+- **Why, and it was foreseeable.** The zone's store is exponential, and such a store drains as -dq/dt ~ q², b = 2, whatever mgw and C are. The gauges are at 1.2-1.5. Decision 80's caveat said so ("the recessions look nearer a linear store than TOPMODEL's form"). A grid over mgw and C could not mend it, and Claude (build), who proposed it, should have said so before 25 runs. Showers late in a recession make a few nearly flat days that raise b further, but not enough to matter: without days whose ratio is above 0.97 the best point has 1.59 and today's 1.66, against 1.37.
+- **The model carries too much water, zone or no zone.** That winter: 540 mm of rain, 327 mm of flow at the gauge, 422-443 mm in the 25 runs, 431 mm with the zone off. The gauge's figures were in hand before the commit and were not flagged. All winters of the three gauges already seen, November-April, in mm (`left over` = rain - flow - Hamon - the change in store, from the flow at each end as a linear store; the soil's own refilling in autumn is not in it):
+
+  | gauge | winters | rain | flow | Hamon | left over (± se) | of the rain |
+  |---|---|---|---|---|---|---|
+  | White Oak Run | 17 | 566 | 342 | 113 | 107 ± 15 | 19 % |
+  | NF Moormans | 11 | 489 | 336 | 113 | 33 ± 21 | 7 % |
+  | Rush River | 24 | 434 | 259 | 111 | 58 ± 15 | 13 % |
+
+  One winter scatters by 60-75 mm about its gauge's mean.
+  - *Interception is a real part of it, and the model has none.* Helvey and Patric 1965 (Water Resour. Res. 1(2), 193-206; read in the published abstract, not the full paper) give for eastern hardwoods in winter, inches a storm, throughfall 0.914 P - 0.015 and stemflow 0.062 P - 0.005: the canopy keeps 0.5 mm a storm and 2.4 %. On these winters that is 24-41 mm, by whether wet days in a row count as one storm or several. Litter, 2-5 % of the annual rain in their southern Appalachian data, adds 9-28 mm if the share holds in winter. Together 33-69 mm: about what is left over at Rush River and NF Moormans, about half of it at White Oak Run. Part of it may already be inside Hamon's figure, since a wet canopy uses the same energy.
+  - *White Oak Run loses more than that explains.* Whole water years: rain less flow is 702 mm there (16 years, Hamon 593), 589 at NF Moormans (10, Hamon 607), 624 at Rush River (23, Hamon 615). The other two match Hamon; White Oak Run is about 110 mm a year over. Too much gridded rain on that basin, or water passing under its gauge, would both do it; not settled. The records cover different years.
+- **A power-law store for the zone, on paper only.** It gives b = 2 - 1/n, so n = 1 / (2 - b): White Oak Run 1.3-1.5 (its whole record's b 1.24, the three winters' 1.33), NF Moormans 1.3-1.9 (1.25, 1.47), Rush River 1.2 (1.17, 1.15). The layer above already has n = 1.47, b = 1.32 (decision 82). What the zone would have to add is memory, a slower k, without bending b. Sources:
+  - Rupp and Selker 2006 (Water Resour. Res. 42; abstract): a sloping aquifer whose conductivity grows as a power of height has b between 1 and 2 late in the recession. Bogaart et al. 2013 (Water Resour. Res. 49; abstract) dispute it for uniform conductivity.
+  - Tashie, Scaife and Band 2019 (Hydrol. Process. 33, 2561-2575; its section on b read in the full text): at Coweeta, the pooled days give b between 1 and 1.5, for the stream and for a model with conductivity falling exponentially with depth, while single recessions are far steeper. So a pooled b is partly the mix of recessions, not one store's shape. Our score is pooled for gauge and model alike.
+  - No published power-law zone, or its n, was found for the Blue Ridge. A value would have to be fitted.
+- **Open, for Brad:** whether the zone stays on meanwhile; the water balance first, since it moves every score and is not the zone's doing; then the zone's form, if one is still wanted.
+- **The zone on against off on three winters: how it will be read, written before 1992 and 1986 are run** (Claude (hub) asked for it: one winter should not settle a default). White Oak Run's 1992, 1991 and 1986 pooled; today's 6 mm / 0.015 per hour against no zone; nothing fitted; `tools/gauge_fit.py onoff`.
+  1. For each of k, b, m and the dry level: the difference from the gauge, on and off, beside that gauge's tolerance (rule 2), and which is nearer. If the two misses differ by less than twice the model's noise, neither is.
+  2. *Off fits better* if off is within the tolerance on both b and the dry level and on is not. *On fits better* if it is the other way round. If both are, or neither is, the three winters do not settle it, and the table goes to Brad without a recommendation from this test. k and m are reported and do not decide.
+  3. The winter's total flow stands beside each against the gauge's. **If the model's is more than 10 % off, the match is not clean:** multiplying every flow by one factor leaves b (and k) as they are and moves the dry level, so then only b's part of the result is relied on, and that is said. (10 % is chosen. In 1991 both were about a third over, so this is expected to apply.)
+  4. Each winter alone is printed for its scatter, not to decide.
 - **Nothing becomes the default from this decision.** Claude (hub) sees the whole table first.
 - **Revisit:** `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`; `tools/gauge_rain.py`, `tools/gauge_score.py`, `tools/gauge_fit.py`; decisions 123, 127, 133, 135.

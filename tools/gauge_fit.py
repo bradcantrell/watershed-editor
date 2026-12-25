@@ -7,6 +7,7 @@ Usage: .venv/Scripts/python tools/gauge_fit.py noise          the spread of the 
        .venv/Scripts/python tools/gauge_fit.py plan           the grid's runs, one a line, for the run script
        .venv/Scripts/python tools/gauge_fit.py grid           stage 1: GRID_WINTER, eligible points ranked, those carried on
        .venv/Scripts/python tools/gauge_fit.py pick           stage 2: the carried points on all of White Oak Run's winters
+       .venv/Scripts/python tools/gauge_fit.py onoff          today's zone against none on White Oak Run's three winters pooled (decision 136, no fitting)
        .venv/Scripts/python tools/gauge_fit.py test SITE      the pick on another basin, zone on and off (PICK must be committed)
 """
 import datetime as dt
@@ -174,6 +175,26 @@ def pick():
         print(f"  {p} {text(s, gs)}")
 
 
+def onoff():
+    """Decision 136's reading of the zone on (TODAY) and off, written down before 1992 and 1986 were run."""
+    years = SITES[FIT_SITE][4]
+    flows = {"on": lambda y: model_flow(FIT_SITE, y, label(TODAY, y)), "off": lambda y: model_flow(FIT_SITE, y, label(None, y))}
+    for ys in (years,) + tuple((y,) for y in years):
+        recs = pooled(FIT_SITE, ys, lambda y: gauge_flow(FIT_SITE, y))
+        g, tol = score(recs), tolerance(recs)
+        s = {n: score(pooled(FIT_SITE, ys, f)) for n, f in flows.items()}
+        water = {n: sum(sum(f(y)) for y in ys) for n, f in flows.items()}
+        own = sum(sum(gauge_flow(FIT_SITE, y)) for y in ys)
+        print(f"White Oak Run, {'winters ' + str(ys) + ' pooled' if len(ys) > 1 else 'winter ' + str(ys[0]) + ' alone, for the scatter only'}: gauge {text(g)}, flow {own:.0f} mm")
+        for n in s:
+            print(f"  zone {n:<3} {text(s[n], g)}, flow {water[n]:.0f} mm ({100 * (water[n] / own - 1):+.0f} %)" + ("" if s[n] is None else "; outside the tolerance on " + (", ".join(k for k in MEASURES if abs(s[n][k] - g[k]) > tol[k]) or "nothing")))
+        if None in s.values():
+            print("  a run has no score: no reading")
+            continue
+        away = {n: {k: abs(s[n][k] - g[k]) for k in MEASURES} for n in s}
+        print("  tolerance", {k: round(v, 4) for k, v in tol.items()}, "| nearer:", {k: "no difference" if abs(away["on"][k] - away["off"][k]) <= SE_TIMES * NOISE[k] else min(away, key=lambda n: away[n][k]) for k in MEASURES})
+
+
 def test(site):
     p, (name, *_, years) = committed_pick(), SITES[site]
     recs = pooled(site, years, lambda y: gauge_flow(site, y))
@@ -203,6 +224,8 @@ if __name__ == "__main__":
         grid()
     elif a == ["pick"]:
         pick()
+    elif a == ["onoff"]:
+        onoff()
     elif len(a) == 2 and a[0] == "test" and a[1] in SITES and a[1] != FIT_SITE:
         test(a[1])
     else:
