@@ -42,6 +42,14 @@ export class Channel {
   constructor(renderer, terrain, water, longTerm, subsurface) {
     this.renderer = renderer; this.terrain = terrain; this.water = water; this.longTerm = longTerm; this.subsurface = subsurface;
     this.field = water.channel;
+    // Where the scene gives the bed (decision 137: NHD's lines on the 10 m ground, tools/nhd_beds.py):
+    // x its depth below the ground (m; a depth, so it moves with the ground), -1 for the bankfull rule;
+    // y the way down along the line (0-7, the pipe's index), -1 for the routing's; z the line's
+    // drainage area (m^2), -1 for the routing's: the routing on the averaged ground runs beside many
+    // of the line's cells (on the overview at 1024, 42 % of those over 100 km^2 had under a tenth of
+    // the river's area), and by its area the river would be a brook's width there. w unused.
+    this.bedOver = instancedArray(terrain.cellCount, 'vec4');
+    this.bedOver.value.array.fill(-1);
     this.u = { dt: uniform(C.SUB_STEP_S) };
     this.time = 0;
     this.frozen = false;   // checks: the field as set by hand, not updated
@@ -57,9 +65,11 @@ export class Channel {
     const idx = (x, y) => y.mul(N).add(x);
     const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
     const Qc = C.CHANNEL_Q_M3_PER_S, Qoff = C.CHANNEL_Q_M3_PER_S * C.CHANNEL_OFF_SHARE, b = C.CHANNEL_WIDTH_EXPONENT;
+    // The cell's drainage area (m^2): the line's where the scene gives one, else the routing's.
+    const BO = this.bedOver, areaAt = (i) => { const o = BO.element(i).z.toVar(); return select(o.greaterThan(0), o, max(lt.qA.element(i).div(max(lt.u.runoff, 1e-9)), dx * dx)); };
     // Lotspeich 2009's bankfull width, depth (m) and discharge (m^3/s) from the cell's drainage area.
     const bankfull = (i) => {
-      const da = max(lt.qA.element(i).div(max(lt.u.runoff, 1e-9)), dx * dx).div(MI2_M2).toVar();   // mi^2
+      const da = areaAt(i).div(MI2_M2).toVar();   // mi^2
       return {
         wbf: pow(da, C.CHANNEL_BF_WIDTH[1]).mul(C.CHANNEL_BF_WIDTH[0] * FT_M),
         dbf: pow(da, C.CHANNEL_BF_DEPTH[1]).mul(C.CHANNEL_BF_DEPTH[0] * FT_M),
@@ -71,15 +81,32 @@ export class Channel {
     const cl = (v) => clamp(v, int(0), int(N - 1));
     // The bed's depth below the cell's ground: the bankfull depth less what the DEM already cuts.
     const bedDepth = (dbf) => max(dbf.sub(C.CHANNEL_DEM_CUT_M), 0);
+    const bedAt = (i, bf) => { const o = BO.element(i).x.toVar(); return select(o.greaterThanEqual(0), o, bedDepth(bf.dbf)); };
     this.k = {};
     // The channel's way down (decision 134): the river's own topology, not the flow. The pipe the
     // long-term routing sends the most down (on the filled surface: its D8 receiver, the steepest),
     // so a link exists because the network says so and the flow along it may run either way
     // (backwater, a pond behind a dam). Where the routing sends nothing on (an open edge's cells, a
     // flat it leaves), the ground's steepest way down, the slope going on beyond an open edge.
+    // On a line the scene gives, the line's own order comes first (decision 137): the routing runs on
+    // the averaged ground and cuts a river's bends or runs beside it. It holds as long as the water can
+    // take it from within the banks: once the next cell's bed stands above this cell's ground (raised by
+    // hand, or filled), the routing's way again.
     const LW = lt.weights;
     const downOf = (i, x, y) => {
-      const dir = float(0).toVar(), best = float(0).toVar();
+      const dir = float(0).toVar(), best = float(0).toVar(), way = BO.element(i).y.toVar(), given = way.greaterThanEqual(0).toVar();
+      If(given, () => {
+        const z = ground(i).toVar();
+        dir.assign(way);
+        PIPES.forEach((p, k) => {
+          If(way.equal(float(k)), () => {
+            const { inside } = pipeInside(p, x, y, N), j = idx(cl(x.add(p.ox)), cl(y.add(p.oy)));
+            given.assign(inside.not().or(ground(j).sub(max(BO.element(j).x, 0)).lessThanEqual(z)));
+          });
+        });
+      });
+      If(given.not(), () => {
+      dir.assign(0);
       PIPES.forEach((p, k) => {
         const wk = LW.element(slot(i, p))[p.c];
         If(wk.greaterThan(best), () => { best.assign(wk); dir.assign(float(k)); });
@@ -96,6 +123,7 @@ export class Channel {
           If(passable.and(sl.greaterThan(bs)), () => { bs.assign(sl); dir.assign(float(k)); });
         });
       });
+      });
       return dir;
     };
     // The flow through each cell now, from the buffer holding the current flows; the way down.
@@ -111,16 +139,21 @@ export class Channel {
       const wasOn = fract(f.y.mul(0.5)).greaterThan(0.25);
       const qs = f.x.add(q.sub(f.x).mul(float(1).sub(exp(u.dt.div(-C.CHANNEL_HOLD_S))))).toVar();
       const on = select(wasOn, qs.greaterThanEqual(Qoff), qs.greaterThanEqual(Qc));
-      FD.element(i).assign(vec4(qs, pack(dir, on), width(q, bf), bedDepth(bf.dbf)));
+      // The width follows the flow over CHANNEL_WIDTH_FOLLOW_S: set at once from the flow of the
+      // moment, it squeezed or spread the water in the cell each update, which made a wave, which
+      // changed the flow, and big gentle rivers sloshed without end (decision 138). A new channel cell takes it at once.
+      const want = width(q, bf), follow = float(1).sub(exp(u.dt.div(-C.CHANNEL_WIDTH_FOLLOW_S)));
+      const w = select(wasOn.and(f.z.greaterThan(0)), f.z.add(want.sub(f.z).mul(follow)), want);
+      FD.element(i).assign(vec4(qs, pack(dir, on), w, bedAt(i, bf)));
     });
     this.k.updateA = makeUpdate(W.flux); this.k.updateB = makeUpdate(W.flux2);
     // A new landscape's field: the smoothed flow seeded with its base flow at the steady start, R a;
     // the way down as the update's (decision 134).
     const R = C.SUB_START_RECHARGE_MM_PER_YR * 1e-3 / C.SECONDS_PER_YEAR;
     this.k.seed = perCell((i, x, y) => {
-      const a = max(lt.qA.element(i).div(max(lt.u.runoff, 1e-9)), dx * dx), q = a.mul(R).toVar(), bf = bankfull(i);
+      const q = areaAt(i).mul(R).toVar(), bf = bankfull(i);
       const dir = downOf(i, x, y);
-      FD.element(i).assign(vec4(q, pack(dir, q.greaterThanEqual(Qc)), width(q, bf), bedDepth(bf.dbf)));
+      FD.element(i).assign(vec4(q, pack(dir, q.greaterThanEqual(Qc)), width(q, bf), bedAt(i, bf)));
     });
     // Part 3, soaking in (decision 114): a channel cell's water soaks in through the channel's bed,
     // over its wetted share w / dx of the cell, at the streambed's conductivity (CHANNEL_BED_K),
@@ -158,6 +191,14 @@ export class Channel {
     this.k.underDams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(total).and(damCell.element(i).x.greaterThan(0)), () => { FD.element(i).w.assign(0); }); })().compute(total, [C.WORKGROUP_SIZE]);
   }
   damsChanged() { if (this.k.underDams && !this.frozen) this.renderer.compute(this.k.underDams); }
+  // The scene's beds (decision 137): the bed's depth below the ground a cell (m; -1 for the bankfull
+  // rule), the way down and the drainage area along its line (m^2; -1 off the lines), or null for the rule everywhere. Before seed(), which reads it.
+  setBedOver(over) {
+    const a = this.bedOver.value.array, n = this.terrain.cellCount;
+    if (over && (over.depth.length !== n || over.way.length !== n || over.area.length !== n)) throw new Error(`Channel.setBedOver: ${over.depth.length} depths and ${over.way.length} ways for ${n} cells`);
+    for (let k = 0; k < n; k++) { a[4 * k] = over ? over.depth[k] : -1; a[4 * k + 1] = over ? over.way[k] : -1; a[4 * k + 2] = over ? over.area[k] : -1; a[4 * k + 3] = 0; }
+    this.bedOver.value.needsUpdate = true;
+  }
   // A new landscape: the field from the steady start's base flow (the long-term routing must be current).
   seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams, this.k.soak] : [this.k.seed, this.k.soak]); this.time = 0; }
   // After a step of the water under the ground, `seconds` of water long.
@@ -185,7 +226,7 @@ export class Channel {
   // A spin-up's start (dev/analysis/spin-scenes.mjs; decision 113): each channel cell's channel
   // filled to its uniform-flow depth for the field's flow (R a at a new landscape's seed), by the
   // channel's own Manning formula, Q = (1/n_c) A R^(2/3) S^(1/2) with A = w h, R = A / (w + 2 h)
-  // (as the flux kernel), S the ground's slope along the channel's direction (at least
+  // (as the flux kernel), S the bed's slope along the channel's direction (at least
   // CHANNEL_FILL_MIN_SLOPE), at most to bankfull; a cell already deeper keeps its water. So the
   // spin does not spend its days filling the trenches. Returns the m^3 it adds.
   async fillToBaseFlow() {
@@ -196,7 +237,8 @@ export class Channel {
     for (let k = 0; k < n; k++) {
       if (!f.on[k] || !(f.bedDepth[k] > 0) || !(f.width[k] > 0)) continue;
       const p = PIPES[f.dir[k]], i = k % N + p.ox, j = Math.floor(k / N) + p.oy, L = (p.ox && p.oy ? Math.SQRT2 : 1) * dx;
-      const S = Math.max(i >= 0 && j >= 0 && i < N && j < N ? (g[k] - g[j * N + i]) / L : 0, C.CHANNEL_FILL_MIN_SLOPE);
+      const m = i >= 0 && j >= 0 && i < N && j < N ? j * N + i : -1, bed = (c) => g[c] - (f.on[c] ? f.bedDepth[c] : 0);
+      const S = Math.max(m >= 0 ? (bed(k) - bed(m)) / L : 0, C.CHANNEL_FILL_MIN_SLOPE);   // along the bed (decision 137: where the scene gives the bed, it falls more evenly than the ground)
       const w = f.width[k], hb = f.bedDepth[k], Q = f.flow[k];
       const q = (h) => { const A = w * h; return A * (A / (w + 2 * h)) ** (2 / 3) * Math.sqrt(S) / nc; };
       let h = hb;
@@ -207,12 +249,37 @@ export class Channel {
     this.water.setDepth(out);
     return { addedM3: added, cells };
   }
-  // Set the whole field (checks): arrays as readField gives them.
+  // The beds as a scene file keeps them (float32 x 4 a line cell: index, depth, way, area), null
+  // without beds; and back, as setBedOver takes them. An index to 2048 x 2048 is exact in a float32.
+  savedBeds() {
+    const a = this.bedOver.value.array, n = this.terrain.cellCount, out = [];
+    for (let k = 0; k < n; k++) if (a[4 * k] >= 0) out.push(k, a[4 * k], a[4 * k + 1], a[4 * k + 2]);
+    return out.length ? new Float32Array(out) : null;
+  }
+  static bedsFrom(a, n) {
+    const over = { depth: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1), area: new Float32Array(n).fill(-1) };
+    if (a.length % 4) throw new Error(`beds: ${a.length} values, not four a cell`);
+    for (let q = 0; q < a.length; q += 4) {
+      const k = a[q];
+      if (!(k >= 0 && k < n) || !(a[q + 1] >= 0) || !(a[q + 2] >= -1 && a[q + 2] <= 7) || !(a[q + 3] > 0)) throw new Error(`beds: cell ${k} of ${n}, depth ${a[q + 1]}, way ${a[q + 2]}, area ${a[q + 3]}`);
+      over.depth[k] = a[q + 1]; over.way[k] = a[q + 2]; over.area[k] = a[q + 3];
+    }
+    return over;
+  }
+  // A spun-up state's field (open item 45): its smoothed flow, its channel cells, their direction and
+  // width as the spin left them; the bed from the seed, which it depends on alone (the drainage area,
+  // decision 113). After seed() and after the water's depth and the deficit are set (soak reads them).
+  // One readback of the seeded field: at opening only.
+  async restoreField({ flow, on, dir, width }) {
+    const { bedDepth } = await this.readField();
+    this.setField({ flow, on, dir, width, bedDepth });
+  }
+  // Set the whole field (checks, and restoreField): arrays as readField gives them.
   setField({ flow, on, dir, width, bedDepth }) {
     const a = this.field.value.array, n = this.terrain.cellCount;
     for (let k = 0; k < n; k++) { a[4 * k] = flow?.[k] ?? 0; a[4 * k + 1] = 2 * (dir?.[k] ?? 0) + (on?.[k] ? 1 : 0); a[4 * k + 2] = width?.[k] ?? 0; a[4 * k + 3] = bedDepth?.[k] ?? 0; }
     this.field.value.needsUpdate = true;
     this.renderer.compute([this.k.touch ??= Fn(() => { this.field.element(0).x.assign(this.field.element(0).x); })().compute(1), this.k.soak]);
   }
-  dispose() { /* the field belongs to the water */ }
+  dispose() { this.bedOver.value.dispose?.(); /* the field belongs to the water */ }
 }

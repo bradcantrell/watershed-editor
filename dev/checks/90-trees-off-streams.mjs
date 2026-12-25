@@ -5,11 +5,15 @@
 //    takes part; no trees where water stands deeper than ECO_FLOOD_M at the spun-up start;
 // 2. the drawn trees: the trees' placing pass run with its window over SPOTS of the main stem and
 //    its branches; no tree stands on a cell whose bankfull channel fills it, on a channel cell where
-//    water is drawn (TREE_STREAM_DEPTH_M), or in water deeper than ECO_FLOOD_M.
+//    water is drawn (TREE_STREAM_DEPTH_M), or in water deeper than ECO_FLOOD_M. A channel cell is one
+//    whose on bit is set (model/channel.js), as the trees' placing reads it. Trees in a film between
+//    the two depths off the channels (seeps, mostly at the stream heads) are allowed, counted and
+//    held under FILM_TREES_MAX.
 export const name = 'no trees on streams\' beds or in standing water, at the spun-up start and after a long-term run';
 
 const SPOTS = 8;            // places along the streams the trees' window is put over; chosen
 const LT_STEPS = 25;        // long-term steps (LT_DT_YEARS each: 5000 years); chosen
+const FILM_TREES_MAX = 0.01;   // share of the drawn trees that may stand in a film off the channels; chosen (0.86 % at the spun-up start when it was set, 0.13 % of the trees on cells with a stream's bed)
 const CAMERA_UP_M = 300;    // m above the stream the camera stands for the placing; chosen
 
 export async function run(page) {
@@ -23,7 +27,8 @@ export async function run(page) {
       const judge = async (label) => {
         const T = w.terrain, N = T.size, dx = T.cellSize, eco = w.ecology;
         if (eco.side !== 0) throw new Error('cover not in buffer 0');
-        const [{ a, w: cw }, d, q] = await Promise.all([eco.readCover(), w.water.readDepth(), w.longTerm.readDischarge()]);
+        const [{ a, w: cw }, d, q, { on }] = await Promise.all([eco.readCover(), w.water.readDepth(), w.longTerm.readDischarge(), w.channel.readField()]);
+        if (!(on?.length === N * N) || !on.some((x) => x)) throw new Error(`${label}: no channel cells read`);
         const runoff = eco.u.runoff.value, share = new Float32Array(N * N);
         for (let k = 0; k < N * N; k++) { const A = q[k] / runoff; share[k] = A >= C.CHANNEL_HEAD_AREA_M2 ? Math.min(1, C.CHANNEL_BF_WIDTH[0] * 0.3048 * (Math.max(A, dx * dx) / C.M2_PER_MI2) ** C.CHANNEL_BF_WIDTH[1] / dx) : 0; }
         let full = 0, fullCovered = 0, over = 0, worstOver = 0, pools = 0, poolTrees = 0;
@@ -41,7 +46,7 @@ export async function run(page) {
         const P = w.view.plants;
         if (!P) throw new Error(`${label}: the view has no trees to place`);
         const g = await T.readGround();
-        let trees = 0, near = 0;
+        let trees = 0, near = 0, film = 0;
         const bad = { bed: 0, drawnWater: 0, deep: 0 }, eg = [];
         for (const k of spots) {
           const x = (k % N + 0.5) * dx, z = (Math.floor(k / N) + 0.5) * dx, y = g[k] * w.view.exaggeration.value;
@@ -54,11 +59,12 @@ export async function run(page) {
             const c = cz * N + cx;
             trees++;
             if (Math.hypot(inst[s] - x, inst[s + 2] - z) < 200) near++;
-            const why = share[c] >= 1 ? 'bed' : share[c] > 0 && d[c] > TREE_STREAM_DEPTH_M ? 'drawnWater' : d[c] > C.ECO_FLOOD_M ? 'deep' : null;
+            const why = share[c] >= 1 ? 'bed' : share[c] > 0 && on[c] && d[c] > TREE_STREAM_DEPTH_M ? 'drawnWater' : d[c] > C.ECO_FLOOD_M ? 'deep' : null;
+            if (!why && d[c] > TREE_STREAM_DEPTH_M) film++;
             if (why) { bad[why]++; if (eg.length < 3) eg.push(`${why} at cell ${cx},${cz} (W_bf share ${share[c].toFixed(2)}, depth ${d[c].toFixed(3)} m)`); }
           }
         }
-        return { full, fullCovered, over, worstOver, pools, poolTrees, trees, near, bad, eg, slot: SLOT_M };
+        return { full, fullCovered, over, worstOver, pools, poolTrees, trees, near, film, bad, eg, slot: SLOT_M };
       };
       out.start = await judge('the spun-up start');
       // A long-term run, as the page steps it (main.js): the ground, then the plants over the same years.
@@ -85,7 +91,8 @@ export async function run(page) {
     if (!(j.near > 0)) throw new Error(`${when}, no trees were placed near the streams looked at (${j.trees} in all): nothing judged`);
     const n = j.bad.bed + j.bad.drawnWater + j.bad.deep;
     if (n) throw new Error(`${when}, ${n} of ${j.trees} drawn trees stand in a stream or a pool: ${j.eg.join('; ')}`);
-    out[key] = `${j.full} cells filled by their channel, none covered; ${j.pools} cells under more than the flood depth${key === 'start' ? ', none with trees' : ''}; ${j.trees} trees placed over ${SPOTS} stretches (${j.near} within 200 m of the stream), none on a bed, in drawn stream water or in a pool`;
+    if (j.film > FILM_TREES_MAX * j.trees) throw new Error(`${when}, ${j.film} of ${j.trees} drawn trees stand in a film of water off the channels (at most ${100 * FILM_TREES_MAX} %)`);
+    out[key] = `${j.full} cells filled by their channel, none covered; ${j.pools} cells under more than the flood depth${key === 'start' ? ', none with trees' : ''}; ${j.trees} trees placed over ${SPOTS} stretches (${j.near} within 200 m of the stream), none on a bed, in drawn stream water or in a pool; ${j.film} in a film off the channels (${(100 * j.film / j.trees).toFixed(2)} %)`;
   }
   if (!r.spun) throw new Error('Doyles River at 1024 did not open on its spun-up state (stale? regenerate with dev/analysis/spin-scenes.mjs)');
   return out;

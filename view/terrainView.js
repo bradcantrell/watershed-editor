@@ -424,10 +424,15 @@ function buildWaterMesh(geometry, terrain, water, ex, overlay, time, { throughCa
       const a = vec2(float(ki).add(0.5), float(kj).add(0.5)).mul(dx), ab = vec2(ox, oy).mul(dx);
       const t = clamp(dot(p.sub(a), ab).div(max(dot(ab, ab), 1e-6)), 0, 1), dist = p.sub(a.add(ab.mul(t))).length();
       const half = max(f.z.mul(0.5), mPerPx.mul(CHANNEL_DRAW_MIN_PX * 0.5));
-      const ok = inChannel(k).and(depth.element(k).greaterThan(0)).and(dist.lessThan(half)).and(dist.lessThan(bestD));
+      // Over its banks the channel is still drawn, in the flood's film (decision 138): without it the
+      // largest river, a cell wide and deep, looked thinner and darker than its own tributaries. The map
+      // looks leave the strip's pixels to the ink, so there only a channel within its banks has one.
+      const strips = inChannel(k).or(MAP_LOOK.lessThan(0.5).and(f.y.greaterThan(0.5)).and(fract(f.y.mul(0.5)).greaterThan(0.25)).and(f.z.greaterThan(0)).and(f.w.greaterThan(0)));
+      const ok = strips.and(depth.element(k).greaterThan(0)).and(dist.lessThan(half)).and(dist.lessThan(bestD));
       If(ok, () => {
         bestD.assign(dist); found.assign(1);
-        h.assign(depth.element(k).mul(dx).div(max(f.z, 1e-3)));
+        const dk = depth.element(k).toVar(), w = max(f.z, 1e-3), full = w.mul(f.w).div(dx);
+        h.assign(select(dk.lessThanEqual(full), dk.mul(dx).div(w), f.w.add(dk.sub(full))));   // as model/water.js
         v.assign(velocity.element(k).xy);
       });
     }

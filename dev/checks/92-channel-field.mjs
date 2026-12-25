@@ -8,14 +8,15 @@
 // 2. Hysteresis: a channel cell stays one until its smoothed flow falls below CHANNEL_OFF_SHARE of
 //    CHANNEL_Q; a cell that is not one becomes one only at CHANNEL_Q.
 // 3. The map overlay ('channels') draws the channel's share of each channel cell, and nothing elsewhere.
-// 4. Against NHDPlus HR on Doyles River at 1024, reported: the channel cells seeded from the steady
-//    start's base flow, then after a day of the page's water from the spun-up start (the water's own
-//    flow), each against NHD's line cells (snapped within SNAP_CELLS). The seeded field must find
-//    most of NHD's lines (SEED_AGREE).
+// 4. Against NHDPlus HR on Doyles River at 1024: the channel cells the spun-up state opens with, then
+//    after a day of the page's water, each against NHD's line cells (snapped within SNAP_CELLS). The
+//    state opens on the average flow between storms (decision 138), so what it
+//    must find is what flows all year: at least PERENNIAL_AGREE of the lines NHD classes perennial
+//    (FCode 46006), on opening and after the day; the intermittent (46003) are reported.
 export const name = 'the channel cells: the flow, the width, the hysteresis, against NHD';
 
 const SNAP_CELLS = 3;       // cells an NHD line's cell may be from a channel cell to count as found (as check 85's snap); chosen
-const SEED_AGREE = 0.8;     // share of NHD's line cells the seeded field must find; chosen
+const PERENNIAL_AGREE = 0.9;  // share of NHD's perennial line cells; chosen (0.966 measured 2026-12-25)
 const RUN_S = 86400;        // s of water from the spun-up start before the second comparison; chosen (the smoothing's time scale)
 
 export async function run(page) {
@@ -71,12 +72,12 @@ export async function run(page) {
       await w.newLandscape({ kind: 'scene', scene: 'scenes/rivanna-doyles/scene.json' });
       if (!w.spun) throw new Error('Doyles River at 1024 did not open on its spun-up state');
       const N2 = w.terrain.size, fl2 = await (await fetch('/scenes/rivanna-doyles/nhd-flowlines.json')).json();
-      const nhd = []; for (const l of fl2.lines) for (let p = 0; p < l.cells.length; p += 2) nhd.push(l.cells[p + 1] * N2 + l.cells[p]);
+      const nhd = [], code = []; for (const l of fl2.lines) for (let p = 0; p < l.cells.length; p += 2) { nhd.push(l.cells[p + 1] * N2 + l.cells[p]); code.push(l.fcode); }
       const compare = (on) => {
-        let found = 0; const s = SNAP_CELLS;
-        for (const k of nhd) { const i = k % N2, j = Math.floor(k / N2); let hit = false; for (let dj = -s; dj <= s && !hit; dj++) for (let di = -s; di <= s && !hit; di++) { const ii = i + di, jj = j + dj; if (ii >= 0 && jj >= 0 && ii < N2 && jj < N2 && on[jj * N2 + ii]) hit = true; } if (hit) found++; }
+        let found = 0; const s = SNAP_CELLS, by = { 46006: [0, 0], 46003: [0, 0] };
+        for (const [q, k] of nhd.entries()) { const i = k % N2, j = Math.floor(k / N2); let hit = false; for (let dj = -s; dj <= s && !hit; dj++) for (let di = -s; di <= s && !hit; di++) { const ii = i + di, jj = j + dj; if (ii >= 0 && jj >= 0 && ii < N2 && jj < N2 && on[jj * N2 + ii]) hit = true; } if (hit) found++; const b = by[code[q]]; if (b) { b[0]++; if (hit) b[1]++; } }
         let cells = 0; for (const v of on) cells += v;
-        return { cells, nhdCells: nhd.length, found: +(found / nhd.length).toFixed(3) };
+        return { cells, nhdCells: nhd.length, found: +(found / nhd.length).toFixed(3), perennial: by[46006][1] / by[46006][0], intermittent: by[46003][1] / by[46003][0], perennialCells: by[46006][0] };
       };
       const f0 = await w.channel.readField();
       out.seeded = compare(f0.on);
@@ -105,10 +106,14 @@ export async function run(page) {
   }, { SNAP_CELLS, RUN_S });
   if (r.overlay.bad) throw new Error(`the channel overlay disagrees with the field at ${r.overlay.bad} cells`);
   if (r.overlay.legend !== 'stream channels') throw new Error(`the channel overlay's legend is "${r.overlay.legend}"`);
-  if (!(r.seeded.found >= SEED_AGREE)) throw new Error(`the seeded channel cells find ${(r.seeded.found * 100).toFixed(1)} % of NHD's line cells, under ${SEED_AGREE * 100} % (${r.seeded.cells} channel cells, NHD ${r.seeded.nhdCells})`);
+  for (const [when, f] of [['on opening', r.seeded], [`after ${RUN_S / 3600} h of water`, r.afterDay]]) {
+    if (!(f.perennialCells > 1000)) throw new Error(`only ${f.perennialCells} of NHD's line cells are classed perennial: its FCodes were not read`);
+    if (!(f.perennial >= PERENNIAL_AGREE)) throw new Error(`${when} the channel cells find ${(f.perennial * 100).toFixed(1)} % of NHD's perennial line cells, under ${PERENNIAL_AGREE * 100} %`);
+  }
+  const classes = (f) => `NHD's perennial ${(f.perennial * 100).toFixed(1)} %, intermittent ${(f.intermittent * 100).toFixed(1)} %`;
   return {
     arithmetic: r.arithmetic,
-    seeded: `${r.seeded.cells} channel cells against NHD's ${r.seeded.nhdCells} line cells; ${(r.seeded.found * 100).toFixed(1)} % of NHD's found within ${SNAP_CELLS} cells; mean width ${(r.seeded.meanWidthShare * 100).toFixed(1)} % of the cell`,
-    afterDay: `after ${RUN_S / 3600} h of water from the spun-up start: ${r.afterDay.cells} channel cells, ${(r.afterDay.found * 100).toFixed(1)} % of NHD's found; ${(r.afterDay.keptShare * 100).toFixed(1)} % of the seeded channel cells still channel cells (reported: the base flow is still the film of open item 13 until parts 2-3)`,
+    opening: `${r.seeded.cells} channel cells against NHD's ${r.seeded.nhdCells} line cells; ${(r.seeded.found * 100).toFixed(1)} % of NHD's found within ${SNAP_CELLS} cells (${classes(r.seeded)}); mean width ${(r.seeded.meanWidthShare * 100).toFixed(1)} % of the cell`,
+    afterDay: `after ${RUN_S / 3600} h of water from the spun-up start: ${r.afterDay.cells} channel cells, ${(r.afterDay.found * 100).toFixed(1)} % of NHD's found (${classes(r.afterDay)}); ${(r.afterDay.keptShare * 100).toFixed(1)} % of the seeded channel cells still channel cells`,
   };
 }

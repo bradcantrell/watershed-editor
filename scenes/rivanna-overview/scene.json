@@ -18701,5 +18701,6 @@
   "gnisLandforms": {
     "file": "gnis-landforms.json",
     "source": "Geographic Names Information System (USGS, The National Map), geonames map service, layer 5 Landforms: gaz_id, gaz_name, gaz_featureclass; classes Summit, Ridge, Gap, Valley, Range, Flat, Slope, Cliff; fetched for the scene's square 2026-12-07"
-  }
+  },
+  "nhdBeds": {"2048": {"file": "nhd-beds-2048.bin.z", "cells": 51867, "id": "980faf5f"}, "1024": {"file": "nhd-beds-1024.bin.z", "cells": 25480, "id": "631aa99c"}, "512": {"file": "nhd-beds-512.bin.z", "cells": 12583, "id": "0d547a9d"}, "encoding": "deflate-raw", "layout": "uint32 count, count x uint32 cell (row-major, row 0 north), count x float32 bed elevation (m), count x float32 drainage area (km2), count x uint8 way down (the pipe's index in model/pipes.js; 255 none)", "source": "nhd-flowlines-rivanna-overview-order3.json (NHDPlus HR network flowlines) on the 10 m ground (rivanna_dem_utm17n_10m.tif): each cell's 10th percentile of a line's points every 2 m, the lowest line's; the way down along the largest line through the cell; falling downstream all the way, level runs spread to the next lower cell; 2026-12-25", "by": "tools/nhd_beds.py"}
 }

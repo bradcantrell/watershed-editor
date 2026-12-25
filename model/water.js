@@ -195,6 +195,8 @@ export class Water {
 
     // 2. Depth from the flows in and out, then rain, springs, infiltration, evaporation.
     //    Reads the new flows from F2 and, at the end, copies this cell's into F.
+    //    A channel's water, up to its banks, lies open to the air over its own width w alone, not
+    //    over the cell (decision 138); over them, or off the channels, over the whole cell.
     // copyTo: 'copy' mode writes this cell's new flows back into F; 'pingpong' leaves them where they are.
     const makeDepth = (Fn, copyTo) => perCell((i, x, y) => {
       const F2 = Fn;
@@ -230,7 +232,9 @@ export class Water {
       const sf = SF.element(i).toVar();
       const inf = min(d2, u.infiltration.mul(select(so.w.lessThan(0), sf.x, so.w)).mul(dt)).toVar();   // a channel cell's own multiplier (decision 114)
       const d3 = d2.sub(inf);
-      const ev = min(d3, u.evaporation.mul(so.z).mul(dt)).toVar();
+      const cf = CH.element(i).toVar(), inBanks = cf.y.greaterThan(0.5).and(fract(cf.y.mul(0.5)).greaterThan(0.25)).and(d3.lessThanEqual(cf.z.mul(cf.w).div(dx)));
+      const open = select(inBanks, min(cf.z.div(dx), 1), float(1));
+      const ev = min(d3, u.evaporation.mul(so.z).mul(open).mul(dt)).toVar();
       const xd = lo0.add(flow.add(src).sub(inf).sub(ev)).toVar();
       const s = hi0.add(xd).toVar(), bp = s.sub(hi0).toVar();
       const e = hi0.sub(s.sub(bp)).add(xd.sub(bp));

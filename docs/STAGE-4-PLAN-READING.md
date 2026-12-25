@@ -64,7 +64,7 @@ On a click with the look tool over a cell whose drainage area passes the channel
   - the name: "Doyles River", or "unnamed tributary of Doyles River" (the first named cell down the D8 channel), or "unnamed stream" (none downstream, or made-up ground);
   - "drains 12.3 km²";
   - "carrying 0.42 m³/s, about normal", or "dry now" under 0.001 m³/s (chosen);
-  - "flowing 0.35 m/s where it is deepest";
+  - "flowing 0.35 m/s where it is deepest" (since decision 138 "strongest");
   - "stream order 3";
   - "water from here reaches the edge in 5 h 20 min" (the leaf's walk), or "water from here has no way out";
   - a button, "follow downstream", for part 5's long profile.

@@ -23,7 +23,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 SERVICE = "https://hydro.nationalmap.gov/arcgis/rest/services/NHDPlus_HR/MapServer/3/query"
-FIELDS = "nhdplusid,gnis_name,streamorde,totdasqkm,ftype,lengthkm"
+FIELDS = "nhdplusid,gnis_name,streamorde,totdasqkm,ftype,fcode,lengthkm"   # fcode: 46006 perennial, 46003 intermittent, 55800 artificial path
 PAGE = 1000   # features a request; the service's maxRecordCount is 2000
 RETRIES = 4   # tries a page before giving up
 
@@ -92,7 +92,7 @@ def run(name, min_order=1):
         if not cells:
             continue
         lines.append({"id": str(a["nhdplusid"]), "name": a["gnis_name"] or None, "order": a["streamorde"], "areaKm2": a["totdasqkm"],
-                      "ftype": a["ftype"], "cells": [c for ij in cells for c in ij]})
+                      "ftype": a["ftype"], "fcode": a["fcode"], "cells": [c for ij in cells for c in ij]})
     lines.sort(key=lambda l: l["id"])
     out = path.parent / "nhd-flowlines.json"
     out.write_text(json.dumps({"format": "flowlines with grid cells [i0, j0, i1, j1, ...] (column from the west, row from the north), in line order",
@@ -100,7 +100,7 @@ def run(name, min_order=1):
     entry = {
         "file": "nhd-flowlines.json",
         "source": "NHDPlus High Resolution (USGS, The National Map), NHDPlus_HR map service, layer 3 NetworkNHDFlowline: "
-                  "nhdplusid, gnis_name, streamorde (Strahler), totdasqkm, ftype; fetched for the scene's square " + date.today().isoformat()
+                  "nhdplusid, gnis_name, streamorde (Strahler), totdasqkm, ftype, fcode; fetched for the scene's square " + date.today().isoformat()
                   + (f"; Strahler order {min_order} and over" if min_order > 1 else ""),
         "toGrid": "each line's cells sampled every fifth of a cell along it",
     }

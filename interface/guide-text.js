@@ -127,7 +127,7 @@ export const GUIDE_STEPS = [
     id: 'card', target: '[data-value="look"]', title: 'reading a stream',
     text: `<p>With the <b>look</b> tool, click a stream, or press and hold on a phone. Its card says how much land drains to it, how much water it carries and how fast, its order, and how long its water takes to reach the edge. On the real places it also gives the stream's name, from the US Geological Survey's map of streams.</p>
 <p>Click flooded ground away from a stream and the card says how deep and how fast the water is there instead. When a place has just opened, the card says the water is only starting to move until it has run for a moment.</p>
-<p>The card also compares the flow with normal. Normal is what the stream would carry between storms, from the water seeping up from the ground. A flood is the high water of a typical year or two.</p>
+<p>The card also compares the flow with normal. Normal is what the stream would carry between storms, from the water seeping up from the ground. The real places open at about their usual flow between storms, which is what the streams would carry if water fed the ground evenly all year. In a dry spell they shrink below it. A flood is the high water of a typical year or two.</p>
 <p><b>follow downstream</b> draws the stream from there to the edge of the map. It shows the ground and the water along the way, the flow on the right, and the time the water takes marked along the top.</p>`,
   },
   {

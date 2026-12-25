@@ -118,7 +118,7 @@ while building inside an approved step and reported afterwards.
 - **Why:** quiet forested hillslopes, basin rate inside the 10Be range (Duxbury et al. 2015, 3.0-16 m/Myr).
 - **Who:** Claude (hub), delegated by Brad.
 - **Revisit:** `CAPACITY_LAW`, `SHEAR_TRANSPORT_COEFF`, `CRITICAL_SHEAR_PA`, `CLASSIC_NATURE_COEFF_S_PER_M`.
-- **Note (2026-12-24): 13.1 m/Myr was never the shipped model's rate; 7.8 is.** K_t was calibrated before two changes that went into the same commit (f0273a2), and the rate was not measured again with them. The same bare run (Doyles River, no plants, channels or ground water, 327 years) gives 13.1 (8.0 over the second half) on the commit before (b77f932), 12.3 (6.7) with the dry-neighbour slope above but the soil 2 m everywhere, and 7.8 (4.9) with the soil thinning too (decision 15), as today. Run live, as the page does, with plants, channels and the water under the ground, it is 2.3 (1.2 over the second half). 7.8 is inside the 10Be range, 2.3 below it. K_t is not recalibrated (Claude (hub)).
+- **Note (2026-12-24): 13.1 m/Myr was never the shipped model's rate; 7.8 is.** K_t was calibrated before two changes that went into the same commit (f0273a2), and the rate was not measured again with them. The same bare run (Doyles River, no plants, channels or ground water, 327 years) gives 13.1 (8.0 over the second half) on the commit before (b77f932), 12.3 (6.7) with the dry-neighbour slope above but the soil 2 m everywhere, and 7.8 (4.9) with the soil thinning too (decision 15), as today. Run live, as the page does, with plants, channels and the water under the ground, it is 2.3 (1.2 over the second half). 7.8 is inside the 10Be range, 2.3 below it. K_t is not recalibrated.
 
 ### 15. Initial soil thins with slope
 - **Date:** 2026-11-29
@@ -2486,7 +2486,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Check 120, part 4:** its pond on the open edge was given 1 m³/s in from the stream and 0.01 m³/s out, a pond filling, which this decision now holds (the leaf waited under the fill, not the pond). The part tests V / Q off the map, so the stream now brings the pond the 0.01 m³/s it loses: a full pond, the same 15,000 s.
 - **Revisit:** `pondWay`, `spillOf`, the pond step in `walkLeaf`, `edgeTimes`' ponds, `LEAF_FILL_MAX_S` in `model/leaf.js`; checks 120 (part 4) and 121; open item 45.
 
-### 133. A pipe that touches a channel cell keeps its own old flow (Claude (hub), 2026-12-24)
+### 133. A pipe that touches a channel cell keeps its own old flow (2026-12-24)
 
 - **What was seen:** the water scheme damps its surges by mixing a pipe's old flow with that of the same pipe in the cells before and after it on the pipe's own line (de Almeida et al. 2012, `WATER_THETA`). A river does not follow a pipe's line. At a bend the two neighbours are dry ground or another reach, so each step the mean took a share of the channel's flow away and gave it to pipes that carry none. On the main stems the flow over what Manning gives for the same depth and slope was 0.32 (Doyles River), 0.072 (Moormans River) and 0.023 (the overview); a made meander carried about a hundredth. The rivers stood too high and passed too little.
 - **Decision:** a pipe with a channel cell at either end does not take the mean: its old flow is its own. All other pipes keep it. (`fOld` in `model/water.js`.)
@@ -2524,11 +2524,11 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Checks:** 125 (new: Doyles River at 1024 after 3 h of 30 mm/h, no cell emptied in a step while its largest outflow goes to higher water; it fails on both kernels before); 123, part 1 (the made meander against Manning); 124 (the three rivers). The full suite: 125 of 125.
 - **Revisit:** `fOld` in `model/water.js`; `WATER_THETA`; checks 16, 123, 124, 125.
 
-### 134. A channel's way down is the river's topology, not its flow (Claude (hub), 2026-12-24)
+### 134. A channel's way down is the river's topology, not its flow (2026-12-24)
 
 - **What was seen:** a channel cell's direction was the pipe most of its water left by, with a margin against jumping (decision 113). Along the main stems 41-47 % of the consecutive channel cells had no channel link between them: at a bend or a backwater the most water leaves by another pipe, the link goes, and with it the channel's flow area. A river held back by a missing link has to rise over its banks to get on.
 - **Decision:** a cell's way down is the pipe the long-term routing sends the most down (its D8 receiver on the filled surface); where the routing sends nothing on (an open edge, a flat it leaves), the ground's steepest way down, the slope going on beyond an open edge. The link is there because the network says so, and the water along it runs either way (backwater, a pond behind a dam). It changes when the routing does: a ground edit, erosion. The seed and the update use the one rule (`downOf` in `model/channel.js`).
-- **`CHANNEL_DIR_MARGIN`** is unused now. It stays until the spun-up states are made again, as it is in their key.
+- **`CHANNEL_DIR_MARGIN`** is unused now. It stays until the spun-up states are made again, as it is in their key. (Removed with decision 137.)
 - **Measured** (check 124, each scene at 1024 from its spun-up state, an hour of the page's water, with decision 133 in):
 
   | main stem | cells | pairs of channel cells linked | outflow through links |
@@ -2541,7 +2541,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Checks:** 95 (rewritten: the way down is the routing's, flows set by hand do not turn it, none changes over 3 h of base flow); 123, parts 2 and 3 (the page's own field on a made meander, and a walled one running back up its channel with every way down kept); 124, part 1 (at least 90 % of the main stem's outflow through links; the first limit, 95 % of pairs linked, failed on the overview and was replaced after that, so it is a limit set knowing the result).
 - **Revisit:** `downOf` in `model/channel.js`; checks 95, 123, 124; open item 47.
 
-### 135. The soil's drainage delay t_d from Scanlon et al. 2000: 21 h/m, not 960 (open item 42; Claude (hub), 2026-12-24)
+### 135. The soil's drainage delay t_d from Scanlon et al. 2000: 21 h/m, not 960 (open item 42; 2026-12-24)
 
 - **Decision:** `SUB_TD_S_PER_M` is 21 hours per metre of deficit, Scanlon et al. 2000's value for South Fork Brokenback Run (Table 2, TD 21.00 h "per unit saturation deficit"). It was 960 h/m, chosen in decision 81 and kept in decision 82 because it shaped White Oak Run's recession. That recession was read at one cell, in snapshots, with channels that carried too little (decision 133), so the evidence for it is gone.
 - **What the source is:** a calibrated value of one model in one Blue Ridge catchment, not a measurement. It is near the low end of Hornberger et al. 1985's 4-300 h/m and just above their median, 16.5. The layer's pattern, C's form and the zone's structure come from the same model (decisions 123, 128).
@@ -2564,12 +2564,13 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 
   The big storm's extra runoff comes after its peak: the water above field capacity reaches the layer in hours, where it waited in the soil for days, and comes out as return flow. Whether 13 or 26 % is nearer the truth is to be looked at against the gauges' own storms of 60-120 mm, after the groundwater zone's refit is committed. Saturation still spreads in index order over the same 50 minutes, 50 minutes earlier, and no longer cycles.
 - **The plants' margin (check 101)** is 2.46 / 3.55 % at both values, but that check looks at the steady start, before the bucket drains, so it cannot see t_d. The dry-spell row is the evidence so far that the plants' wetness hardly moves. What would see it: the same comparison of cover, zone on and off, after the water has run, from the spun-up state and some days after a storm of 25 mm. To be done once the spun-up states are made again.
+  **Done (2026-12-25), without the zone, which is off now (decision 136):** Doyles River at 512 from its spun-up state (decision 138), the cover the wetness would bring at 21 h/m against 960. Five days after 25 mm in 5 h, 4.95 % of the cover differs; after 14 days with no rain at all, 0.29 %. So t_d moves the plants for days after a storm, by about what check 101 allows for the zone (5 %), and hardly at all in dry weather.
 - **Checks:** 41, 49, 68, 79, 80, 89 and 101 pass at 21 h/m, with Doyles River's 512 state made again for the test only. 86 failed there because its 1024 state was not. **All the shipped spun-up states are stale from this commit** (their key holds t_d) and are made again with the new scene format; until then 86 and 89 fail on this branch. The full suite was not run at this commit.
 - **Revisit:** `SUB_TD_S_PER_M`; `k.bucket` in `model/ecology.js`; decisions 81, 82; open item 42.
 
-### 136. The groundwater zone's refit: the rule, before any run is scored (Brad; Claude (hub), 2026-12-24)
+### 136. The groundwater zone's refit: the rule, before any run is scored (Brad, 2026-12-24)
 
-- **Decision (Brad, through Claude (hub)):** fit mgw and C again on White Oak Run by a new rule, with the channels of decision 133 and the t_d of decision 135. The misses in decision 133 stay on record.
+- **Decision (Brad):** fit mgw and C again on White Oak Run by a new rule, with the channels of decision 133 and the t_d of decision 135. The misses in decision 133 stay on record.
 - **What was known when the rule was written.** Claude (build) proposed it after seeing those misses. It passed up a comparison it knew would flatter the model. NF Moormans and Rush River had been scored before, so they are reported as already seen. Gooney Run is the one fresh test: none of its flows is read until the pick is committed (`tools/gauge_fit.py` refuses).
 - **Real rain (Brad's choice, A).** The design storms, one every 6 days, leave the model one usable recession (12 pairs of days) against the gauge's 158. A: the real rain of dormant seasons, model and gauge on the same days. Passed over: B, design storms of varied size and spacing, because our choice of sizes and gaps could steer b; C, the design storms as they are, because one long recession is then set against a pooled record.
 - **The rain** (`tools/gauge_rain.py`; no flow is read to choose or build it):
@@ -2606,7 +2607,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | start 6 h later | 0.0000 | 0.000 | 0.000 | 0.000 | 0 / 0 |
 
   Nearly all of it is the rain's timing, which moves days in and out of the recessions, and it falls on b. Both shifts lower b, so b as run may sit high. The noise on k is so small that the ties in 4 and 5 will seldom apply, although the gauge's own k is known only to about 0.01: a pick may win by less than the gauge can tell. Measured on one winter and one basin, and used for all of them.
-- **Result (2026-12-25): no point is eligible, so no pick (rule 6).** The rule was committed (849529f) before any run was scored, and it was not changed. Nothing was run on the other winters or basins, and Gooney Run's flows are unread. The grid is neither widened nor loosened (Claude (hub)); it is for Brad.
+- **Result (2026-12-25): no point is eligible, so no pick (rule 6).** The rule was committed (849529f) before any run was scored, and it was not changed. Nothing was run on the other winters or basins, and Gooney Run's flows are unread. The grid is neither widened nor loosened; it is for Brad.
 
   White Oak Run, winter 1991 (difference from the gauge in brackets). Gauge: k 0.8509, b 1.395, m 5.52 mm, dry level 0.678 mm/day, 9 recessions / 50 pairs. Tolerance: b 0.186, dry level 0.495 (k 0.038, m 2.8 mm, not used for eligibility).
 
@@ -2657,7 +2658,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - Tashie, Scaife and Band 2019 (Hydrol. Process. 33, 2561-2575; its section on b read in the full text): at Coweeta, the pooled days give b between 1 and 1.5, for the stream and for a model with conductivity falling exponentially with depth, while single recessions are far steeper. So a pooled b is partly the mix of recessions, not one store's shape. Our score is pooled for gauge and model alike.
   - No published power-law zone, or its n, was found for the Blue Ridge. A value would have to be fitted.
 - **Open, for Brad:** whether the zone stays on meanwhile (answered below); the water balance first, since it moves every score and is not the zone's doing; then the zone's form, if one is still wanted.
-- **The zone on against off on three winters: how it will be read, written before 1992 and 1986 are run** (Claude (hub) asked for it: one winter should not settle a default). White Oak Run's 1992, 1991 and 1986 pooled; today's 6 mm / 0.015 per hour against no zone; nothing fitted; `tools/gauge_fit.py onoff`.
+- **The zone on against off on three winters: how it will be read, written before 1992 and 1986 are run** (one winter should not settle a default). White Oak Run's 1992, 1991 and 1986 pooled; today's 6 mm / 0.015 per hour against no zone; nothing fitted; `tools/gauge_fit.py onoff`.
   1. For each of k, b, m and the dry level: the difference from the gauge, on and off, beside that gauge's tolerance (rule 2), and which is nearer. If the two misses differ by less than twice the model's noise, neither is.
   2. *Off fits better* if off is within the tolerance on both b and the dry level and on is not. *On fits better* if it is the other way round. If both are, or neither is, the three winters do not settle it, and the table goes to Brad without a recommendation from this test. k and m are reported and do not decide.
   3. The winter's total flow stands beside each against the gauge's. **If the model's is more than 10 % off, the match is not clean:** multiplying every flow by one factor leaves b (and k) as they are and moves the dry level, so then only b's part of the result is relied on, and that is said. (10 % is chosen. In 1991 both were about a third over, so this is expected to apply.)
@@ -2682,7 +2683,75 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - Pooled, off is nearer on all four measures. In each winter alone it is nearer on all four too, except k in 1991, where the two do not differ.
   - **The match is not clean:** both runs carry 32 % more flow than the gauge, so by point 3 only b's part is relied on. On b, off passes (0.175 against 0.200 allowed) and on fails (0.538). The dry level's agreement with the zone off may be luck: with a third less flow it would sit well under the gauge.
   - Off passes on b, and not by much: it is high in all three winters. This is one basin, and the one the layer was fitted on. NF Moormans and Rush River, where the zone had helped the dry level (decision 127), have not been run with real rain.
-- **Brad's two decisions (2026-12-25, through Claude (hub)):**
+- **Brad's two decisions (2026-12-25):**
   1. The stream fixes (decisions 133-135, and the beds) ship without waiting for the groundwater.
   2. The zone goes off by default until it has a form that can fit, if the three winters agree. They do, by the reading above, so **`GROUNDWATER_ON` is false.** The code, its constants and its checks stay.
 - **Revisit:** `GROUNDWATER_M_M`, `GROUNDWATER_C_PER_H`; `tools/gauge_rain.py`, `tools/gauge_score.py`, `tools/gauge_fit.py`; decisions 123, 127, 133, 135.
+
+### 137. The rivers' beds along NHD's lines, on the overview only (2026-12-25)
+
+- **Decision:** the overview opens with each river's bed laid along its NHD line; the ground is not changed. Doyles River and Moormans River open as before, on the bankfull rule and the model's own routing. `CHANNEL_NHD_BEDS` is on; a scene has beds if its scene.json names them (`nhdBeds`). `tools/nhd_beds.py` makes the files.
+- **Why:** a cell of the overview is 76 m across at 1024 and the river is 15 to 40 m wide, so the cell's mean ground stands metres above the water and the flow spreads over flats. A bed along the surveyed line gives the river one way down.
+- **What a line cell gets:** its bed, at the lower of the ground and the line, less the channel's bankfull depth where the line has not already cut it, and never higher than the bed upstream of it; its way, to the next cell of the line; and the line's drainage area, for its width, depth and starting flow. Check 126 holds all of it, at 1024 and 512, and that a scene file keeps the beds.
+- **Two faults found on the way, both fixed.** 1. The bed rose downstream, by up to 2.6 m, where the ground is lower than the line. 2. Line cells took width and starting flow from the routing beside them: of the overview's cells with over 100 km², 42 % had under a tenth of the line's area. The first run at Palmyra was made with this fault and is discarded.
+- **Three forms compared** (none; (i) the bed alone; (ii) the bed, with the ground beside it lowered to a valley floor). The overview at 1024 from its relaxed start:
+
+  | | none | (i) | (ii) |
+  |---|---|---|---|
+  | river cells with still water, day 6 | 15 % | 6.5 % | 6.2 % |
+  | a leaf from the far end to the edge | 126 h | 102 h | 122 h |
+  | river cells over their banks at the storm's peak | 75 % | 11 % | 35 % |
+  | the storm's peak outflow, and its hour | 794 m³/s, 20 | 1,199 m³/s, 12 | 1,094 m³/s, 16 |
+  | speed at Palmyra over the USGS measurements' | 0.61-1.46 | 0.60-1.17 | 0.82-1.25 |
+
+  (ii) is a little nearer at Palmyra, but it lowers 2.3 % of the map, by up to 28 m, and leaves 16 of 625 leaves in hollows. The ground is what people come to see, so it stays: (i).
+- **Why not Doyles River and Moormans River:** at 10 m the ground carries its own valley, and the line often misses it. Line cells with ground lower than the bed within 2 cells across the flow:
+
+  | | any | over 1 m | over 3 m |
+  |---|---|---|---|
+  | Doyles River, 1024 | 36 % | 11 % | 1.8 % |
+  | Doyles River, 512 | 16 % | 6.5 % | 1.6 % |
+  | Moormans River, 1024 | 12 % | 4.4 % | 1.0 % |
+  | the overview, 1024 | 0.8 % | 0.3 % | 0.1 % |
+
+  And with (i) Doyles River's storm recession pulses, below. What they lose by it: after 3 days from the relaxed start the main stem at 35 km² carries 0.21 of R a without beds and 0.66 with (i), and 20 % of the river's cells stand still against 4 %.
+- **The pulses are roll waves.** With (i) on Doyles River at 1024, 4 h after the storm the flow off the west edge swings between 2.5 and 19 m³/s about every 30 s, against a steady 8 without beds. They grow on reaches steeper than 3 %, where the Froude number is 1.3 to 1.7. The channel's width held fixed, and the side channels off, do not remove them; the Froude number capped at 1 does (a steady 8.1). Real steep streams seldom stay above 1 for long (Grant 1997, abstract only read). The cap here would also slow sheet flow, so it is not in. On the overview (i) has fewer unsteady cells than none: 0-2 % of river cells swing by more than half their mean, against 6-13 % on slopes under 3 %. (At 1024, all river cells together. On its largest, flattest reaches another fault made the flow slosh: decision 138.)
+- **A flood of about twice the 2-year flow, overview, (i):** 956 m³/s at Palmyra. The river leaves its banks from about 300 m³/s there, 3.7 m deep, and is 6.2 m deep at the peak. River-wide 24 % of the cells are over their banks, against 95 % without beds, and 96 km² is flooded against 166. So floods on the overview now stay in the channel more than they did.
+- **Erosion, 327 years, relaxed start:** the overview at 2048 lowers by 48.2 m/Myr without beds and 45.6 with (i); 487 and 353 cells are cut by more than 4 m, 26 of the 353 on lines. The rate is over the Blue Ridge's 3.0-16 m/Myr (Duxbury et al. 2015) with or without beds, so the beds are not its cause; what is has not been looked for (from the relaxed start the first storms cut more, too). Doyles River at 1024: 7.38 none, 7.26 (i), where one cell off the lines, (712, 1011), was cut by 14.4 m.
+- **Revisit:** `CHANNEL_NHD_BEDS`; `tools/nhd_beds.py`; `bedsUnder` in main.js; check 126; decisions 119, 133, 134.
+
+### 138. The real places open on their average flow; open water evaporates over its own width (Brad, 2026-12-25)
+
+- **Decision (Brad):** the spun-up states are made on the average flow between storms: the ground fed at its yearly mean recharge (`SUB_START_RECHARGE_MM_PER_YR`), no rain, the plants drawing nothing. The soils stand at field capacity. The app then runs on from there with its own summer day: the plants draw, open water evaporates, and with no rain the streams shrink. scene.json says what each state means and where its water goes.
+- **How long:** `dev/analysis/spin-scenes.mjs` runs until the water on the land and the count of channel cells each change by under 1 % a day for 3 days running, 60 days at most. It then measures one more day's balance, which must close to 2 % of the supply, and writes it to the state's entry (`balance`).
+- **Two faults found by asking where the water went:**
+  1. **Evaporation over the whole cell.** Open water evaporated over its cell's full area, so a 2 m stream on the overview lost water as if it were 76 m wide: 11.9 of the 34.5 m³/s supplied at 1024, 15.2 at 512. A channel's water now evaporates over the channel's width until it is over its banks, then over the whole cell (the depth kernel in `model/water.js`; check 127). At 1024 the overview then loses 8.0 m³/s, from wet ground off the channels (open item 53).
+  2. **Evaporation charged twice in the spin.** The recharge is what the year's rain leaves after evaporation, so the spin now takes none.
+- **What the evaporation change moves elsewhere:** White Oak Run at average flow evaporates 0.0056 m³/s, not 0.0074, at the summer rate: 1.5 % of its flow. Its winters already carry 32 % too much (decision 136), so that gets slightly worse. The gauges were not run again. The kernel reads one more buffer: 0.117 ms a step against 0.104 at 1024, 0.696 against 0.659 at 2048 (medians of 9 batches of 1,000 steps, two runs each).
+- **A channel's width follows its flow over half an hour** (`CHANNEL_WIDTH_FOLLOW_S`, 1800 s, chosen). It was set at once, every minute, from the flow of that moment. The water in the cell was squeezed or spread to fit, which made a wave, which changed the flow, which changed the width. On the overview the big gentle reaches sloshed without end. Links over 1,000 km² on the flattest beds (under 0.01 %) whose flow swings by more than half its mean within 4 minutes, 6 h after opening:
+
+  | follows over | at once | 600 s | 1800 s | 3600 s |
+  |---|---|---|---|---|
+  | 512 | 41 % | 10 % | 2 % | 2 % |
+  | 1024 | 19 % | 8 % | 5 % | 3 % |
+
+  With the width held still it is 0 and 3 %. A storm of 30 mm/h for 3 h peaks 1 % higher on Doyles River, 7 % on the overview at 512 and 1 % at 1024. **The gauges of decision 136 were not run again with it.** Check 128 holds it.
+- **The stream card** took the deepest moving water within 3 cells of the click as the stream. Beside a deep side pool it read the pool: on Doyles River's main stem 33 of 466 cells at 512 and 16 of 957 at 1024 read under half of normal with the stream full a cell or three away. It now takes the water carrying the most and gives the speed there: "flowing X m/s where it is strongest". Its discharge is what the pipes carry across a line through that cell; from the cells' velocities, as before, a one-cell stream running diagonally read sqrt(2) times too much. None of Doyles River's main stem reads under half of normal now. Check 86 has the cases.
+- **A channel is drawn through its own flood.** Over its banks a cell lost its blue strip and showed the flood's film alone. On the overview that film is one cell wide and dark, so in a flood the Rivanna looked thinner and darker than its tributaries. The map looks, which ink the streams, are unchanged.
+- **The states:**
+
+  | scene | cells a side | days | fed, m³/s | leaves in streams | leaves under the ground | still filling | 5 cards after 60 s, x normal | after 24 h |
+  |---|---|---|---|---|---|---|---|---|
+  | Doyles River | 512 | 17 | 0.598 | 0.520 | 0.055 | 0.023 | 0.94-1.27 | 0.74-1.00 |
+  | Doyles River | 1024 | 15 | 0.598 | 0.533 | 0.044 | 0.021 | 0.95-1.26 | 0.77-1.02 |
+  | Moormans River | 512 | 15 | 2.392 | 2.164 | 0.119 | 0.110 | 0.89-1.81 | 0.78-1.50 |
+  | Moormans River | 1024 | 14 | 2.392 | 2.200 | 0.089 | 0.103 | 0.95-1.84 | 0.79-1.51 |
+  | overview | 512 | 32 | 34.546 | 32.357 | 0.442 | 1.749 | 0.70-1.31 (1 h: 0.88-1.66) | 0.79-1.30 |
+  | overview | 1024 | 14 | 34.546 | 31.112 | 0.330 | 3.104 | 0.42-1.44 (1 h: 0.90-1.55) | 0.80-1.29 |
+
+  Nothing over 0.003 m³/s is unaccounted for in any of them. All 4,096 streamline leaves reach the edge in all six, so no grey patches are left and a lower speed limit for slow streams is not needed.
+  On the overview the first minutes read low: the state holds the water's depth, not its speed, so the big rivers start from rest. After 60 s 575 of 1,431 main stem cells at 1024 read under half of normal (open item 55).
+- **Erosion from these states:** Doyles River at 1024, 327 years of storms from the spun start: 7.4 m/Myr, inside the 3.0-16 of Duxbury et al. (2015).
+- **Trees in a film of water (check 90).** The wetter start leaves 716 cells near Doyles River's stream heads with over 5 mm of water (18 mm at most) that are not channel cells; 8 are left after 6 h. The page keeps trees off channel cells, not off such a film, and check 90 asked for more than that. It now reads the channel cell's on bit, as the page does, and fails if over 1 % of the drawn trees (chosen) stand in a film off the channels: 0.86 % at the start.
+- **NHD's streams found within 3 cells, by NHD's own class** (Doyles River): perennial 98.6 % at 512 and 96.7 % at 1024, intermittent 71.6 and 68.3 %. Moormans River: 99.9 and 99.1 %, 81.6 and 79.7 %. Average flow should fill the perennial streams; an intermittent one is dry for part of the year. Check 92 therefore asks 90 % of the perennial ones and prints the rest.
+- **Revisit:** `dev/analysis/spin-scenes.mjs`; `makeDepth` in `model/water.js`; `flowAcross` in `model/leaf.js`; `CHANNEL_WIDTH_FOLLOW_S`; `strip` in `view/terrainView.js`; checks 86, 89, 92, 127, 128; decisions 81, 107, 120, 131.

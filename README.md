@@ -35,6 +35,7 @@ The plans are in [stage 1](docs/STAGE-1-PLAN.md) and [stage 2](docs/STAGE-2-PLAN
 ## What the model gets wrong
 
 - **Streams carry too much water through the winter.** The model was run through three real winters on White Oak Run, a small stream in the Blue Ridge with a USGS stream gauge, using the rain that fell there. The model's stream fades after rain at about the real rate, and on dry days it carries about as much water as the real one. But over the whole winter it carries about a third more. One likely cause is that the model lets all the rain reach the ground, while in a real forest the branches and fallen leaves catch some of it and it dries off again. That explains only part of the gap. With less water in total, the model's streams might run too low in dry spells. The other two gauges we use, on the North Fork of the Moormans River and the Rush River, have not been compared this way yet. The code also has a deeper store of water in the weathered rock under the soil, but it is switched off because its present form makes streams fade in a way the gauge does not show ([decision 136](docs/DECISIONS.md), open items 13 and 48 in [OPEN-ITEMS](docs/OPEN-ITEMS.md)).
+- **On the Rivanna overview, very large floods stay mostly in the river channel.** The river there leaves its banks at about 300 m³/s near Palmyra, and in a flood of about 950 m³/s only a quarter of the river's length is over its banks ([decision 137](docs/DECISIONS.md)).
 - **How fast water soaks through a stream's bed is a guess.** The rate (1e-7 m/s) is the low end of a published range, and it has not yet been checked against the source paper (open item 38).
 - **Streams in steep notches can look broken from far off.** Seen from a distance, a stream at the bottom of a narrow, steep-sided notch can draw as a dashed line, because the near bank hides part of it. The water itself is continuous.
 
@@ -46,7 +47,7 @@ The code is in three layers, `interface/` (sidebar, tools, keys, scenes, guide),
 
 ## Checks
 
-Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (70 checks). `node dev/harness.mjs 48` runs one check.
+Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (128 checks). `node dev/harness.mjs 48` runs one check.
 
 The checks open the page with `?start=noise`, so they start on the noise generator's hills. Check 48 covers the grown hills and the scene the app opens on. Several checks compare the model against references made offline, namely Landlab's drainage and SPACE runs on Doyles River, the 10Be erosion rates, and NLCD.
 

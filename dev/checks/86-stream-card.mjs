@@ -4,6 +4,10 @@
 // 1. A channel five cells wide, 0.5 m deep, flowing east at 1 m/s: the card's discharge is the flux
 //    across it, 5 x 0.5 x 1 x 10 m = 25 m^3/s; a click 3 cells off it snaps to it; with names only
 //    downstream, it is an unnamed tributary of that name; off the streams there is no card.
+// 1b. A stream one cell wide with a deeper, almost still pool two cells beside it: a click on the
+//    stream reads the stream, 0.1 x 1 x 10 m = 1 m^3/s at 1 m/s, not the pool (decision 138).
+// 1c. A stream one cell wide carrying 1 m^3/s by the pipes' own flows, straight, diagonal and round a
+//    corner: the card reads 1 m^3/s at every cell of it, not sqrt(2) on the diagonal (decision 138).
 // In the page:
 // 2. Every name in the Rivanna scenes' tables is on the map in the page (loaded and decoded), but the
 //    ones whose NHD lines come in from beyond the map's edge (said by name); and the names follow the
@@ -16,6 +20,7 @@
 // 4. A click with the look tool on a stream shows the card; a click off the streams shows none.
 // 5. On a phone, a long press over a stream shows the card.
 import { filledGround, drainageArea, streamCard, LEAF_CHANNEL_M2 } from '../../model/leaf.js';
+import { PIPES } from '../../model/pipes.js';
 import { openAsPhone, touch } from '../lib/mobile.mjs';
 
 export const name = 'the stream card: flow across the channel, names, a click and a long press';
@@ -35,11 +40,27 @@ export async function run(page) {
     const g = { N, dx, ground, filled, area, rec, order: new Uint8Array(N * N).fill(1), depth, vel, open: OPEN, sheetN: () => 0.24, paved: () => false };
     const c = streamCard(g, 32 * N + 20, names), off = streamCard(g, 37 * N + 20, names), none = streamCard(g, 45 * N + 20, names);
     if (!c || Math.abs(c.discharge - 25) > 1e-6) throw new Error(`a channel 5 cells wide, 0.5 m deep at 1 m/s: the card's discharge is ${c?.discharge}, not 25 m3/s`);
-    if (Math.abs(c.speed - 1) > 1e-9) throw new Error(`the deepest cell's speed is ${c.speed}, not 1 m/s`);
+    if (Math.abs(c.speed - 1) > 1e-9) throw new Error(`the card's speed is ${c.speed}, not 1 m/s`);
     if (!off || off.cell !== 34 * N + 20) throw new Error(`a click 3 cells off the channel did not snap to it (${off?.cell})`);
     if (c.nameId !== 7 || !c.tributary) throw new Error(`with a name only downstream, the card is not a tributary of it (${c.nameId}, ${c.tributary})`);
     if (none) throw new Error('a click 11 cells off the streams gave a card');
-    out.madeUp = `discharge ${c.discharge} m3/s across 5 cells, deepest at ${c.speed} m/s; snaps 3 cells; tributary of name ${c.nameId}`;
+    const d2 = new Float32Array(N * N), v2 = new Float32Array(2 * N * N);
+    for (let i = 0; i < N; i++) { d2[32 * N + i] = 0.1; v2[2 * (32 * N + i)] = 1; }
+    d2[34 * N + 20] = 0.5; v2[2 * (34 * N + 20)] = 0.005;
+    const s = streamCard({ ...g, depth: d2, vel: v2 }, 32 * N + 20, names);
+    if (!s || Math.abs(s.discharge - 1) > 1e-6 || Math.abs(s.speed - 1) > 1e-6) throw new Error(`beside a deep still pool the card reads ${s?.discharge} m3/s at ${s?.speed} m/s, not the stream's 1 m3/s at 1 m/s`);
+    for (const [shape, step] of [['straight', () => [1, 0]], ['diagonal', () => [1, 1]], ['round a corner', (q) => (q < 20 ? [1, 0] : [0, 1])]]) {
+      const path = [[8, 8]]; for (let q = 0; q < 40; q++) { const [i, j] = path.at(-1), [x, y] = step(q); path.push([i + x, j + y]); }
+      const d3 = new Float32Array(N * N), v3 = new Float32Array(2 * N * N), fx = new Float32Array(8 * N * N), a3 = new Float32Array(N * N).fill(1e3);
+      path.forEach(([i, j], q) => {
+        const k = j * N + i, s = step(Math.min(q, 39)), b = q ? step(q - 1) : s; d3[k] = 0.1; a3[k] = 2 * LEAF_CHANNEL_M2;
+        if (q < 40) fx[8 * k + PIPES.findIndex((p) => p.ox === s[0] && p.oy === s[1])] = 1;
+        v3[2 * k] = (s[0] + b[0]) / 2 / (0.1 * dx); v3[2 * k + 1] = (s[1] + b[1]) / 2 / (0.1 * dx);
+      });
+      const gs = { ...g, area: a3, depth: d3, vel: v3, flux: { i: fx } };
+      for (let q = 5; q < 36; q++) { const c3 = streamCard(gs, path[q][1] * N + path[q][0], null); if (!c3 || Math.abs(c3.discharge - 1) > 1e-6) throw new Error(`a stream of 1 m3/s, ${shape}, reads ${c3?.discharge} m3/s at its cell ${q}`); }
+    }
+    out.madeUp = `discharge ${c.discharge} m3/s across 5 cells at ${c.speed} m/s; snaps 3 cells; tributary of name ${c.nameId}`;
   }
 
   const p = await page.evaluate(async () => {

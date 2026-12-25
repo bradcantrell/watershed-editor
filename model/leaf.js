@@ -604,10 +604,8 @@ function waterSurface(g, k) {
 // The stream card (stage 4 part 3): what a stream at cell k0 is doing. The cell snaps to the nearest
 // channel cell within CARD_SNAP_CELLS (the larger drainage on a tie); null if there is none. Then:
 // its drainage area and Strahler order (g.area, g.order), its name (names[k], or "tributary of" the
-// first named cell down the D8 channel), the flow across the channel (along the line across the
-// flow through the deepest moving water within CARD_SNAP_CELLS of it, out to CARD_ACROSS_CELLS each
-// side while wet: the sum of depth x the speed along the flow x the cell width, m^3/s), the speed of
-// its deepest cell, and the leaf's trip from it.
+// first named cell down the D8 channel), the flow across the stream (flowAcross, m^3/s), the
+// speed where it carries the most, and the leaf's trip from it.
 export const CARD_SNAP_CELLS = 3;     // cells; a click this near a stream shows its card; chosen
 export const CARD_ACROSS_CELLS = 10;  // cells each side across the flow summed for the discharge; chosen
 export const CARD_FLOODED_M = 0.05;   // m; water standing deeper than this off the streams is flooded ground (its own card); chosen (as check 96's moving flood sheet; thinner is the rain's film)
@@ -655,30 +653,51 @@ export function streamCard(g, k0, names = null) {
   return { cell: k, area, order: g.order ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
 }
 
-// The flow across the stream at cell k: along the line across the flow through the deepest moving
-// water within `snap` cells of k, out to CARD_ACROSS_CELLS each side while wet, the sum of depth x
-// the speed along the flow x the cell width (m^3/s), and the speed of its deepest cell (m/s). Zero
-// where no water moves within `snap` cells.
+// The flow across the stream at cell k: across the line through the moving water carrying the most
+// within `snap` cells of k (the deepest may be a still pool beside the stream), at right angles to
+// its flow, out to CARD_ACROSS_CELLS each side while wet: the discharge (m^3/s), and the speed where
+// it carries the most (m/s). Zero where no water moves within `snap` cells. With the pipes' own flows
+// (g.flux) the discharge is what they carry from cells on one side of the line to cells on the other,
+// so it is exact for a stream one cell wide at any angle; from the cells' velocities alone (depth x
+// the speed along the flow x the cell width) such a stream running diagonally reads sqrt(2) too much.
 export function flowAcross(g, k, snap = CARD_SNAP_CELLS) {
-  const { N, dx } = g, ki = k % N, kj = Math.floor(k / N);
-  let w = -1;
+  const { N, dx } = g, ki = k % N, kj = Math.floor(k / N), F = g.flux;
+  const fq = !F ? null : F.i ? (m, pk) => F.i[8 * m + pk] : (m, pk) => (pk < 4 ? F.a[4 * m + pk] : F.d[4 * m + pk - 4]);
+  const carried = (m) => { if (!fq) return g.depth[m] * Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]); let q = 0; for (let pk = 0; pk < 8; pk++) q += fq(m, pk); return q; };
+  let w = -1, most = 0;
   for (let dj = -snap; dj <= snap; dj++) for (let di = -snap; di <= snap; di++) {
     const i = ki + di, j = kj + dj;
     if (i < 0 || j < 0 || i >= N || j >= N) continue;
     const m = j * N + i;
-    if (g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6 && (w < 0 || g.depth[m] > g.depth[w])) w = m;
+    if (!(g.depth[m] > LEAF_WET_M && Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]) > 1e-6)) continue;
+    const c = carried(m);
+    if (c > most) { w = m; most = c; }
   }
-  let discharge = 0, speed = 0, deepest = 0;
-  if (w >= 0) {
-    const vx = g.vel[2 * w], vz = g.vel[2 * w + 1], v = Math.hypot(vx, vz);
-    const tx = vx / v, tz = vz / v, nx = -tz, nz = tx, ci = w % N + 0.5, cj = Math.floor(w / N) + 0.5;
-    for (const side of [1, -1]) for (let s = side === 1 ? 0 : 1; s <= CARD_ACROSS_CELLS; s++) {
-      const i = Math.floor(ci + side * s * nx), j = Math.floor(cj + side * s * nz);
-      if (i < 0 || j < 0 || i >= N || j >= N) break;
-      const m = j * N + i, d = g.depth[m];
-      if (!(d > LEAF_WET_M)) break;
-      discharge += d * (g.vel[2 * m] * tx + g.vel[2 * m + 1] * tz) * dx;
-      if (d > deepest) { deepest = d; speed = Math.hypot(g.vel[2 * m], g.vel[2 * m + 1]); }
+  if (w < 0) return { discharge: 0, speed: 0 };
+  const vx = g.vel[2 * w], vz = g.vel[2 * w + 1], speed = Math.hypot(vx, vz);
+  const tx = vx / speed, tz = vz / speed, nx = -tz, nz = tx, wi = w % N, wj = Math.floor(w / N);
+  let discharge = 0; const reach = { 1: 0, [-1]: 0 };   // cells wet each side
+  for (const side of [1, -1]) for (let s = side === 1 ? 0 : 1; s <= CARD_ACROSS_CELLS; s++) {
+    const i = Math.floor(wi + 0.5 + side * s * nx), j = Math.floor(wj + 0.5 + side * s * nz);
+    if (i < 0 || j < 0 || i >= N || j >= N) break;
+    const m = j * N + i, d = g.depth[m];
+    if (!(d > LEAF_WET_M)) break;
+    reach[side] = s;
+    if (!fq) discharge += d * (g.vel[2 * m] * tx + g.vel[2 * m + 1] * tz) * dx;
+  }
+  if (fq) {
+    // Each pipe from a cell before the line (upstream of w's centre) to one on or past it, less those
+    // the other way, whose middle lies within the wet width (and half a cell's diagonal more).
+    const slack = Math.SQRT1_2 + 1e-6, R = Math.ceil(Math.max(reach[1], reach[-1])) + 2;
+    const at = (i, j) => ({ t: (i - wi) * tx + (j - wj) * tz, s: (i - wi) * nx + (j - wj) * nz }), eps = -1e-6;
+    for (let j = Math.max(0, wj - R); j <= Math.min(N - 1, wj + R); j++) for (let i = Math.max(0, wi - R); i <= Math.min(N - 1, wi + R); i++) {
+      const a = at(i, j);
+      for (let pk = 0; pk < 8; pk++) {
+        const q = fq(j * N + i, pk); if (!(q > 0)) continue;
+        const b = at(i + PIPES[pk].ox, j + PIPES[pk].oy), mid = (a.s + b.s) / 2;
+        if ((a.t < eps) === (b.t < eps) || mid > reach[1] + slack || mid < -reach[-1] - slack) continue;
+        discharge += a.t < eps ? q : -q;
+      }
     }
   }
   return { discharge: Math.max(0, discharge), speed };
@@ -689,7 +708,7 @@ export function flowAcross(g, k, snap = CARD_SNAP_CELLS) {
 // (x, z m), the time from the start (s, the walk's, linear between its points, so a pond's V / Q is
 // spread across the pond and a hollow's wait is a jump in place), the ground (m), the water's depth
 // (m), the ground's change since the landscape was made (m; `change`, or 0), and the flow across
-// the stream there (flowAcross: on a channel through its deepest water within CARD_SNAP_CELLS, off
+// the stream there (flowAcross: on a channel through the water carrying the most within CARD_SNAP_CELLS, off
 // the channels its own cell's alone). Returns { n, along, x, z, t, ground, depth, change, flow,
 // seconds, metres, end }; seconds and end are the walk's.
 export function longProfile(g, start, change = null) {
