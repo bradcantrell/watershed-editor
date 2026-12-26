@@ -19,7 +19,7 @@ const NOT_THE_SPINS = {
   'sizes of buffers and batches, not of anything in the water': ['WORKGROUP_SIZE', 'GAUGE_PARTS', 'SUM_PARTS', 'LEDGER_FLUSH_STEPS'],
   'units': ['SECONDS_PER_YEAR', 'M2_PER_MI2'],
   'off in the spin: no rain, no spring, no brush': ['RAIN_DEFAULT_MM_PER_H', 'SPRING_DEFAULT_M3_PER_S', 'BRUSH_MAX_STEP_S'],
-  'the storm erosion, off in the spin': ['ECO_TAUC_PA', 'CRITICAL_SHEAR_PA'],
+  'the storm erosion, off in the spin (the last in the flux kernel that also writes the shear, which only the erosion runs: decision 141)': ['ECO_TAUC_PA', 'CRITICAL_SHEAR_PA', 'EROSION_MIN_DEPTH_M'],
   'rain splash, and the share of open water that evaporates, which the spin has none of': ['SPLASH_CC', 'SPLASH_GC', 'SPLASH_PH_M'],
   'divided out again: the routing carries runoff x area, and what reads it divides by the runoff': ['ANNUAL_RAINFALL_DEFAULT_MM'],
   "the long-term mode's erosion and soil, which the spin does not run (LongTerm.route alone)": ['ECO_LT_KSED_MULT', 'LT_COLD_FILL_SWEEPS_PER_CELL', 'LT_COURANT', 'LT_DT_MAX_YEARS', 'LT_DT_YEARS', 'LT_FLOODED_M', 'LT_F_F', 'LT_H_STAR', 'LT_K_BR', 'LT_K_SED', 'LT_M', 'LT_N', 'LT_PHI', 'LT_THICKNESS_LIMIT_M', 'LT_UPLIFT_M_PER_YR', 'LT_V_S', 'LT_WARM_SWEEPS_PER_CELL', 'SOIL_PRODUCTION_DEPTH_M', 'SOIL_PRODUCTION_MAX_M_PER_YR'],

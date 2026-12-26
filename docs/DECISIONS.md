@@ -2829,5 +2829,35 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   - Its exact size does not set the answer. At 1, 2 and 4 times, sediment out on Doyles River is 1.40, 1.41 and 1.42 m/Myr. With no bound 26 % more leaves. At half the bound 52 % less leaves, but that is no fair test: in even flow the shear equals the bound, so half the bound halves the real shear.
 - **Ground speed does not change the rate now:** sediment out over one storm, run dry, is 1.40, 1.41, 1.41 and 1.46 m/Myr at ground speeds 1, 20, 200 and 2000.
 - **Cost:** 16 water steps with erosion take 3.29 ms at 1024 (3.07 before) and 18.26 ms at 2048 (17.95 before).
+- **What `K_t` would have to be (measured, not changed).** Storms of 30-212 mm in 6 h were run dry on Doyles River at 1024, at ground speed 1, and what left the map was weighted by how often each depth comes (NOAA Atlas 14). At today's 1.5e-9 that gives 0.015 m/Myr. The middle of the Blue Ridge's measured 3.0-16 m/Myr (Duxbury et al. 2015), 6.93, needs about 290 times as much, 4.4e-7. A run at that value gave 6.92. For the ends of the range it is about 126 times (3.0) and 660 times (16).
+  - **Two halves of this are uncertain.** Storms smaller than the 1-year one carry half of the rate (3.5 of the 6.9), and Atlas 14 does not give how often they come: that was extrapolated. Without them `K_t` would be about twice as large. And the streams' flow between storms is left out: kept up all year it would add 2.5 m/Myr, and `K_t` would be about a quarter smaller. So `K_t` is good to a factor of about 2 or 3 at best.
+  - The measured rates are averages over thousands of years. They include what dissolves and what landslides bring, which the storms do not have. So the match is an order-of-magnitude setting, not a calibration.
+  - Counting six default storms (180 mm in 6 h) a year instead would give about 5 times today's `K_t`, and one a year about 30 times. That storm comes about once in 390 years there.
+  - **The other scenes at 290 times, as tests only:**
+
+    | | m/Myr | from storms under the 1-year one | between storms, not counted |
+    |---|---|---|---|
+    | Doyles River, 1024 (the fit) | 6.9 | 3.5 | 2.5 |
+    | Doyles River, 512 | 1.3 | 0.1 | 0 |
+    | Moormans River, 1024 | 2.1 | 1.2 | 0.6 |
+    | overview, 512 | 1.3 | 0.8 | 0.4 |
+    | overview, 1024 | 1.6 | 1.0 | 1.0 |
+
+    All four are below the measured range. Doyles River gives about 5 times less at 512 than at 1024. In big storms the two agree (187 mm: 76 and 69 micrometres), in small ones they do not (51 mm: 0.11 and 1.6). The cause was not traced. So a `K_t` fitted at one cell size does not carry over to another.
+- **Today's `K_t` at ground speed 200 against 290 times at ground speed 1,** one default storm at 1024 and 3 h after it, mm over the map:
+
+  | | sediment out | picked up by shear | by splash | cells at bare rock | largest cut / fill by the storm, m |
+  |---|---|---|---|---|---|
+  | Doyles River, law before, speed 200 | 0.134 | 4.76 | 11.5 | 1.334 % | 1.98 / 2.52 |
+  | Doyles River, today's `K_t`, 200 | 0.047 | 0.84 | 11.6 | 1.201 % | 0.62 / 0.79 |
+  | Doyles River, 290 times, 1 | 0.062 | 1.43 | 0.06 | 1.197 % | 0.79 / 1.02 |
+  | Doyles River, 290 times, 10 | 0.644 | 12.6 | 0.58 | 1.508 % | 1.75 / 4.02 |
+  | overview, law before, speed 200 | 0.029 | 24.4 | 18.2 | 0.500 % | 2.04 / 8.67 |
+  | overview, today's `K_t`, 200 | 0.0023 | 0.15 | 18.2 | 0.058 % | 0.33 / 0.54 |
+  | overview, 290 times, 1 | 0.0022 | 0.29 | 0.09 | 0.058 % | 0.48 / 0.76 |
+  | overview, 290 times, 10 | 0.021 | 2.71 | 0.91 | 0.092 % | 1.92 / 4.17 |
+
+  Before the storm 1.190 % and 0.043 % of the cells were bare rock. Slumping alone, without a storm, brings that to 1.204 % and 0.059 %. The two middle rows of each scene change the ground in nearly the same places: correlation 0.96 on Doyles River and 0.84 on the overview, with the slumping taken out. What differs is splash and creep, 200 times less at speed 1.
+- **At 290 times and ground speed 200** one default storm strips 6.6 % of the cells with soil to rock, and three strip 9.4 %. At ground speed 1 one storm strips 0.09 %.
 - **Checks:** 131 is new. 97 now tests law 2. 18 measures with the critical shear at 0, since the new law moves too little there at ground speed 1 to weigh against rounding, and holds the error at the normal setting in m^3.
 - **Revisit:** `makeFlux` in `model/water.js`; `feltCapacity` in `model/erosion.js`; checks 18, 97, 131; decisions 14, 113, 137; open items 52, 62, 63.
