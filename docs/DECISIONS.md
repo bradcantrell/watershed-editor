@@ -2796,3 +2796,38 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   0.001 m³/s is unaccounted for. Cells a larger river only clips, side channels and rivers from beyond the map are left out of the last two columns. The Rockfish no longer ponds: none of its cells carries over 1.0 times normal, and its cards read 0.79-0.92 at 60 s, 0.84-0.88 after an hour and 0.65-0.71 after a day without rain. The first minutes read low as before (open item 55).
   All 4,096 streamline leaves reach the edge at 512. At 1024 one does not: it ends in a pool on a small side channel (open item 61).
 - **Revisit:** `follow_down` in `tools/nhd_flowlines.py`; `line_order` in `tools/nhd_beds.py`; `loadBeds` and `bedsUnder` in `main.js`; `streamCard` in `model/leaf.js`; checks 124, 126, 129, 130; decisions 137, 138, 139.
+
+### 141. Storms erode by the friction of the moving water (Brad, 2026-12-26)
+
+- **The fault (open item 52).** The shear was taken from the slope of the water's surface, and a bank wet with rain counted as water standing higher. A deep still pool under a valley wall was cut by the wall's slope times its own depth, and each cut made the next larger.
+- **Decision:** the shear is the friction the flow itself feels, `tau = rho g n^2 v^2 / R^(1/3)`. The water's flux kernel writes it as it works out the flows (`makeFlux` with `SH`, `model/water.js`), with each pipe's own flow and the n it used in that step. The speed is the pipe's flow over the cell's own depth, not the cell's mean speed: where all the water leaves by one pipe, the mean gives about a fifth of `rho g h S`. In a channel cell the channel's own flow, area and `R = A / (w + 2 h)` count, and the ground beside it apart. It fits WebGPU's 8 storage buffers without splitting a kernel. The coefficient `K_t` is not changed.
+- **The law before** stays as law 2, for comparisons in dev only. It and the classic law give the same landscape bit for bit as before this change.
+- **In steady even flow** the shear is within 0.22 % of `rho g h S` for a sheet at three directions, and equals `rho g R S` in a channel (check 131). In a channel that is less than `rho g h S`, because its banks take part of the weight. A still pool under a wet bank loses nothing; the law before cut the same pool by up to 3.3 m.
+- **Pick-up by shear, before and after,** one storm of 6 h at ground speed 2000, m/Myr over the map, split by whether the water's own speed is enough to move soil:
+
+  | | fast enough | too slow, a wet bank beside it | too slow, no bank |
+  |---|---|---|---|
+  | Doyles River, 512 | 59.2, now 19.4 | 39.8, now 0.014 | 0.03, now 0.004 |
+  | Doyles River, 1024 | 54.0, now 19.6 | 21.2, now 0.008 | 1.1, now 0.001 |
+  | Moormans River, 1024 | 57.4, now 15.9 | 88.3, now 0.012 | 1.6, now 0.003 |
+  | overview, 512 | 54.6, now 1.7 | 91.9, now 0.019 | 1.4, now 0.006 |
+  | overview, 1024 | 55.6, now 3.2 | 199, now 0.014 | 7.0, now 0.004 |
+
+  Doyles River now gives the same at 512 and 1024. The overview does not: 1.7 against 3.3 at ground speed 1, about the ratio it had.
+- **Storm after storm** (Doyles River at 1024, 18 dry hours between, ground speed 2000), pick-up beside wet banks was 197, 4,352 and 15,298 m/Myr; it is now 0.012, 0.011 and 0.016.
+- **A bound:** the shear is held to `rho g R` times the steepest slope of the surface between wet cells, because a cell that is nearly empty has a noisy speed. The rule written before measuring was that the bound should be rare outside thin films: under 1 % of the cells deeper than 3 cm that can erode, and under 1 % of their carrying capacity. The second part failed, at 3-5 cm. The bound was kept all the same. During rain at 1024, on the three scenes:
+
+  | depth of water | cells it acts on | capacity it removes |
+  |---|---|---|
+  | under 3 cm | 12-14 % | 99 % |
+  | 3-4 cm | 0.9-3.0 % | 23-50 % |
+  | 4-5 cm | 0.4-1.2 % | 4-19 % |
+  | 5-10 cm | 0.04-0.07 % | 0.1-1.3 % |
+  | over 10 cm | under 0.1 % | 0.01 % or less |
+
+  - Why it was kept: on Doyles River and Moormans River 74-82 % of what it removes at 3-5 cm is in cells whose own speed is too slow to erode (open item 62).
+  - Its exact size does not set the answer. At 1, 2 and 4 times, sediment out on Doyles River is 1.40, 1.41 and 1.42 m/Myr. With no bound 26 % more leaves. At half the bound 52 % less leaves, but that is no fair test: in even flow the shear equals the bound, so half the bound halves the real shear.
+- **Ground speed does not change the rate now:** sediment out over one storm, run dry, is 1.40, 1.41, 1.41 and 1.46 m/Myr at ground speeds 1, 20, 200 and 2000.
+- **Cost:** 16 water steps with erosion take 3.29 ms at 1024 (3.07 before) and 18.26 ms at 2048 (17.95 before).
+- **Checks:** 131 is new. 97 now tests law 2. 18 measures with the critical shear at 0, since the new law moves too little there at ground speed 1 to weigh against rounding, and holds the error at the normal setting in m^3.
+- **Revisit:** `makeFlux` in `model/water.js`; `feltCapacity` in `model/erosion.js`; checks 18, 97, 131; decisions 14, 113, 137; open items 52, 62, 63.

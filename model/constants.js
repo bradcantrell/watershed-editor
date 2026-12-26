@@ -114,7 +114,7 @@ export const CAPACITY_DEPTH_LIMIT_M = 1;          // m; chosen, water deeper tha
 // rate (coefficient 1.5e-4 s/m), it inverted the pattern: hillslopes lowered everywhere and channels
 // filled (rank correlation with Landlab SPACE's lowering against drainage area -0.50). It stays
 // selectable as "classic", at its part 3 value 0.5 s/m, about 3,300 times faster than nature.
-export const CAPACITY_LAW = 1;                    // 0: classic (Mei/Stava); 1: excess shear stress
+export const CAPACITY_LAW = 1;                    // 0: classic (Mei/Stava); 1: excess shear stress, from the flow's own friction (decision 141); 2: the shear law before that, in dev only
 export const CLASSIC_NATURE_COEFF_S_PER_M = 1.5e-4;   // s/m; the classic coefficient set to match the 10Be rate on Doyles River (part 4 B3); that match is not valid as measured (open item 52)
 export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
 export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa; 50 chosen in that range
@@ -125,7 +125,8 @@ export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC T
 // thinning with slope; not picked again since. Run live, with plants, channels and ground water, 2.3 (1.2), below it
 // (decision 14's note). Ten times more runs away. Not valid as measured (2026-12-25, open item 52): these rates count
 // the sediment still in the water at the end of the run as lowering, and part of what was picked up came from
-// a false shear in nearly still water. So the coefficient is not calibrated to the 10Be range.
+// a false shear in nearly still water. So the coefficient is not calibrated to the 10Be range. All these
+// rates are the law's before decision 141 (2026-12-26), which took the false shear out; the coefficient was kept.
 export const SHEAR_TRANSPORT_COEFF = 1.5e-9;      // m^2/s per Pa^1.5
 // "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
 export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates

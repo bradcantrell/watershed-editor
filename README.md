@@ -9,7 +9,7 @@ It runs in the browser on the GPU (three.js with WebGPU) as a single page with a
 **Stage 1, ground and water**
 - Terrain at 10 m (1024 x 1024, 10 km, with a 2048 option for 20 km). The edges are open, and any of them can be walled.
 - Shallow water on the GPU, with 8 pipes per cell.
-- Storm erosion and deposition (an excess-shear law), plus soil creep.
+- Storm erosion and deposition (an excess-shear law, with the shear from the moving water's own friction), plus soil creep.
 - A long-term mode for thousands of years, using SPACE stream power over a filled surface, with uplift.
 - Tools for raise, lower, smooth, wall, channel and dam, with undo, and a section cut drawn like the flume's profile.
 - Map and 3D views, overlays (water depth, speed, cut and fill), saved scenes (.zip), stills and reels, and a guide.
@@ -47,7 +47,7 @@ The code is in three layers, `interface/` (sidebar, tools, keys, scenes, guide),
 
 ## Checks
 
-Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (130 checks). `node dev/harness.mjs 48` runs one check.
+Run `npm install` once (dev tooling only) and `npx playwright-core install chromium` once. Then `node dev/harness.mjs` runs the page headless in Playwright's Chromium on the real GPU and runs every check in `dev/checks/` (131 checks). `node dev/harness.mjs 48` runs one check.
 
 The checks open the page with `?start=noise`, so they start on the noise generator's hills. Check 48 covers the grown hills and the scene the app opens on. Several checks compare the model against references made offline, namely Landlab's drainage and SPACE runs on Doyles River, the 10Be erosion rates, and NLCD.
 

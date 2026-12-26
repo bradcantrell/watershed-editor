@@ -7,6 +7,9 @@
 // is 0, so that enough sediment moves to measure: under the shear law of decision 141 the default storm
 // picks up so little here at M = 1 that rounding alone is 1 % of it. A third run keeps the normal critical
 // shear and holds the error in m^3 instead, to what it was under the law before.
+// Measured 2026-12-26: at M = 1 with critical shear 0 the balance is off by 0.085 %, near the 0.1 %
+// allowed. That is rounding, not a leak: with 17 times the sediment of the normal run (13,867 m^3
+// against 799) the error is 1.6 times as large (11.7 m^3 against 7.4). A leak would grow with the sediment.
 export const name = 'sediment is conserved';
 
 const SPEEDUP = 1000;      // faster than nature, so every term of the balance is measurable in a short run; chosen
