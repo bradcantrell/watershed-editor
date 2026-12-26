@@ -7,8 +7,10 @@
 // Without it, the bare physics K_t was calibrated on (decision 14): from dry, none of those.
 // Each run: the app's default storm (30 mm/h, infiltration 6.8 mm/h), ground speed 2000,
 // WATER_H hours of water. Basin-average lowering = -(mean change of the ground over the map) /
-// ground years; also over the second half only (after the first adjustment). The ground change
-// maps go to out/analysis/ours-lowering-<coeff>[-nocreep].f32 (m, positive = lowered).
+// ground years; also over the second half only (after the first adjustment).
+// This lowering counts the sediment still in the water at the end of the run, so it is not what left the
+// map and cannot be set against a measured basin rate (open item 52).
+// The change maps go to out/analysis/ours-lowering-<coeff>[-nocreep].f32 (m, positive = lowered).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

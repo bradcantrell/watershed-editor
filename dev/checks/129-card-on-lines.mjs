@@ -58,6 +58,11 @@ function madeUp() {
   if (river.nameId !== 3 || river.tributary || above.nameId !== 3 || !above.tributary || gully.nameId !== 3 || !gully.tributary) throw new Error(`made up: names ${[river, above, gully].map((c) => `${c.nameId}${c.tributary ? ' (tributary of)' : ''}`).join(', ')}, not 3, 3 (tributary of), 3 (tributary of)`);
   const low = lines.order.slice(); lines.order.fill(3); const capped = streamCard(g, K(30, 34), names).order; lines.order.set(low);   // the ground's network says 5 there
   if (gully.order !== 5 || capped !== 3) throw new Error(`made up: the gully's order is ${gully.order} into a river of order 6 and ${capped} into one of order 3, not 5 and 3`);
+  // Rivers at the map's edge: one comes in with a brook joining it there (the James on the overview), one leaves with a side stream joining it there.
+  const at = { area: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1) }, put = (i, j, a) => { at.area[K(i, j)] = a; at.way[K(i, j)] = i < N - 1 ? E : -1; };
+  put(0, 10, 5e6); for (let i = 1; i < N; i++) put(i, 10, 9e8); for (let i = 20; i < N; i++) put(i, 40, i < N - 2 ? 6e8 : 9e8);
+  const off = offMapArea(at, N), inn = off[K(30, 10)], leaves = off[K(N - 1, 40)];
+  if (Math.abs(inn - 9e8) > 100 || leaves !== 0) throw new Error(`made up: a river that comes in where a brook joins it has ${inn / 1e6} km2 beyond the map, not 900; one that leaves where a stream joins it ${leaves / 1e6}, not 0`);
   return `river ${river.discharge} m3/s over ${river.area / 1e6} km2, gully ${gully.discharge} over ${gully.area / 1e6}, midway the river`;
 }
 

@@ -188,20 +188,21 @@ export function streamsWithLines(rec, lines, N, dx) {
   }
   return { area, next, beyond, aside };
 }
-// The part of each line cell's drainage area (m^2) whose streams come in over the map's edge: a line
-// that starts at the edge (LINE_EDGE_CELLS) with nothing on the map running into it brings its whole
-// area from beyond, and it is summed down the lines. The map gives such a river no water, so its flow
+// The part of each line cell's drainage area (m^2) whose streams come in over the map's edge: at the
+// edge (LINE_EDGE_CELLS), a line cell with under LINE_FED_SHARE of its area on the lines running into it
+// brings the rest from beyond, and it is summed down the lines. (Not only where nothing runs into it: the
+// James comes back onto the overview at a cell where a brook of 5 km^2 joins it; decision 140.) The map gives such a river no water, so its flow
 // is not set against normal where this is over a tenth (streamsWithLines). A river that leaves the map and
 // comes back counts too: its water left with it.
-const LINE_EDGE_CELLS = 1;   // cells from the outermost in which a line that starts has come in over the edge; chosen
+const LINE_EDGE_CELLS = 1;   // cells from the outermost in which a line may have come in over the edge; chosen
 export function offMapArea(lines, N) {
-  const n = N * N, off = new Float32Array(n), into = new Uint8Array(n), stack = [];
+  const n = N * N, off = new Float32Array(n), into = new Uint8Array(n), fed = new Float32Array(n), stack = [];
   const next = (k) => { const p = PIPES[lines.way[k]]; if (!p) return -1; const i = k % N + p.ox, j = Math.floor(k / N) + p.oy; return i >= 0 && j >= 0 && i < N && j < N && lines.area[j * N + i] > 0 ? j * N + i : -1; };
-  for (let k = 0; k < n; k++) if (lines.area[k] > 0) { const m = next(k); if (m >= 0) into[m]++; }
-  for (let k = 0; k < n; k++) if (lines.area[k] > 0 && !into[k]) {
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0) { const m = next(k); if (m >= 0) { into[m]++; fed[m] += lines.area[k]; } }
+  for (let k = 0; k < n; k++) if (lines.area[k] > 0) {
     const i = k % N, j = (k - i) / N;
-    if (Math.min(i, j, N - 1 - i, N - 1 - j) <= LINE_EDGE_CELLS) off[k] = lines.area[k];
-    stack.push(k);
+    if (Math.min(i, j, N - 1 - i, N - 1 - j) <= LINE_EDGE_CELLS && fed[k] < LINE_FED_SHARE * lines.area[k]) off[k] = lines.area[k] - fed[k];
+    if (!into[k]) stack.push(k);
   }
   while (stack.length) { const k = stack.pop(), m = next(k); if (m < 0) continue; off[m] += off[k]; if (!--into[m]) stack.push(m); }
   for (let k = 0; k < n; k++) if (lines.area[k] > 0) off[k] = Math.min(off[k], lines.area[k]);
