@@ -4,7 +4,9 @@
 //   water flows (new pipe flows F2)
 //   1. transport: sediment moves with the water through the same eight pipes
 //   water depths
-//   1b. chanDepth: the depth the flow erodes with, in the channel inside the cell
+//   (the water's flux kernel has also written the shear its flow puts on the bed: decision 141)
+//   1b. only for the laws on the surface's slope (classic): chanDepth, the depth the flow erodes with
+//      in the channel inside the cell
 //   2. exchange:  below capacity the flow picks up soil (rock far more slowly), above it drops sediment
 //   3. apply:     the bed change of step 2 goes into terrain.change
 //   4. slumpOut:  where the ground is steeper than the angle of repose, soil slides to the lower neighbour
@@ -38,7 +40,7 @@ export class Erosion {
     const n = terrain.cellCount;
     this.sed = instancedArray(n, 'float');      // m, suspended sediment
     this.sed2 = instancedArray(n, 'float');     // m, after transport, before exchange
-    this.step = instancedArray(n, 'vec2');      // x: m, this step's bed change from exchange; before it, x the depth the flow erodes with and y the overbank depth (chanDepth, the channel inside the cell)
+    this.step = instancedArray(n, 'vec2');      // x: m, this step's bed change from exchange; before it, x the shear on the bed of the channel inside the cell and y on the ground (Pa; model/water.js, makeFlux), or for the laws on the surface's slope the depth the flow erodes with and the overbank depth (chanDepth)
     this.slump = instancedArray(n, 'vec4');     // m, soil sliding to W, E, N, S this step
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
@@ -46,6 +48,7 @@ export class Erosion {
     this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
       law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
+      shearBound: uniform(1),   // the friction shear is held to this many times the steepest wet slope's; 1 always, other values only to test what the bound does (decision 141)
       speedup: uniform(C.NATURE_SPEEDUP_DEFAULT), splashSeconds: uniform(0) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
@@ -105,8 +108,10 @@ export class Erosion {
     });
     this.k.transport = makeTransport(F2); this.k.transportA = makeTransport(w.flux);
 
-    // 2. Exchange with the bed (reads the new depths and speeds).
-    this.k.exchange = perCell((i, x, y) => {
+    // 2. Exchange with the bed (reads the new depths and speeds). Built twice: 'exchange' for the laws
+    // that work from the surface's slope (classic, and the shear law before decision 141, kept for
+    // before-and-after runs), 'exchangeFelt' for the shear law, from the shear the flux kernel wrote.
+    const slopeCapacity = (i, x, y) => {
       const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length();
       // Slope of the water surface, not of the bed: in a pool the surface is flat, so a pool
       // fills in instead of digging itself deeper (with the bed slope, pits ran away).
@@ -118,9 +123,9 @@ export class Erosion {
       const gz = eta(idx(x, y.add(1))).sub(eta(idx(x, y.sub(1)))).div(2 * dx);
       const g = sqrt(gx.mul(gx).add(gz.mul(gz)));
       const sinA = max(g.div(sqrt(g.mul(g).add(1))), C.CAPACITY_MIN_SIN_SLOPE);
-      // Capacity, two laws (switch u.law):
+      // Capacity, two laws (switch u.law; the third, the shear law, is feltCapacity below):
       // 0: concentration = coeff x speed x sin(slope), times min(depth, 1 m) (Mei et al. 2007; Stava et al. 2008)
-      // 1: excess shear stress. tau = rho g h S on the water-surface slope; sediment flux per unit
+      // 2: excess shear stress on the surface's slope. tau = rho g h S on the water-surface slope; sediment flux per unit
       //    width the flow can carry q_s = K_t (tau - tau_c)^1.5 (the Meyer-Peter and Mueller 1948
       //    form), held in the water as q_s / speed (m of sediment per cell area).
       // In the channel inside the cell (1b): the shear on the channel's bed from its own depth h_c,
@@ -142,6 +147,26 @@ export class Erosion {
       // "Faster than nature" multiplies the capacity (capped like the rest at CAPACITY_MAX_CONCENTRATION x depth).
       const capLaw = select(this.u.law.greaterThan(0.5), capShear, capMei).mul(this.u.speedup);
       const cap = select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
+      return cap;
+    };
+    // The shear law (law 1, the default; decision 141): the same excess shear and capacity, with the
+    // shear from the friction the flow itself felt (model/water.js, makeFlux with SH; in dZ until this
+    // kernel writes the bed change there): x on the bed of the channel inside the cell, over its share
+    // w / dx of the cell's width, y on the ground (beside the channel, or all of it off the channels).
+    // The surface's slope read a rain-wet bank as water standing higher, so a deep still pool under a
+    // valley wall was cut by the wall's slope times its own depth (open item 52).
+    const feltCapacity = (i) => {
+      const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length(), f = CH.element(i).toVar(), tau = dZ.element(i).toVar();
+      const on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25)), share = select(on, min(f.z.div(dx), 1), float(0)).toVar();
+      const qsOf = (t) => { const excess = max(t.sub(this.u.tauC.mul(vv.z)), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };
+      const qs = qsOf(tau.x).mul(share).add(qsOf(tau.y).mul(float(1).sub(share)));
+      const capLaw = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION)).mul(this.u.speedup);
+      // In a channel cell the water stands w wide, so its depth there is d dx / w or more.
+      const hc = select(on, d.div(max(share, 1e-6)), d);
+      return select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
+    };
+    const makeExchange = (capacity) => perCell((i, x, y) => {
+      const cap = capacity(i, x, y);
       const s = S2.element(i), soil = T.element(i);
       const want = cap.sub(s).mul(C.EROSION_RATE_PER_S * dt);                       // > 0: pick up
       const eSoil = min(max(want, 0), soil.div(M));
@@ -157,6 +182,9 @@ export class Erosion {
       dZ.element(i).assign(vec2(e.mul(M).negate(), 0));
       T.element(i).assign(select(outlet, soil, max(soil.sub(eSoil.mul(M)).add(select(want.greaterThan(0), float(0), dep.mul(M))), 0)));
     });
+    this.k.exchange = makeExchange(slopeCapacity);
+    this.k.exchangeFelt = makeExchange(feltCapacity);
+    this.shearFlux = w.makeShearFlux(dZ, this.u.shearBound);
 
     // 3. Apply the exchange to the bed.
     this.k.apply = perCell((i) => { Z.element(i).addAssign(dZ.element(i).x); });
@@ -270,9 +298,11 @@ export class Erosion {
   // Erosion on: the water step carries sediment and changes the bed. Off: the bed stays put.
   setEnabled(on) {
     this.enabled = !!on;
+    const felt = this.law === 'shear', bed = felt ? [this.k.exchangeFelt] : [this.k.chanDepth, this.k.exchange];
     this.water.setCoupled(this.enabled ? {
+      flux: felt ? this.shearFlux : null,
       afterFlux: { B: [this.k.transport], A: [this.k.transportA] },
-      afterDepth: this.fusedApply ? [this.k.chanDepth, this.k.exchange, this.k.slumpOutApply, this.k.slumpInApply] : [this.k.chanDepth, this.k.exchange, this.k.apply, this.k.slumpOut, this.k.slumpIn],
+      afterDepth: this.fusedApply ? [...bed, this.k.slumpOutApply, this.k.slumpInApply] : [...bed, this.k.apply, this.k.slumpOut, this.k.slumpIn],
       afterBatch: (waterSeconds) => this._afterBatch(waterSeconds),
     } : null);
   }
@@ -294,10 +324,15 @@ export class Erosion {
     const u = this.u;
     return u.speedup.value * (u.law.value > 0.5 ? 1 : u.capCoeff.value / C.CLASSIC_NATURE_COEFF_S_PER_M);
   }
-  get law() { return this.u.law.value > 0.5 ? 'shear' : 'classic'; }
-  // Capacity law and its constants: law 0 classic (Mei/Stava), 1 excess shear stress.
+  get law() { return ['classic', 'shear', 'slope shear'][this.u.law.value]; }
+  // Capacity law and its constants: law 0 classic (Mei/Stava), 1 excess shear stress, from the flow's
+  // own friction; 2 the shear law before decision 141, on the surface's slope, for comparisons in dev only.
   setCapacityLaw({ law, tauC, kT } = {}) {
-    if (law !== undefined) this.u.law.value = law;
+    if (law !== undefined && law !== this.u.law.value) {
+      if (![0, 1, 2].includes(law)) throw new Error(`Erosion: unknown law ${law}`);
+      this.u.law.value = law;
+      if (this.enabled) this.setEnabled(true);   // each law has its own kernels
+    }
     if (tauC !== undefined) this.u.tauC.value = Math.max(0, tauC);
     if (kT !== undefined) this.u.kT.value = Math.max(0, kT);
   }
@@ -339,6 +374,12 @@ export class Erosion {
   async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }
   readSuspended() { return this._read(this.sed); }
   readLedger() { return this._read(this.ledger); }
+  // The shear the flow now puts on the bed (Pa), two a cell: on the channel's bed, on the ground. Works the
+  // next step's flows out once more, into the buffer that step writes anyway, so nothing else changes.
+  readShear() {
+    this.renderer.compute(this.water.mode === 'pingpong' && this.water.cur ? this.shearFlux.A : this.shearFlux.B);
+    return this._read(this.step);
+  }
 
   dispose() { for (const b of [this.sed, this.sed2, this.step, this.slump, this.ledger, this.creepFlow, this.creepAcc]) b.value.dispose?.(); }
 }

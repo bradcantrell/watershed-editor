@@ -3,7 +3,7 @@
 // spread over the cell). On check 93's made ground (a trough one cell wide down a plane of slope
 // SLOPE, every trough cell a channel cell WIDTH_M wide with its bed BED_M below the ground, the field
 // set by hand and frozen, a spring of Q at the west end), the water run to steady flow with erosion
-// off, then one water step with erosion on (the excess-shear law, its critical shear lowered to
+// off, then one water step with erosion on (the excess-shear law on the surface's slope, its critical shear lowered to
 // TAU_C_PA so the film beside it would erode too). Halfway down, the bed's change in that step is
 // what the exchange's formula gives from the depths, speeds and slopes read back, worked out here:
 //   tau = rho g h S on the water surface's slope; q_s = K_t (tau - tau_c)^1.5;
@@ -12,7 +12,9 @@
 // to TOL, below bankfull (h_c = d dx / w, no overbank) and above (h_c = hb + overbank).
 // Reported for scale: what the same water would pick up as a film over the whole cell (h = d, the
 // erosion before part 4), and the change at a dry wall cell beside the trough (none).
-export const name = 'the channel inside the cell: erosion from the channel\'s depth, spread over the cell';
+// This is the shear law before decision 141 (law 2, on the surface's slope, kept in dev for comparisons);
+// the law the page runs is check 131's.
+export const name = 'the shear law before decision 141 (law 2): the channel inside the cell, from its depth, spread over the cell';
 
 const N = 256, DX = 10;            // cells, m (check 93's ground)
 const SLOPE = 0.005;               // m/m; chosen
@@ -49,7 +51,7 @@ export async function run(page) {
         const sp = new Float32Array(n); sp[trough[1]] = Q; w.water.setSpringField(sp);
         const steps = Math.round(RUN_S / w.water.dt);
         for (let s = 0; s < steps; s += 2000) { w.water.step(Math.min(2000, steps - s)); await q.onSubmittedWorkDone(); }
-        E.setCapacityLaw({ law: 1, tauC: TAU_C_PA }); E.setMorphFactor(1); E.setEnabled(true);
+        E.setCapacityLaw({ law: 2, tauC: TAU_C_PA }); E.setMorphFactor(1); E.setEnabled(true);
         const g0 = await w.terrain.readGround(), z0 = await read(w.terrain.change), soil = await read(w.terrain.soil);
         w.water.step(1); await q.onSubmittedWorkDone();
         const z1 = await read(w.terrain.change), d = await w.water.readDepth(), V = await w.water.readVelocityRaw();

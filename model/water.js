@@ -99,7 +99,9 @@ export class Water {
     const F2 = this.flux2;
     const slot = (k, p) => k.mul(2).add(p.buf === 'A' ? 0 : 1);
     // Built for both orders of the two flow buffers (decision 76): the old flows in Fo, the new in Fn.
-    const makeFlux = (Fo, Fn) => perCell((i, x, y) => {
+    // With SH (a vec2 a cell) the kernel also writes the shear its flows put on the bed, for the
+    // erosion (friction shear, below); the flows are the same either way (check 131).
+    const makeFlux = (Fo, Fn, SH = null, shearBound = null) => perCell((i, x, y) => {
       const F = Fo, F2 = Fn;
       const z = t._ground(i).toVar(), d = D.element(i).toVar(), eta = z.add(d).toVar();
       const sf = SF.element(i).toVar();
@@ -120,6 +122,7 @@ export class Water {
       };
       const ci = chan(i, d, z);
       eta.assign(ci.eta);
+      const felt = [];   // with SH: what each pipe's water felt this step
       const out = PIPES.map((p, pk) => {
         const { ix, iy, inside } = pipeInside(p, x, y, N);
         const back = pipeInside(PIPES[p.opp], x, y, N).inside;
@@ -182,6 +185,15 @@ export class Water {
         const pushedF = max(qfOld.add(hflow.mul(eta.sub(etan)).mul(dt * g).mul(bf.div(L))), 0);
         const frictionF = float(1).add(qfOld.mul(n.mul(n)).mul(dt * g).div(max(bf, 1e-6)).div(hf.mul(hf).mul(cbrt(hf))));
         const qf = select(ok.and(bf.greaterThan(1e-6)), min(pushedF.div(frictionF), fCap.mul(bf.div(b))), float(0));
+        if (SH) {
+          const beside = bf.greaterThan(1e-6), wet = inside.and(D.element(j).greaterThan(C.EROSION_MIN_DEPTH_M));
+          felt.push({
+            n, qc: select(link, qc, float(0)).toVar(),                                                 // m^3/s in the channel
+            q: select(link, select(beside, qf.div(max(bf, 1e-6)), float(0)), plain.div(b)).toVar(),   // m^2/s, per unit width, over the ground
+            s: select(wet, eta.sub(etan).abs().div(L), float(0)).toVar(),                              // surface slope to a wet neighbour
+            sc: select(link.and(wet), eta.sub(etac).abs().div(L), float(0)).toVar(),                   // the same along the channel
+          });
+        }
         return select(link, qc.add(qf), plain).toVar();
       });
       const sum = out.reduce((a, q) => a.add(q)).toVar();
@@ -189,7 +201,38 @@ export class Water {
       const k = select(sum.greaterThan(0), min(float(1), d.mul(area).div(sum.mul(dt))), float(1));
       F2.element(i.mul(2)).assign(vec4(out[0], out[1], out[2], out[3]).mul(k));
       F2.element(i.mul(2).add(1)).assign(vec4(out[4], out[5], out[6], out[7]).mul(k));
+      if (!SH) return;
+      // The shear on the bed from the friction the flow itself felt in this step (decision 141):
+      //   tau = rho g n^2 v^2 / R^(1/3), v = q / h,
+      // with each pipe's own flow and the n it was given above. In steady even flow the friction
+      // balances the slope, so it is rho g R S (rho g h S for a sheet, R = h); in still water it is 0
+      // whatever stands beside it. Over the ground: a pipe feels the slope's part along itself, so in
+      // even flow the two axis pipes' shears are the shear's x and z parts, and the two diagonals' its
+      // parts along the diagonals; the larger of the two sums (a valley one cell wide uses one pair
+      // only). h is this cell's own depth, not the pipe's: over a pool's lip the pipe is shallow, but
+      // the pool's floor feels the pool. In the channel: v = Q / A, A = w h, R = A / (w + 2 h) with
+      // this cell's channel; the ground beside it by the depth over the banks.
+      // Bounded by rho g R times the surface's steepest slope between wet cells (put together the same
+      // way): as a cell empties, its flow over its depth is noise. k: what the cell could send.
+      const rhoG = C.WATER_DENSITY_KG_PER_M3 * g;
+      const wide = min(ci.w.div(dx), 1), hch = eta.sub(ci.bed);
+      const h = select(ci.on, max(eta.sub(z), 0), d).toVar();
+      const fr = max(h, C.EROSION_MIN_DEPTH_M).toVar(), drag = k.mul(k).mul(rhoG).div(fr.mul(fr).mul(cbrt(fr))).toVar();
+      const part = (p) => { const f = felt[p]; return f.q.mul(f.n).mul(f.q.mul(f.n)); };
+      const both = (a, b2) => a.mul(a).add(b2.mul(b2)).sqrt();
+      const tau = max(both(part(1).sub(part(0)), part(3).sub(part(2))), both(part(7).sub(part(4)), part(6).sub(part(5)))).mul(drag);
+      const steep = (a, b2) => max(felt[a].s, felt[b2].s);
+      const most = max(both(steep(0, 1), steep(2, 3)), both(steep(4, 7), steep(5, 6))).mul(h).mul(rhoG);
+      const Ac = max(hch.mul(ci.w), 1e-6).toVar(), Rc = Ac.div(ci.w.add(hch.mul(2))).toVar();
+      const vc = felt.reduce((a, f) => max(a, f.qc), float(0)).mul(k).div(Ac), sc = felt.reduce((a, f) => max(a, f.sc), float(0));
+      const tauC = vc.mul(vc).mul(rhoG * C.CHANNEL_N_S_PER_M_1_3 ** 2).div(cbrt(max(Rc, 1e-6))), mostC = Rc.mul(sc).mul(rhoG);
+      const held = (t, m) => min(t, m.mul(shearBound));
+      SH.element(i).assign(vec2(
+        select(ci.on.and(hch.greaterThan(C.EROSION_MIN_DEPTH_M)).and(wide.greaterThan(0)), held(tauC, mostC), float(0)),
+        select(h.greaterThan(C.EROSION_MIN_DEPTH_M), held(tau, most), float(0))));
     });
+    // For a model that needs the bed's shear (model/erosion.js), for either order of the flow buffers.
+    this.makeShearFlux = (SH, shearBound) => ({ B: makeFlux(F, F2, SH, shearBound), A: makeFlux(F2, F, SH, shearBound) });
     this.k.flux = makeFlux(F, F2);   // 'copy': always F -> F2 (the depth kernel copies F2 back into F)
     this.k.fluxAB = this.k.flux; this.k.fluxBA = makeFlux(F2, F);
 
@@ -355,7 +398,8 @@ export class Water {
   // ---- actions ---------------------------------------------------------------
 
   // Other models that move with the water (erosion) add kernels to each step:
-  // afterFlux runs between the new flows and the new depths, afterDepth at the end;
+  // afterFlux runs between the new flows and the new depths, afterDepth at the end; flux, if given,
+  // { A, B } by the buffer the new flows go to, takes the flux kernel's place (makeShearFlux);
   // afterBatch(waterSeconds) is called once after each call to step().
   setCoupled(coupled) {
     this.coupled = coupled;   // { afterFlux: [...], afterDepth: [...] } or null
@@ -383,11 +427,12 @@ export class Water {
       this._batch = [];
       const af = this.coupled?.afterFlux, b = this.coupled?.afterDepth ?? [];
       const after = (buf) => (Array.isArray(af) ? af : af?.[buf]) ?? [];   // coupled kernels that read the new flows, by the buffer they are in
+      const toB = this.coupled?.flux?.B ?? this.k.fluxAB, toA = this.coupled?.flux?.A ?? this.k.fluxBA;
       let cur = this.cur;
       for (let s = 0; s < n; s++) {
-        if (this.mode === 'copy') this._batch.push(this.k.flux, ...after('B'), this.k.depth, ...b);
-        else if (cur === 0) { this._batch.push(this.k.fluxAB, ...after('B'), this.k.depthB, ...b); cur = 1; }
-        else { this._batch.push(this.k.fluxBA, ...after('A'), this.k.depthA, ...b); cur = 0; }
+        if (this.mode === 'copy') this._batch.push(toB, ...after('B'), this.k.depth, ...b);
+        else if (cur === 0) { this._batch.push(toB, ...after('B'), this.k.depthB, ...b); cur = 1; }
+        else { this._batch.push(toA, ...after('A'), this.k.depthA, ...b); cur = 0; }
         if ((s + 1) % C.LEDGER_FLUSH_STEPS === 0 || s === n - 1) this._batch.push(this.k.flushLedger);   // decision 75
       }
       this._batchN = n; this._batchCur = this.cur; this._batchEnd = cur;
