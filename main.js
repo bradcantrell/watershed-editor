@@ -31,6 +31,7 @@ import { makeZip, readZip } from './interface/zip.js';
 import { Activity } from './interface/activity.js';
 import { StepClock, SPEED_S_PER_S, SEASON_FOLLOWS_S_PER_S, SPEED_SHORT_SHARE, clockDate, clockStartFor, speedText } from './interface/clock.js';
 import { classifyDevice, gridCap, POWER_MODES, FALLBACK_GRID, SMALL_GRID, UNKNOWN_FRAME_MS } from './interface/device.js';
+import { spunKeyOf } from './model/spunKey.js';
 import { downsampleHeights, downsampleClasses, downsampleChannels, downsampleLabels } from './model/resample.js';
 
 const SCULPT_TOOLS = new Set(['raise', 'lower', 'smooth', 'flatten']);
@@ -167,7 +168,7 @@ const CARD_LOW_BANDS = [[0.05, 'less than a twentieth of normal'], [0.15, 'about
 const CARD_NAME = (n) => n;
 const CARD_TRIBUTARY = (n) => `unnamed tributary of ${n}`;
 const CARD_UNNAMED = 'unnamed stream';
-const CARD_ON_LINE = 'stream';   // on a river's surveyed line, whose name the card does not know yet (open item 58)
+const CARD_ON_LINE = 'stream';   // on a river's surveyed line with no name on it or below it, or a cell a larger river only clips
 const CARD_AREA = (a) => `drains ${a} km&sup2;`;
 const CARD_FLOW = (q, against) => `carrying ${q} m&sup3;/s, ${against}`;
 const CARD_FLOW_ALONE = (q) => `carrying ${q} m&sup3;/s`;   // a river with much of its basin off the map, or a side channel: not set against normal
@@ -577,10 +578,10 @@ async function start() {
     if (kind === 'grown') { if (!GROWN_SEEDS.includes(seed)) throw new Error(`no grown landscape for seed ${seed}`); scene = `scenes/grown-${seed}/scene.json`; }
     if (kind === 'scene' || kind === 'grown') { loaded = shrinkScene(await loadScene(scene), state.gridCap); size = loaded.meta.size; cellSize = loaded.meta.cellSize_m; }
     // The rivers' beds along NHD's lines, if the scene ships them (decision 137), or a saved scene's own.
-    let bedOver = kind === 'heights' ? data.beds ?? null : null, bedsId = null;
+    let bedOver = kind === 'heights' ? data.beds ?? null : null, bedsId = null, lineNames = null;
     if (kind === 'scene' && beds) {
       const b = await loadBeds(scene, loaded.meta, size);
-      if (b) { bedOver = bedsUnder(loaded.heights, b); bedsId = b.id; }
+      if (b) { bedOver = bedsUnder(loaded.heights, b); bedsId = b.id; const grid = new Uint16Array(size * size); b.cell.forEach((k, q) => { grid[k] = b.name[q]; }); lineNames = { grid, table: b.table }; }
     }
     state.scene = kind === 'scene' && loaded ? { url: scene, meta: loaded.meta } : null;   // for the map looks' inked streams (decision 125)
     if (kind === 'heights') { size = data.size; cellSize = data.cellSize; }
@@ -663,7 +664,7 @@ async function start() {
     channel.frozen = false; channel.setBedOver(bedOver); channel.seed();   // the channel cells from the steady start's base flow (decision 112); a check's frozen field ends with its landscape
     state.underReadout = null;
     state.landcover = loaded?.landcover ?? null;
-    state.names = loaded?.names ?? null;
+    state.names = loaded?.names ?? lineNames;   // the scene's own names, else its rivers' lines' (open item 60)
     hideCard();
     await startPlants(plants ?? (loaded?.landcover ? 'nlcd' : 'suitability'), { fresh: true });
     view.setPlants(true);
@@ -701,17 +702,8 @@ async function start() {
   // would build is not the one the state was made with (a check's own zone settings), or if the rivers' beds are
   // not those it was made on (bedsId: their file's id in meta.nhdBeds, null without beds).
   // The key covers the constants, not a check's setGroundwater: the zone is compared on its own.
-  // The key of the constants a spun-up state depends on (the water, the ground's water, the plants'
-  // effects on them): FNV-1a over their names and values. A file made under other values is stale.
-  const SPUN_KEY_PREFIXES = ['SUB_', 'ECO_', 'WATER_', 'INFILTRATION_', 'EVAPORATION_', 'MANNING_', 'SURFACE_', 'CELL_SIZE_', 'CHANNEL_', 'GROUNDWATER_'];
+  const spunKey = () => spunKeyOf(C);   // the constants a state depends on (model/spunKey.js)
   const FT_M = 0.3048;   // m per foot (the bankfull curves are in feet, as model/channel.js)
-  const SPUN_FORMAT = 2;   // the file's layout, in the key too: 2 adds the channel field (open item 45); a file of another layout is stale
-  function spunKey() {
-    const text = JSON.stringify([['SPUN_FORMAT', SPUN_FORMAT], ...Object.keys(C).filter((k) => SPUN_KEY_PREFIXES.some((p) => k.startsWith(p))).sort().map((k) => [k, C[k]])]);
-    let h = 0x811c9dc5;
-    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-    return h.toString(16).padStart(8, '0');
-  }
   async function loadSpun(url, meta, n, bedsId = null) {
     const e = meta.spun?.[String(n)];
     if (!e) return null;
@@ -744,7 +736,8 @@ async function start() {
   }
   // A scene's beds for an n grid (meta.nhdBeds[n], tools/nhd_beds.py; decision 137): each cell on an
   // NHD line, its bed's low line on the 10 m ground (m, falling downstream), its
-  // drainage area and its way down along the line (the pipe's index; 255 none).
+  // drainage area and its way down along the line (the pipe's index; 255 none), and the line's Strahler
+  // order (0 on a side channel) and name (0 none, k the k-th of meta.nhdBeds.names).
   async function loadBeds(url, meta, n) {
     const e = meta.nhdBeds?.[String(n)];
     if (!e) return null;
@@ -752,12 +745,14 @@ async function start() {
     const r = await fetch(new URL(e.file, new URL(url, location.href)));
     if (!r.ok) throw new Error(`scene ${url}: beds ${r.status}`);
     const b = await inflateRaw(new Uint8Array(await r.arrayBuffer())), m = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
-    if (m !== e.cells || b.byteLength !== 4 + 13 * m) throw new Error(`scene ${url}: beds for ${n} hold ${b.byteLength} bytes for ${e.cells} cells`);
-    const cell = new Uint32Array(b.buffer.slice(b.byteOffset + 4, b.byteOffset + 4 + 4 * m)), line = new Float32Array(b.buffer.slice(b.byteOffset + 4 + 4 * m, b.byteOffset + 4 + 8 * m)), km2 = new Float32Array(b.buffer.slice(b.byteOffset + 4 + 8 * m, b.byteOffset + 4 + 12 * m)), way = b.subarray(4 + 12 * m, 4 + 13 * m);
+    if (m !== e.cells || b.byteLength !== 4 + 16 * m) throw new Error(`scene ${url}: beds for ${n} hold ${b.byteLength} bytes for ${e.cells} cells`);
+    const cell = new Uint32Array(b.buffer.slice(b.byteOffset + 4, b.byteOffset + 4 + 4 * m)), line = new Float32Array(b.buffer.slice(b.byteOffset + 4 + 4 * m, b.byteOffset + 4 + 8 * m)), km2 = new Float32Array(b.buffer.slice(b.byteOffset + 4 + 8 * m, b.byteOffset + 4 + 12 * m)), way = b.subarray(4 + 12 * m, 4 + 13 * m), order = b.slice(4 + 13 * m, 4 + 14 * m), name = new Uint16Array(b.buffer.slice(b.byteOffset + 4 + 14 * m, b.byteOffset + 4 + 16 * m)), table = meta.nhdBeds.names;
+    if (!Array.isArray(table)) throw new Error(`scene ${url}: the beds have no table of names`);
+    for (const v of name) if (v > table.length) throw new Error(`scene ${url}: beds for ${n} give a name ${v} of ${table.length}`);
     for (const k of cell) if (k >= n * n) throw new Error(`scene ${url}: beds for ${n} name cell ${k}`);
     for (const v of way) if (v > 7 && v !== 255) throw new Error(`scene ${url}: beds for ${n} give a way down ${v}`);
     if (!e.id) throw new Error(`scene ${url}: beds for ${n} have no id`);
-    return { cell, line, km2, way, id: e.id };
+    return { cell, line, km2, way, order, name, table, id: e.id };
   }
   // The beds under the ground (decision 137). The 10 m ground's low line along a stream lies the DEM's
   // cut, CHANNEL_DEM_CUT_M, under the channel's banks (decision 113), so the bed lies the bankfull
@@ -768,12 +763,13 @@ async function start() {
   // drainage area (-1 off the lines).
   function bedsUnder(h, b) {
     const n = Math.sqrt(h.length), bed = new Float64Array(h.length).fill(NaN), into = new Uint8Array(h.length);
-    const over = { depth: new Float32Array(h.length).fill(-1), way: new Int8Array(h.length).fill(-1), area: new Float32Array(h.length).fill(-1) };
+    const over = { depth: new Float32Array(h.length).fill(-1), way: new Int8Array(h.length).fill(-1), area: new Float32Array(h.length).fill(-1), order: new Uint8Array(h.length) };
     for (let q = 0; q < b.cell.length; q++) {
       const k = b.cell[q], da = Math.max(b.km2[q], 1e-6) * 1e6 / C.M2_PER_MI2, dbf = C.CHANNEL_BF_DEPTH[0] * FT_M * da ** C.CHANNEL_BF_DEPTH[1];
       bed[k] = Math.min(h[k], b.line[q]) - Math.max(dbf - C.CHANNEL_DEM_CUT_M, 0);
       over.way[k] = b.way[q] === 255 ? -1 : b.way[q];
       over.area[k] = Math.max(b.km2[q], 1e-6) * 1e6;
+      over.order[k] = b.order[q];
     }
     const next = (k) => { if (over.way[k] < 0) return -1; const p = PIPES[over.way[k]], i = k % n + p.ox, j = Math.floor(k / n) + p.oy, m = j * n + i; return i < 0 || j < 0 || i >= n || j >= n || Number.isNaN(bed[m]) ? -1 : m; };
     for (const k of b.cell) { const m = next(k); if (m >= 0) into[m]++; }
@@ -961,7 +957,7 @@ async function start() {
       CARD_AREA(km2 >= 1 ? km2.toFixed(1) : km2.toFixed(2)),
       ...flow,
       ...(c.fromBeyond ? [CARD_OFF_MAP] : []),
-      ...(c.order > 0 ? [CARD_ORDER(c.order)] : []),   // 0: a stream a flood has buried, off the D8 network (model/leaf.js streamCard)
+      ...(c.order > 0 ? [CARD_ORDER(c.order)] : []),   // 0: a stream a flood has buried, off the D8 network, or a side channel (model/leaf.js streamCard)
       ...(c.flowUnknown && trip === CARD_UNKNOWN ? [] : [trip]),   // said once
     ];
   }
@@ -1152,7 +1148,7 @@ async function start() {
   // Scene file: a .zip with scene.json (what the landscape is, every control, walls, springs and
   // the clocks) and the ground, soil, water and springs as float32 grids.
   async function sceneFiles() {
-    const beds = channel.savedBeds();   // the rivers' beds, if the landscape has them (decision 137): sparse, four values a line cell
+    const beds = channel.savedBeds();   // the rivers' beds, if the landscape has them (decision 137): sparse, five values a line cell
     const [h, z, soil, depth, springs, plants] = await Promise.all([terrain.readHeights(), terrain.readChange(), terrain.readSoil(), water.readDepth(), water.readSpringField(), ecology.readState()]);
     const controls = {};
     for (const el of document.querySelectorAll('#sidebar input[data-param], #sidebar select[data-param]')) controls[el.dataset.param] = el.value;
@@ -1173,9 +1169,10 @@ async function start() {
       beavers: await beaver.saveState(),
       // Stream names (stage 4 part 3): u16 a cell, 0 none, k the k-th of the table.
       names: state.names ? { file: 'names.u16', table: state.names.table } : null,
-      // The rivers' beds along NHD's lines (decision 137): float32 x 4 a line cell: the cell's index,
-      // its bed's depth below the ground (m), its way down (the pipe's index, -1 none), its drainage area (m^2).
-      beds: beds ? 'beds.f32' : null,
+      // The rivers' beds along NHD's lines (decision 137): float32 x bedsValues a line cell: the cell's index,
+      // its bed's depth below the ground (m), its way down (the pipe's index, -1 none), its drainage area (m^2),
+      // the line's Strahler order (0 on a side channel; files saved before it have four values and no bedsValues).
+      beds: beds ? 'beds.f32' : null, ...(beds ? { bedsValues: 5 } : {}),
     };
     return [{ name: 'scene.json', data: JSON.stringify(scene, null, 2) },
       { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs },
@@ -1209,7 +1206,7 @@ async function start() {
     const f32 = (name, opt) => fk(name, 1, opt);
     const data = { heights: f32('heights.f32'), size: n, cellSize: scene.landscape.cellSize_m * fct, title: scene.landscape.title };
     // The rivers' beds, on the grid they were saved on (averaged down, the bankfull rule sets them).
-    if (scene.beds && fct === 1) { const b = need(scene.beds); data.beds = Channel.bedsFrom(new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(), n * n); }
+    if (scene.beds && fct === 1) { const b = need(scene.beds); data.beds = Channel.bedsFrom(new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4).slice(), n * n, scene.bedsValues ?? 4); }
     state.lastOpened = data;
     await newLandscape({ kind: 'heights', data, relax: 'frames' });
     terrain.setChange(f32('change.f32'));

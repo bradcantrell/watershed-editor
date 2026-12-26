@@ -712,11 +712,22 @@ export function streamCard(g, k0, names = null) {
   }
   // The name, or the first one downstream.
   const line = onLine(k);
-  let nameId = names && !line ? names[k] : 0, tributary = false;
-  if (names && !nameId && !line) { const to = S?.next ?? g.rec; for (let m = to[k], s = 0; m >= 0 && s < N * N && !onLine(m); m = to[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
+  const aside = line && S.aside[k] > 0;   // a cell a larger river only clips: the line's name and order are that river's, not this water's
+  let nameId = names && !aside ? names[k] : 0, tributary = false;
+  if (names && !nameId && !aside) { const to = S?.next ?? g.rec; for (let m = to[k], s = 0; m >= 0 && s < N * N; m = to[m], s++) if (names[m]) { nameId = names[m]; tributary = true; break; } }
+  // The order: on a line the line's own (NHD's, 0 on a side channel); off the lines the ground's network's,
+  // but never over that of the line the stream runs into: an order does not fall downstream, and the two
+  // networks count their smallest streams differently.
+  const lineOrder = (m) => (S.aside[m] ? 0 : S.lines.order?.[m] ?? 0);
+  let order = 0;
+  if (line) order = lineOrder(k);
+  else if (g.order && !(S && S.area[k] < 0.99 * g.area[k])) {
+    order = g.order[k];
+    if (S) for (let m = S.next[k], s = 0; m >= 0 && s < N * N; m = S.next[m], s++) if (onLine(m) && lineOrder(m)) { order = Math.min(order, lineOrder(m)); break; }
+  }
   const { discharge, speed, cell: flowCell } = flowAcross(g, k, CARD_SNAP_CELLS);
   const trip = walkLeaf(g, [(k % N + 0.5) * dx, (Math.floor(k / N) + 0.5) * dx]);
-  return { cell: k, flowCell, area, line, fromBeyond: line && S.beyond[k] > 0, aside: line && S.aside[k] > 0, order: g.order && !line && !(S && S.area[k] < 0.99 * g.area[k]) ? g.order[k] : 0, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
+  return { cell: k, flowCell, area, line, fromBeyond: line && S.beyond[k] > 0, aside, order, nameId, tributary, discharge, speed, trip: { seconds: trip.seconds, end: trip.end, metres: trip.metres } };
 }
 
 // The flow across the stream at cell k: across the line through the moving water carrying the most

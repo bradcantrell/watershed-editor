@@ -31,7 +31,8 @@ self.onmessage = (e) => {
     const { filled, area, rec, order } = last;
     if (card !== undefined || profile !== undefined) {
       // The streams with the scene's lines (open item 58), kept while the lines and the ground do not change.
-      if (lines && !(last.streams && same(last.streams.lines.area, lines.area) && same(last.streams.lines.way, lines.way))) last.streams = { ...streamsWithLines(rec, lines, N, dx), lines };
+      if (lines && !(last.streams && same(last.streams.lines.area, lines.area) && same(last.streams.lines.way, lines.way))) last.streams = streamsWithLines(rec, lines, N, dx);
+      if (lines) last.streams.lines = lines;
       const g = { N, dx, ground, filled, area, rec, order, streams: lines ? last.streams : null, depth, vel, open, chan, chanArea, velKnown, flux, sheetN: (k) => sheetNAt(coverA, coverW, use, lc, k), paved: (k) => pavedAt(lc, k) };
       if (profile !== undefined) {
         const p = longProfile(g, profile, change); ms.profile = performance.now() - t;

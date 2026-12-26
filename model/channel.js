@@ -200,7 +200,7 @@ export class Channel {
     for (let k = 0; k < n; k++) { a[4 * k] = over ? over.depth[k] : -1; a[4 * k + 1] = over ? over.way[k] : -1; a[4 * k + 2] = over ? over.area[k] : -1; a[4 * k + 3] = 0; }
     this.bedOver.value.needsUpdate = true;
     // The lines for the stream card (model/leaf.js streamsWithLines, offMapArea), on the CPU; null without any.
-    this.lines = over ? { area: Float32Array.from(over.area), way: Int8Array.from(over.way) } : null;
+    this.lines = over ? { area: Float32Array.from(over.area), way: Int8Array.from(over.way), order: over.order ? Uint8Array.from(over.order) : new Uint8Array(n) } : null;   // order: the lines' own Strahler order, for the card (0 on a side channel, or not known)
     if (this.lines) this.lines.offMap = offMapArea(this.lines, this.terrain.size);
   }
   // A new landscape: the field from the steady start's base flow (the long-term routing must be current).
@@ -253,20 +253,23 @@ export class Channel {
     this.water.setDepth(out);
     return { addedM3: added, cells };
   }
-  // The beds as a scene file keeps them (float32 x 4 a line cell: index, depth, way, area), null
+  // The beds as a scene file keeps them (float32 x 5 a line cell: index, depth, way, area, order), null
   // without beds; and back, as setBedOver takes them. An index to 2048 x 2048 is exact in a float32.
   savedBeds() {
     const a = this.bedOver.value.array, n = this.terrain.cellCount, out = [];
-    for (let k = 0; k < n; k++) if (a[4 * k] >= 0) out.push(k, a[4 * k], a[4 * k + 1], a[4 * k + 2]);
+    for (let k = 0; k < n; k++) if (a[4 * k] >= 0) out.push(k, a[4 * k], a[4 * k + 1], a[4 * k + 2], this.lines.order[k]);
     return out.length ? new Float32Array(out) : null;
   }
-  static bedsFrom(a, n) {
-    const over = { depth: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1), area: new Float32Array(n).fill(-1) };
-    if (a.length % 4) throw new Error(`beds: ${a.length} values, not four a cell`);
-    for (let q = 0; q < a.length; q += 4) {
+  // values: floats a line cell; 4 in files saved before the order was kept.
+  static bedsFrom(a, n, values = 5) {
+    const over = { depth: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1), area: new Float32Array(n).fill(-1), order: new Uint8Array(n) };
+    if (values !== 4 && values !== 5) throw new Error(`beds: ${values} values a cell`);
+    if (a.length % values) throw new Error(`beds: ${a.length} values, not ${values} a cell`);
+    for (let q = 0; q < a.length; q += values) {
       const k = a[q];
       if (!(k >= 0 && k < n) || !(a[q + 1] >= 0) || !(a[q + 2] >= -1 && a[q + 2] <= 7) || !(a[q + 3] > 0)) throw new Error(`beds: cell ${k} of ${n}, depth ${a[q + 1]}, way ${a[q + 2]}, area ${a[q + 3]}`);
       over.depth[k] = a[q + 1]; over.way[k] = a[q + 2]; over.area[k] = a[q + 3];
+      if (values === 5) over.order[k] = a[q + 4];
     }
     return over;
   }

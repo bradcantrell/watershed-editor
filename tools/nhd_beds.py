@@ -12,12 +12,18 @@ Each line's points every SAMPLE_M on the 10 m ground (3DEP 1/3 arc-second, as
 data/raw/rivanna_dem_utm17n_10m.tif); in each cell the LOW_PERCENTILE-th percentile of the line's
 points there (the channel's low line, not the cell's mean); the lowest of the lines through a cell.
 Then one way down for each cell, the river's own order (line_order, cut_corners), a minimum carried
-down it, and each level run's fall spread along it to the next lower cell. The cell's drainage area is
-the largest line's through it (TotDASqKm), for the bankfull depth at load.
+down it, and each level run's fall spread along it to the next lower cell. Where a river divides, the
+way goes on down NHDPlus's main path (DnHydroseq). The cell's drainage area, for the bankfull depth at
+load, is the largest line's through it, by DivDASqKm: NHDPlus gives the main path all that drains
+to a split and a side channel only its own, where TotDASqKm gives both the whole river (open item 59:
+the Rockfish's side channel had 246.36 km^2 and the river 246.32, so the river ended in it).
 
 File: deflate-raw of uint32 count, then count x uint32 cell index (row-major, row 0 north), count x
 float32 bed elevation (m, as the scene's heights), count x float32 drainage area (km^2), count x
-uint8 way down (the pipe's index in model/pipes.js; 255 where the line ends inside the scene).
+uint8 way down (the pipe's index in model/pipes.js; 255 where the line ends inside the scene), count x
+uint8 NHDPlus's Strahler order of the cell's line (0 on a side channel, which the order leaves out),
+count x uint16 its GNIS name (little-endian; 0 none, k the k-th of the entry's "names"). The entry's
+id covers the beds alone (all but the order and the name), as the spun-up states depend on them alone.
 
 Usage: .venv/Scripts/python -I tools/nhd_beds.py [name ...]   (default: the overview, the one scene that
 ships them: on Doyles River at 10 m 11 % of the line cells lie beside ground over 1 m lower than the
@@ -69,19 +75,19 @@ def line_points(paths):
 
 
 def line_order(lines, n):
-    """One way down for every cell a line passes through: {(i, j): (di, dj)}, the next cell of the river.
+    """One way down for every cell a line passes through: {(i, j): (di, dj)}, the next cell of the river,
+    and the line each cell belongs to: {(i, j): index}.
 
     A cell belongs to the largest of the lines through it (drainage area; a tie to the line further
     downstream). Its way down is where that line goes after its last visit to the cell, so a bend
-    that comes back into a cell is cut off; where the line ends in the cell, on along the line that
-    starts there (the largest, where the river divides). None where nothing goes on."""
-    starts = {}
-    for q, l in enumerate(lines):
-        starts.setdefault((round(l["x"][0]), round(l["y"][0])), []).append(q)
-    after = []
-    for l in lines:
-        got = [q for ox in (-1, 0, 1) for oy in (-1, 0, 1) for q in starts.get((round(l["end"][0]) + ox, round(l["end"][1]) + oy), []) if lines[q] is not l]
-        after.append(max(got, key=lambda q: lines[q]["area"]) if got else None)
+    that comes back into a cell is cut off; where the line ends in the cell, on along the next line of
+    NHDPlus's main path. None where the river leaves the map or ends for good. A next line that is
+    missing though the river is still on the map stops the tool: a river cut there ponds."""
+    at_seq = {l["seq"]: q for q, l in enumerate(lines)}
+    after = [at_seq.get(l["down"]) for l in lines]
+    cut = [l["id"] for l, a in zip(lines, after) if a is None and l["down"] and 0 <= l["cells"][-1][0] < n and 0 <= l["cells"][-1][1] < n and l["ends_inside"]]
+    if cut:
+        raise SystemExit(f"{len(cut)} lines end inside the map with their next line missing, e.g. {cut[:3]} (tools/nhd_flowlines.py --min-order fetches them)")
     # steps to the river's end, for ties: fewer is further downstream
     togo = {}
     for q in range(len(lines)):
@@ -112,7 +118,7 @@ def line_order(lines, n):
                     raise SystemExit(f"line {l['id']} jumps from cell {k} to {v}")
                 break
             q = after[q]
-    return down
+    return down, owner
 
 
 def top_down(nxt, cells, what):
@@ -179,7 +185,8 @@ def beds(name, n, meta, feats, dem, T, nodata):
         z[z == nodata] = np.nan
         if np.isnan(z[inside]).any():
             raise SystemExit(f"{name} at {n}: line {f['attributes']['nhdplusid']} has points inside the scene off the 10 m ground or on its no-data")
-        a = float(f["attributes"]["totdasqkm"] or 0)
+        at = f["attributes"]
+        a = float(at["divdasqkm"] or 0)
         vals = {}
         for q in np.flatnonzero(inside):
             vals.setdefault((int(i[q]), int(j[q])), []).append(z[q])
@@ -189,8 +196,11 @@ def beds(name, n, meta, feats, dem, T, nodata):
         turn = np.flatnonzero(np.r_[True, (np.diff(i) != 0) | (np.diff(j) != 0)])   # the cells in the order the line visits them
         cells = [(int(i[q]), int(j[q])) for q in turn]
         end = f["geometry"]["paths"][-1][-1]
-        lines.append({"id": f["attributes"]["nhdplusid"], "area": a, "x": x, "y": y, "end": end, "cells": cells, "last": {k: q for q, k in enumerate(cells)}})
-    way = cut_corners(line_order(lines, n), f"{name} at {n}")
+        ends_inside = bool(west < end[0] < west + n * dx and north - n * dx < end[1] < north)
+        lines.append({"id": at["nhdplusid"], "area": a, "seq": at["hydroseq"], "down": at["dnhydroseq"], "order": int(at["streamorde"] or 0) if at["streamcalc"] else 0,
+                      "name": (at["gnis_name"] or "").strip() or None, "ends_inside": ends_inside, "cells": cells, "last": {k: q for q, k in enumerate(cells)}})
+    down, owner = line_order(lines, n)
+    way = cut_corners(down, f"{name} at {n}")
     drop = [k for k in bed if way.get(k) == CUT]
     for k in drop:
         del bed[k], area[k], way[k]
@@ -223,7 +233,8 @@ def beds(name, n, meta, feats, dem, T, nodata):
     keys = sorted(fine, key=lambda k: k[1] * n + k[0])
     code = np.array([WAYS.index(way[k]) if k in way else NO_WAY for k in keys], dtype=np.uint8)
     return {"cell": np.array([k[1] * n + k[0] for k in keys], dtype=np.uint32), "bed": np.array([fine[k] for k in keys], dtype=np.float32),
-            "area": np.array([area[k] for k in keys], dtype=np.float32), "way": code, "flat": flat, "steps": len(nxt), "lines": lines, "next": nxt}
+            "area": np.array([area[k] for k in keys], dtype=np.float32), "way": code,
+            "order": np.array([lines[owner[k]]["order"] for k in keys], dtype=np.uint8), "name": [lines[owner[k]]["name"] for k in keys], "flat": flat, "steps": len(nxt), "lines": lines, "next": nxt}
 
 
 def run(name):
@@ -238,19 +249,23 @@ def run(name):
     n = meta["size"]
     while n >= MIN_GRID:
         grids.append(n); n //= 2
-    for n in grids:
-        b = beds(name, n, meta, feats, dem, T, nodata)
+    made = {n: beds(name, n, meta, feats, dem, T, nodata) for n in grids}
+    names = sorted({nm for b in made.values() for nm in b["name"] if nm})
+    number = {None: 0, **{nm: q + 1 for q, nm in enumerate(names)}}
+    for n, b in made.items():
         buf = np.uint32(len(b["cell"])).tobytes() + b["cell"].tobytes() + b["bed"].tobytes() + b["area"].tobytes() + b["way"].tobytes()
+        labels = b["order"].tobytes() + np.array([number[nm] for nm in b["name"]], dtype="<u2").tobytes()
         co = zlib.compressobj(9, zlib.DEFLATED, -15)
-        data = co.compress(buf) + co.flush()
+        data = co.compress(buf + labels) + co.flush()
         out = f"nhd-beds-{n}.bin.z"
         (path.parent / out).write_bytes(data)
         entry[str(n)] = {"file": out, "cells": int(len(b["cell"])), "id": hashlib.sha1(buf).hexdigest()[:8]}   # the id: a spun-up state names the beds it was made on
         print(f"{name} at {n}: {len(b['cell'])} cells on NHD's lines, {int((b['way'] == NO_WAY).sum())} with no way on, {b['flat']} of {b['steps']} steps fall under 1e-5, {len(data) // 1024} kB")
     entry["encoding"] = "deflate-raw"
-    entry["layout"] = "uint32 count, count x uint32 cell (row-major, row 0 north), count x float32 bed elevation (m), count x float32 drainage area (km2), count x uint8 way down (the pipe's index in model/pipes.js; 255 none)"
+    entry["layout"] = "uint32 count, count x uint32 cell (row-major, row 0 north), count x float32 bed elevation (m), count x float32 drainage area (km2), count x uint8 way down (the pipe's index in model/pipes.js; 255 none), count x uint8 Strahler order (0 on a side channel), count x uint16 name (0 none, k the k-th of names)"
+    entry["names"] = names
     entry["source"] = (f"{rawname} (NHDPlus HR network flowlines) on the 10 m ground ({DEM.name}): each cell's {LOW_PERCENTILE}th percentile of a line's points every "
-                       f"{SAMPLE_M:g} m, the lowest line's; the way down along the largest line through the cell; falling downstream all the way, level runs spread to the next lower cell; {date.today().isoformat()}")
+                       f"{SAMPLE_M:g} m, the lowest line's; the way down along the largest line through the cell and on down NHDPlus's main path (dnhydroseq); drainage area divdasqkm; order streamorde; name gnis_name; falling downstream all the way, level runs spread to the next lower cell; {date.today().isoformat()}")
     entry["by"] = "tools/nhd_beds.py"
     # One line, replaced if there, so the rest of scene.json keeps its layout (as the spun states' entry).
     lines = path.read_text().rstrip().split("\n")

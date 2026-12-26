@@ -4,7 +4,9 @@
 // In Node, a made-up river on a line with a gully's stream running two cells beside it:
 // 1. a click on the river reads the river's flow and the line's area, a click on the gully's stream
 //    the gully's own, a click midway (as near to both) the line; the river's ground network, moved a
-//    cell aside, has no say; a line from the edge brings its area from beyond the map.
+//    cell aside, has no say; a line from the edge brings its area from beyond the map. The river's card
+//    has the line's own order and name; above the first named cell, and on the gully that runs into
+//    the river, it is an unnamed tributary of it; the gully's order is the ground's, but not over the river's.
 // In the page, the overview at 512 and at 1024 after RUN_S of water, clicked at up to CLICKS of the
 // line cells over MIN_KM2 and up to CLICKS running streams off the lines within reach of one:
 // 2. the flow of every card is the flow through the card's own cell, by the pipes, to FLOW_TOL (at
@@ -42,17 +44,20 @@ function madeUp() {
   const N = 64, dx = 76, n = N * N, OPEN = { north: true, south: true, west: true, east: true }, K = (i, j) => j * N + i, E = PIPES.findIndex((p) => p.ox === 1 && p.oy === 0);
   const ground = new Float32Array(n); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) ground[K(i, j)] = 100 + (N - 1 - i) * 0.1 + Math.abs(j - 31) * 0.5;   // the ground's low line at row 31
   const filled = filledGround(ground, N, OPEN), { area, rec } = drainageArea(filled, N, dx);
-  const lines = { area: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1) }, on = new Uint8Array(n), depth = new Float32Array(n), vel = new Float32Array(2 * n), fx = new Float32Array(8 * n);
+  const lines = { area: new Float32Array(n).fill(-1), way: new Int8Array(n).fill(-1), order: new Uint8Array(n) }, names = new Uint16Array(n), on = new Uint8Array(n), depth = new Float32Array(n), vel = new Float32Array(2 * n), fx = new Float32Array(8 * n);
   const run = (j, q, i0 = 0) => { for (let i = i0; i < N; i++) { const k = K(i, j); on[k] = 1; depth[k] = 0.5; vel[2 * k] = 0.3; if (i < N - 1) fx[8 * k + E] = q; } };
-  for (let i = 0; i < N; i++) { lines.area[K(i, 30)] = 9e8; lines.way[K(i, 30)] = i < N - 1 ? E : -1; }   // the river's line, a cell from the ground's
+  for (let i = 0; i < N; i++) { lines.area[K(i, 30)] = 9e8; lines.way[K(i, 30)] = i < N - 1 ? E : -1; lines.order[K(i, 30)] = 6; if (i >= 20) names[K(i, 30)] = 3; }   // the river's line, a cell from the ground's
   run(30, 10); run(34, 0.01);
   lines.offMap = offMapArea(lines, N);
-  const S = { ...streamsWithLines(rec, lines, N, dx), lines }; for (let i = 0; i < N; i++) S.area[K(i, 34)] = 2 * LEAF_CHANNEL_M2;   // the gully's stream
+  const S = { ...streamsWithLines(rec, lines, N, dx), lines }; for (let i = 0; i < N; i++) { S.area[K(i, 34)] = 2 * LEAF_CHANNEL_M2; S.next[K(i, 34)] = i < N - 2 ? K(i + 1, 34) : K(i, 30); }   // the gully's stream
   const g = { N, dx, ground, filled, area, rec, order: new Uint8Array(n).fill(5), streams: S, chan: { on, width: new Float32Array(n).fill(20), bedDepth: new Float32Array(n).fill(3) }, depth, vel, flux: { i: fx }, open: OPEN, velKnown: false };
-  const river = streamCard(g, K(30, 30)), gully = streamCard(g, K(30, 34)), mid = streamCard(g, K(30, 32)), side = streamCard(g, K(30, 33));
+  const river = streamCard(g, K(30, 30), names), above = streamCard(g, K(10, 30), names), gully = streamCard(g, K(30, 34), names), mid = streamCard(g, K(30, 32)), side = streamCard(g, K(30, 33));
   const want = (c, what, q, a) => { if (!c || Math.abs(c.discharge - q) > 1e-6 || Math.abs(c.area - a) > 1) throw new Error(`made up: a click ${what} reads ${c?.discharge} m3/s over ${c?.area} m2, not ${q} over ${a}`); };
   want(river, 'on the river', 10, 9e8); want(gully, "on the gully's stream", 0.01, 2 * LEAF_CHANNEL_M2); want(mid, 'as near to both', 10, 9e8); want(side, "a cell from the gully's stream, three from the river", 0.01, 2 * LEAF_CHANNEL_M2);
-  if (river.order !== 0 || !(river.fromBeyond === true)) throw new Error(`made up: the river's card gives order ${river.order} and ${river.fromBeyond ? 'a' : 'no'} basin beyond the map, not 0 and one`);
+  if (river.order !== 6 || !(river.fromBeyond === true)) throw new Error(`made up: the river's card gives order ${river.order} and ${river.fromBeyond ? 'a' : 'no'} basin beyond the map, not 6 and one`);
+  if (river.nameId !== 3 || river.tributary || above.nameId !== 3 || !above.tributary || gully.nameId !== 3 || !gully.tributary) throw new Error(`made up: names ${[river, above, gully].map((c) => `${c.nameId}${c.tributary ? ' (tributary of)' : ''}`).join(', ')}, not 3, 3 (tributary of), 3 (tributary of)`);
+  const low = lines.order.slice(); lines.order.fill(3); const capped = streamCard(g, K(30, 34), names).order; lines.order.set(low);   // the ground's network says 5 there
+  if (gully.order !== 5 || capped !== 3) throw new Error(`made up: the gully's order is ${gully.order} into a river of order 6 and ${capped} into one of order 3, not 5 and 3`);
   return `river ${river.discharge} m3/s over ${river.area / 1e6} km2, gully ${gully.discharge} over ${gully.area / 1e6}, midway the river`;
 }
 
