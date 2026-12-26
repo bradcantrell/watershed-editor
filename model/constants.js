@@ -135,6 +135,13 @@ export const STREAM_BED_CRITICAL_SHEAR_PA = STREAM_BED_SHIELDS * (SEDIMENT_DENSI
 // the sediment still in the water at the end of the run as lowering, and part of what was picked up came from
 // a false shear in nearly still water. So the coefficient is not calibrated to the 10Be range. All these
 // rates are the law's before decision 141 (2026-12-26), which took the false shear out; the coefficient was kept.
+// How fast flowing water loosens ground outside a stream's bed (dev setting, Erosion.setDetachment; off):
+// D_c = K_r (tau - tau_c), kg/m^2/s, WEPP's rill detachment. K_r from Wagenbrenner, Robichaud and Elliot 2010
+// (Water Resources Research 46, W10507, section 3 and figure 2): undisturbed forest 1.5e-6, skid trails 1.7e-3 s/m.
+// Limits: two forests in the northwestern US, plots at 17-31 Pa, and no critical shear could be fitted for the
+// undisturbed plots (the plants' value, ECO_TAUC_PA, is used here).
+export const RILL_ERODIBILITY_ROOTED_S_PER_M = 1.5e-6;   // s/m, under full forest
+export const RILL_ERODIBILITY_BARE_S_PER_M = 1.7e-3;     // s/m, bare ground
 export const SHEAR_TRANSPORT_COEFF = 1.5e-9;      // m^2/s per Pa^1.5
 // "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
 export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates

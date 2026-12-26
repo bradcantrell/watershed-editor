@@ -192,13 +192,13 @@ export class Channel {
     const FD = this.field, total = this.terrain.cellCount;
     this.k.underDams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(total).and(damCell.element(i).x.greaterThan(0)), () => { FD.element(i).w.assign(0); }); })().compute(total, [C.WORKGROUP_SIZE]);
   }
+  damsChanged() { if (this.k.underDams && !this.frozen) this.renderer.compute(this.k.underDams); }
   // Which cells a stream runs through by drainage area (from CHANNEL_HEAD_AREA_M2, where the plants keep
   // off its bed too), 1 or 0, into the erosion's buffer: there the bed has its own critical shear (decision
   // 142). Written with the field, since the area follows the routing.
   setStreams(target) {
-    this.k.streams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(this.terrain.cellCount), () => { target.element(i).assign(select(this._areaAt(i).greaterThanEqual(C.CHANNEL_HEAD_AREA_M2), float(1), float(0))); }); })().compute(this.terrain.cellCount, [C.WORKGROUP_SIZE]);
+    this.k.streams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(this.terrain.cellCount), () => { target.element(i).x.assign(select(this._areaAt(i).greaterThanEqual(C.CHANNEL_HEAD_AREA_M2), float(1), float(0))); }); })().compute(this.terrain.cellCount, [C.WORKGROUP_SIZE]);
   }
-  damsChanged() { if (this.k.underDams && !this.frozen) this.renderer.compute(this.k.underDams); }
   // The scene's beds (decision 137): the bed's depth below the ground a cell (m; -1 for the bankfull
   // rule), the way down and the drainage area along its line (m^2; -1 off the lines), or null for the rule everywhere. Before seed(), which reads it.
   setBedOver(over) {

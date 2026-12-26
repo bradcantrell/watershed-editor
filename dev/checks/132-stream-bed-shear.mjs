@@ -30,13 +30,13 @@ export async function run(page) {
         for (let k = 0; k < n; k++) if (!f0.on[k]) { f0.on[k] = 1; f0.width[k] = THREAD_M; }
         w.channel.setField(f0); W.setDepth(new Float32Array(n).fill(WATER_M)); W.step(2);   // the plants' values into the velocity buffer
         const f = uniform(1), stream = new Float32Array(await w.renderer.getArrayBufferAsync(e.stream.value));
-        const set = Fn(() => { const i = int(instanceIndex); If(i.lessThan(n), () => { e.sed2.element(i).assign(0); e.step.element(i).assign(vec2(select(e.stream.element(i).greaterThan(0.5), C.STREAM_BED_CRITICAL_SHEAR_PA, W.velocity.element(i).z.mul(C.CRITICAL_SHEAR_PA)).mul(f), 0)); }); })().compute(n, [C.WORKGROUP_SIZE]);
+        const set = Fn(() => { const i = int(instanceIndex); If(i.lessThan(n), () => { e.sed2.element(i).assign(0); e.step.element(i).assign(vec2(select(e.stream.element(i).x.greaterThan(0.5), C.STREAM_BED_CRITICAL_SHEAR_PA, W.velocity.element(i).z.mul(C.CRITICAL_SHEAR_PA)).mul(f), 0)); }); })().compute(n, [C.WORKGROUP_SIZE]);
         const [field, d, soil, v] = [await w.channel.readField(), await W.readDepth(), await T.readSoil(), await W.readVelocityRaw()];
         const kinds = { stream: [], above: [] };
         for (let k = 0; k < n; k++) {
           const x = k % N, y = (k - x) / N;
           if (!field.on[k] || !(d[k] > C.EROSION_MIN_DEPTH_M) || !(soil[k] > 0.01) || x === 0 || y === 0 || x === N - 1 || y === N - 1) continue;
-          kinds[stream[k] > 0.5 ? 'stream' : 'above'].push(k);
+          kinds[stream[2 * k] > 0.5 ? 'stream' : 'above'].push(k);
         }
         const picked = {};
         for (const [key, s] of [['under', 1 - NEAR], ['over', 1 + NEAR]]) {

@@ -27,7 +27,7 @@
 // the bed changes M times the exchange (Roelvink 2006), so the sediment balance reads
 //   sum(bed change) = -M x (sum(suspended) + sum(out through edges)).
 
-import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, sqrt, log, exp, fract } from 'three/tsl';
+import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, sqrt, log, exp, fract, mix } from 'three/tsl';
 import * as C from './constants.js';
 import { cellOfThread } from './cells.js';
 import { PIPES, pipeInside } from './pipes.js';
@@ -45,10 +45,11 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
-    this.stream = instancedArray(n, 'float');         // 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142)
+    this.stream = instancedArray(n, 'vec2');          // x: 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142). y: how far the ground is held by plants, 0 bare to 1 full forest (model/ecology.js, writeRooted; read only with setDetachment on)
     this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
       law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), tauBed: uniform(C.STREAM_BED_CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
+      detach: uniform(0), lnKrRooted: uniform(Math.log(C.RILL_ERODIBILITY_ROOTED_S_PER_M)), lnKrBare: uniform(Math.log(C.RILL_ERODIBILITY_BARE_S_PER_M)),   // setDetachment
       shearBound: uniform(1),   // the friction shear is held to this many times the steepest wet slope's; 1 always, other values only to test what the bound does (decision 141)
       speedup: uniform(C.NATURE_SPEEDUP_DEFAULT), splashSeconds: uniform(0) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
@@ -148,7 +149,7 @@ export class Erosion {
       // "Faster than nature" multiplies the capacity (capped like the rest at CAPACITY_MAX_CONCENTRATION x depth).
       const capLaw = select(this.u.law.greaterThan(0.5), capShear, capMei).mul(this.u.speedup);
       const cap = select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
-      return cap;
+      return { cap };
     };
     // The shear law (law 1, the default; decision 141): the same excess shear and capacity, with the
     // shear from the friction the flow itself felt (model/water.js, makeFlux with SH; in dZ until this
@@ -164,19 +165,30 @@ export class Erosion {
       const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length(), f = CH.element(i).toVar(), tau = dZ.element(i).toVar();
       const on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25)), share = select(on, min(f.z.div(dx), 1), float(0)).toVar();
       const qsOf = (t, tc) => { const excess = max(t.sub(tc), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };
-      const plants = this.u.tauC.mul(vv.z).toVar();
-      const qs = qsOf(tau.x, select(ST.element(i).greaterThan(0.5), this.u.tauBed, plants)).mul(share).add(qsOf(tau.y, plants).mul(float(1).sub(share)));
+      const plants = this.u.tauC.mul(vv.z).toVar(), st = ST.element(i).toVar(), stream = st.x.greaterThan(0.5).toVar();
+      const qsIn = qsOf(tau.x, select(stream, this.u.tauBed, plants)).mul(share).toVar();
+      const qs = qsIn.add(qsOf(tau.y, plants).mul(float(1).sub(share))).toVar();
+      // What the flow can loosen this step outside a stream's bed (m), and the stream bed's share of the capacity.
+      const over = select(stream, float(0), max(tau.x.sub(plants), 0).mul(share)).add(max(tau.y.sub(plants), 0).mul(float(1).sub(share)));
+      const loosen = exp(mix(this.u.lnKrBare, this.u.lnKrRooted, st.y)).mul(over).mul(dt / C.SOIL_BULK_DENSITY_KG_PER_M3).mul(this.u.speedup);
+      const bedShare = select(stream, qsIn.div(max(qs, 1e-30)), float(0));
       const capLaw = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION)).mul(this.u.speedup);
       // In a channel cell the water stands w wide, so its depth there is d dx / w or more.
       const hc = select(on, d.div(max(share, 1e-6)), d);
-      return select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0));
+      return { cap: select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0)), loosen, bedShare };
     };
+    // Pick-up asked for (m), as its part from a stream's bed and from the rest. With setDetachment on, the rest
+    // is no more than the flow can loosen; the stream's bed is loose stones and has no such limit.
+    this.pickParts = (i, want, { loosen, bedShare }) => { const bed = want.mul(bedShare).toVar(), rest = want.sub(bed); return { bed, rest: select(this.u.detach.greaterThan(0.5), min(rest, loosen), rest) }; };
+    this.feltCapacity = feltCapacity;
     const makeExchange = (capacity) => perCell((i, x, y) => {
-      const cap = capacity(i, x, y);
+      const law = capacity(i, x, y), cap = law.cap;
       const s = S2.element(i), soil = T.element(i);
       const want = cap.sub(s).mul(C.EROSION_RATE_PER_S * dt);                       // > 0: pick up
-      const eSoil = min(max(want, 0), soil.div(M));
-      const eRock = max(want, 0).sub(eSoil).mul(C.ROCK_ERODIBILITY);
+      const parts = law.loosen ? this.pickParts(i, max(want, 0), law) : null;
+      const pick = (parts ? select(this.u.detach.greaterThan(0.5), parts.bed.add(parts.rest), max(want, 0)) : max(want, 0)).toVar();
+      const eSoil = min(pick, soil.div(M));
+      const eRock = pick.sub(eSoil).mul(C.ROCK_ERODIBILITY);
       const dep = min(s, max(s.sub(cap), 0).mul(C.DEPOSITION_RATE_PER_S * dt));      // > 0: drop
       // Cells on an open edge are the outlet and hold their height (a fixed base level, as
       // fixed-value boundary nodes in Landlab); sediment still passes out through them.
@@ -345,6 +357,13 @@ export class Erosion {
     if (tauBed !== undefined) this.u.tauBed.value = Math.max(0, tauBed);
     if (kT !== undefined) this.u.kT.value = Math.max(0, kT);
   }
+  // Dev setting, off by default: outside a stream's bed, pick-up is held to how fast the flow loosens the
+  // ground, K_r (tau - tau_c), with K_r (s/m) between rooted and bare in logs by the plants' ground cover.
+  setDetachment({ on, rooted, bare } = {}) {
+    if (rooted !== undefined) this.u.lnKrRooted.value = Math.log(rooted);
+    if (bare !== undefined) this.u.lnKrBare.value = Math.log(bare);
+    if (on !== undefined) { this.u.detach.value = on ? 1 : 0; if (on) { if (!this.writeRooted) throw new Error('Erosion.setDetachment: no plants to say how the ground is held'); this.writeRooted(); } }
+  }
   // Ground years that this many seconds of the current rain stand for.
   yearsFor(waterSeconds) {
     const rainDepthM = this.water.u.rain.value * waterSeconds;   // u.rain is m/s, 0 when rain is off
@@ -353,6 +372,7 @@ export class Erosion {
   // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
   yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
   _afterBatch(waterSeconds) {
+    if (this.u.detach.value > 0.5) this.writeRooted();   // the cover may have changed
     if (this.water.u.rain.value > 0) { this.u.splashSeconds.value = waterSeconds; this.renderer.compute(this.k.splash); }
     const y = this.yearsFor(waterSeconds);
     this.years += y;

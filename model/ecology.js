@@ -271,6 +271,15 @@ export class Ecology {
       // canopy cover, as for splash), cover-weighted with bare ground open.
       this.water.sources.element(i).z.assign(select(on, mean(C.SPLASH_CC.map((cc) => 1 - cc)), float(1)));
     });
+    // How far plants hold the ground against flowing water, for Erosion.setDetachment (a dev setting): each
+    // community's ground cover, litter and stems (SPLASH_GC), over the full forest's; bare 0, grass 0.92.
+    const HELD = this.longTerm.erosion.stream, full = Math.max(...C.SPLASH_GC);
+    this.k.rooted = perCell((i) => {
+      const ca = this.cover[0].element(i).toVar(), g = C.SPLASH_GC.map((v) => v / full);
+      const held = ca.x.mul(g[0]).add(ca.y.mul(g[1])).add(ca.z.mul(g[2])).add(ca.w.mul(g[3])).add(this.coverW[0].element(i).mul(g[4]));
+      HELD.element(i).y.assign(select(this.u.act.greaterThan(0.5), min(held, 1), float(1)));
+    });
+    this.longTerm.erosion.writeRooted = () => this.renderer.compute(this.k.rooted);
     // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
     // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps
     // as pasture (managed meadow), 3 lets go wild (natural, cover unchanged). Clearing and planting
