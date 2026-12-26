@@ -616,6 +616,7 @@ async function start() {
       section.attachEcology(ecology);
       beaver = new Beaver(renderer, terrain, water, longTerm, ecology, erosion);
       beaver.setFloodsBreach(state.damStorms);
+      channel.setStreams(erosion.stream);
       channel.setDams(beaver.damCell); beaver.channel = channel;   // no channel cut through a dam (decision 113)
       reading = new Reading(renderer, terrain, water, ecology);
       channel.overlayTarget = ecology.overlayData;

@@ -45,9 +45,10 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
+    this.stream = instancedArray(n, 'float');         // 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142)
     this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
-      law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
+      law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), tauBed: uniform(C.STREAM_BED_CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
       shearBound: uniform(1),   // the friction shear is held to this many times the steepest wet slope's; 1 always, other values only to test what the bound does (decision 141)
       speedup: uniform(C.NATURE_SPEEDUP_DEFAULT), splashSeconds: uniform(0) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
@@ -155,11 +156,16 @@ export class Erosion {
     // w / dx of the cell's width, y on the ground (beside the channel, or all of it off the channels).
     // The surface's slope read a rain-wet bank as water standing higher, so a deep still pool under a
     // valley wall was cut by the wall's slope times its own depth (open item 52).
+    // On a stream (drainage area from CHANNEL_HEAD_AREA_M2) the channel's bed has the critical shear of its
+    // stones, the same at every cell size (decision 142); the ground beside it, and the threads of storm
+    // water above the streams' heads, the plants'.
+    const ST = this.stream;
     const feltCapacity = (i) => {
       const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length(), f = CH.element(i).toVar(), tau = dZ.element(i).toVar();
       const on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25)), share = select(on, min(f.z.div(dx), 1), float(0)).toVar();
-      const qsOf = (t) => { const excess = max(t.sub(this.u.tauC.mul(vv.z)), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };
-      const qs = qsOf(tau.x).mul(share).add(qsOf(tau.y).mul(float(1).sub(share)));
+      const qsOf = (t, tc) => { const excess = max(t.sub(tc), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };
+      const plants = this.u.tauC.mul(vv.z).toVar();
+      const qs = qsOf(tau.x, select(ST.element(i).greaterThan(0.5), this.u.tauBed, plants)).mul(share).add(qsOf(tau.y, plants).mul(float(1).sub(share)));
       const capLaw = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION)).mul(this.u.speedup);
       // In a channel cell the water stands w wide, so its depth there is d dx / w or more.
       const hc = select(on, d.div(max(share, 1e-6)), d);
@@ -327,13 +333,16 @@ export class Erosion {
   get law() { return ['classic', 'shear', 'slope shear'][this.u.law.value]; }
   // Capacity law and its constants: law 0 classic (Mei/Stava), 1 excess shear stress, from the flow's
   // own friction; 2 the shear law before decision 141, on the surface's slope, for comparisons in dev only.
-  setCapacityLaw({ law, tauC, kT } = {}) {
+  // tauC is the ground's critical shear, which the plants scale; the stream bed's goes with it in
+  // proportion, unless tauBed (Pa) gives it.
+  setCapacityLaw({ law, tauC, tauBed, kT } = {}) {
     if (law !== undefined && law !== this.u.law.value) {
       if (![0, 1, 2].includes(law)) throw new Error(`Erosion: unknown law ${law}`);
       this.u.law.value = law;
       if (this.enabled) this.setEnabled(true);   // each law has its own kernels
     }
-    if (tauC !== undefined) this.u.tauC.value = Math.max(0, tauC);
+    if (tauC !== undefined) { this.u.tauC.value = Math.max(0, tauC); this.u.tauBed.value = C.STREAM_BED_CRITICAL_SHEAR_PA * (this.u.tauC.value / C.CRITICAL_SHEAR_PA); }
+    if (tauBed !== undefined) this.u.tauBed.value = Math.max(0, tauBed);
     if (kT !== undefined) this.u.kT.value = Math.max(0, kT);
   }
   // Ground years that this many seconds of the current rain stand for.
@@ -381,5 +390,5 @@ export class Erosion {
     return this._read(this.step);
   }
 
-  dispose() { for (const b of [this.sed, this.sed2, this.step, this.slump, this.ledger, this.creepFlow, this.creepAcc]) b.value.dispose?.(); }
+  dispose() { for (const b of [this.sed, this.sed2, this.step, this.slump, this.ledger, this.creepFlow, this.creepAcc, this.stream]) b.value.dispose?.(); }
 }

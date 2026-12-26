@@ -68,6 +68,7 @@ export class Channel {
     const Qc = C.CHANNEL_Q_M3_PER_S, Qoff = C.CHANNEL_Q_M3_PER_S * C.CHANNEL_OFF_SHARE, b = C.CHANNEL_WIDTH_EXPONENT;
     // The cell's drainage area (m^2): the line's where the scene gives one, else the routing's.
     const BO = this.bedOver, areaAt = (i) => { const o = BO.element(i).z.toVar(); return select(o.greaterThan(0), o, max(lt.qA.element(i).div(max(lt.u.runoff, 1e-9)), dx * dx)); };
+    this._areaAt = areaAt;
     // Lotspeich 2009's bankfull width, depth (m) and discharge (m^3/s) from the cell's drainage area.
     const bankfull = (i) => {
       const da = areaAt(i).div(MI2_M2).toVar();   // mi^2
@@ -191,6 +192,12 @@ export class Channel {
     const FD = this.field, total = this.terrain.cellCount;
     this.k.underDams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(total).and(damCell.element(i).x.greaterThan(0)), () => { FD.element(i).w.assign(0); }); })().compute(total, [C.WORKGROUP_SIZE]);
   }
+  // Which cells a stream runs through by drainage area (from CHANNEL_HEAD_AREA_M2, where the plants keep
+  // off its bed too), 1 or 0, into the erosion's buffer: there the bed has its own critical shear (decision
+  // 142). Written with the field, since the area follows the routing.
+  setStreams(target) {
+    this.k.streams = Fn(() => { const i = int(instanceIndex); If(i.lessThan(this.terrain.cellCount), () => { target.element(i).assign(select(this._areaAt(i).greaterThanEqual(C.CHANNEL_HEAD_AREA_M2), float(1), float(0))); }); })().compute(this.terrain.cellCount, [C.WORKGROUP_SIZE]);
+  }
   damsChanged() { if (this.k.underDams && !this.frozen) this.renderer.compute(this.k.underDams); }
   // The scene's beds (decision 137): the bed's depth below the ground a cell (m; -1 for the bankfull
   // rule), the way down and the drainage area along its line (m^2; -1 off the lines), or null for the rule everywhere. Before seed(), which reads it.
@@ -204,7 +211,7 @@ export class Channel {
     if (this.lines) this.lines.offMap = offMapArea(this.lines, this.terrain.size);
   }
   // A new landscape: the field from the steady start's base flow (the long-term routing must be current).
-  seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams, this.k.soak] : [this.k.seed, this.k.soak]); this.time = 0; }
+  seed() { if (!this.frozen) this.renderer.compute(this.k.underDams ? [this.k.seed, this.k.underDams, this.k.soak] : [this.k.seed, this.k.soak]); if (this.k.streams) this.renderer.compute(this.k.streams); this.time = 0; }
   // After a step of the water under the ground, `seconds` of water long.
   afterLayerStep(seconds) {
     if (!(seconds > 0)) return;
@@ -212,6 +219,7 @@ export class Channel {
     this.u.dt.value = seconds;
     const k = this.water.cur ? this.k.updateB : this.k.updateA;
     this.renderer.compute(this.k.underDams ? [k, this.k.underDams, this.k.soak] : [k, this.k.soak]);
+    if (this.k.streams) this.renderer.compute(this.k.streams);
     this.time += seconds;
   }
   // No channels: the water flows as before the channel (checks of the bare physics).

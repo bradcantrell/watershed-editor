@@ -118,6 +118,14 @@ export const CAPACITY_LAW = 1;                    // 0: classic (Mei/Stava); 1: 
 export const CLASSIC_NATURE_COEFF_S_PER_M = 1.5e-4;   // s/m; the classic coefficient set to match the 10Be rate on Doyles River (part 4 B3); that match is not valid as measured (open item 52)
 export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
 export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa; 50 chosen in that range
+// The bed of a stream resists as its stones do, not as the plants on the ground beside it (decision 142):
+// tau_c = theta_c (rho_s - rho) g D50, one value at every cell size, from where streams begin
+// (CHANNEL_HEAD_AREA_M2) down. The cell's own value is a mean over its plants and bare ground, and a river's
+// 10 m cell is all bare (2.3 Pa) where a 20 m one is half forest.
+export const STREAM_BED_D50_M = 0.1;              // m, median size of the bed's stones; chosen from Hack 1957 (USGS PP 294-B, table 8): mountain streams on Devonian sandstone, Virginia, 66-166 mm at 11 places, median 100. Not measured on the scenes' own rivers. The Tye River's, on granodiorite on the east slope of the Blue Ridge, are 230-630 mm
+export const STREAM_BED_SHIELDS = 0.047;          // -, the critical Shields number of Meyer-Peter and Mueller 1948, whose form the capacity has
+export const SEDIMENT_DENSITY_KG_PER_M3 = 2650;   // kg/m^3, quartz
+export const STREAM_BED_CRITICAL_SHEAR_PA = STREAM_BED_SHIELDS * (SEDIMENT_DENSITY_KG_PER_M3 - WATER_DENSITY_KG_PER_M3) * GRAVITY_M_PER_S2 * STREAM_BED_D50_M;   // Pa, about 76; Fischenich 2001 (ERDC TN-EMRRP-SR-29, table 1) gives 53 for small cobble and 110 for large
 // Calibrated (part 4 B3): on Doyles River, at the default storm and ground speed 2000, the basin is lowered
 // 7.8 m/Myr (4.9 over the second half of 327 years) with the bare physics (no plants, channels or ground
 // water), inside the 10Be basin-average range of the Virginia Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015,
