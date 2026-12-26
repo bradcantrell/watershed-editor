@@ -123,26 +123,25 @@ export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC T
 // (CHANNEL_HEAD_AREA_M2) down. The cell's own value is a mean over its plants and bare ground, and a river's
 // 10 m cell is all bare (2.3 Pa) where a 20 m one is half forest.
 export const STREAM_BED_D50_M = 0.1;              // m, median size of the bed's stones; chosen from Hack 1957 (USGS PP 294-B, table 8): mountain streams on Devonian sandstone, Virginia, 66-166 mm at 11 places, median 100. Not measured on the scenes' own rivers. The Tye River's, on granodiorite on the east slope of the Blue Ridge, are 230-630 mm
-export const STREAM_BED_SHIELDS = 0.047;          // -, the critical Shields number of Meyer-Peter and Mueller 1948, whose form the capacity has
+export const STREAM_BED_SHIELDS = 0.0495;         // -, the critical Shields number of Wong and Parker 2006, equation 24; it belongs with BEDLOAD_COEFF, the two were fitted together
 export const SEDIMENT_DENSITY_KG_PER_M3 = 2650;   // kg/m^3, quartz
-export const STREAM_BED_CRITICAL_SHEAR_PA = STREAM_BED_SHIELDS * (SEDIMENT_DENSITY_KG_PER_M3 - WATER_DENSITY_KG_PER_M3) * GRAVITY_M_PER_S2 * STREAM_BED_D50_M;   // Pa, about 76; Fischenich 2001 (ERDC TN-EMRRP-SR-29, table 1) gives 53 for small cobble and 110 for large
-// Calibrated (part 4 B3): on Doyles River, at the default storm and ground speed 2000, the basin is lowered
-// 7.8 m/Myr (4.9 over the second half of 327 years) with the bare physics (no plants, channels or ground
-// water), inside the 10Be basin-average range of the Virginia Blue Ridge, 3.0-16 m/Myr (Duxbury et al. 2015,
-// Am. J. Sci. 315). The coefficient was picked at 13.1 (8.0), before the dry-neighbour slope rule and the soil
-// thinning with slope; not picked again since. Run live, with plants, channels and ground water, 2.3 (1.2), below it
-// (decision 14's note). Ten times more runs away. Not valid as measured (2026-12-25, open item 52): these rates count
-// the sediment still in the water at the end of the run as lowering, and part of what was picked up came from
-// a false shear in nearly still water. So the coefficient is not calibrated to the 10Be range. All these
-// rates are the law's before decision 141 (2026-12-26), which took the false shear out; the coefficient was kept.
-// How fast flowing water loosens ground outside a stream's bed (dev setting, Erosion.setDetachment; off):
+export const STREAM_BED_CRITICAL_SHEAR_PA = STREAM_BED_SHIELDS * (SEDIMENT_DENSITY_KG_PER_M3 - WATER_DENSITY_KG_PER_M3) * GRAVITY_M_PER_S2 * STREAM_BED_D50_M;   // Pa, about 80; Fischenich 2001 (ERDC TN-EMRRP-SR-29, table 1) gives 53 for small cobble and 110 for large
+// How fast flowing water loosens ground outside a stream's bed (Erosion.setDetachment, decision 143):
 // D_c = K_r (tau - tau_c), kg/m^2/s, WEPP's rill detachment. K_r from Wagenbrenner, Robichaud and Elliot 2010
 // (Water Resources Research 46, W10507, section 3 and figure 2): undisturbed forest 1.5e-6, skid trails 1.7e-3 s/m.
 // Limits: two forests in the northwestern US, plots at 17-31 Pa, and no critical shear could be fitted for the
-// undisturbed plots (the plants' value, ECO_TAUC_PA, is used here).
+// undisturbed plots (the plants' value, ECO_TAUC_PA, is used here). Crops fall between the two by their ground
+// cover, at about 5e-6, too low: farmed soils measured 1.2e-3 to 4.5e-2 s/m (Elliot and others 1989).
 export const RILL_ERODIBILITY_ROOTED_S_PER_M = 1.5e-6;   // s/m, under full forest
 export const RILL_ERODIBILITY_BARE_S_PER_M = 1.7e-3;     // s/m, bare ground
-export const SHEAR_TRANSPORT_COEFF = 1.5e-9;      // m^2/s per Pa^1.5
+// How much sediment the flow carries over a bed of loose stones: q* = 3.97 (tau* - 0.0495)^1.5, bed load, from
+// Wong and Parker 2006 (J. Hydraul. Eng. 132, 1159-1168, equation 24), who corrected Meyer-Peter and Mueller 1948
+// and found theirs about twice too high. In this model's terms q_s = K_t (tau - tau_c)^1.5, with
+// K_t = 3.97 / (rho^1.5 (s - 1) g) and s the stones' density over water's: the stone's size cancels.
+// Published, not fitted here. Their data are one size of stone on plane beds at slopes up to about 0.02; mountain
+// streams are steeper. What it gives against measured erosion rates: decision 143.
+export const BEDLOAD_COEFF = 3.97;                // -, Wong and Parker 2006, equation 24
+export const SHEAR_TRANSPORT_COEFF = BEDLOAD_COEFF / (WATER_DENSITY_KG_PER_M3 ** 1.5 * (SEDIMENT_DENSITY_KG_PER_M3 / WATER_DENSITY_KG_PER_M3 - 1) * GRAVITY_M_PER_S2);   // m^2/s per Pa^1.5, about 7.8e-6
 // "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
 export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates
 export const NATURE_SPEEDUP_MAX = 1000;           // chosen

@@ -271,7 +271,7 @@ export class Ecology {
       // canopy cover, as for splash), cover-weighted with bare ground open.
       this.water.sources.element(i).z.assign(select(on, mean(C.SPLASH_CC.map((cc) => 1 - cc)), float(1)));
     });
-    // How far plants hold the ground against flowing water, for Erosion.setDetachment (a dev setting): each
+    // How far plants hold the ground against flowing water, for Erosion.setDetachment: each
     // community's ground cover, litter and stems (SPLASH_GC), over the full forest's; bare 0, grass 0.92.
     const HELD = this.longTerm.erosion.stream, full = Math.max(...C.SPLASH_GC);
     this.k.rooted = perCell((i) => {
@@ -279,7 +279,6 @@ export class Ecology {
       const held = ca.x.mul(g[0]).add(ca.y.mul(g[1])).add(ca.z.mul(g[2])).add(ca.w.mul(g[3])).add(this.coverW[0].element(i).mul(g[4]));
       HELD.element(i).y.assign(select(this.u.act.greaterThan(0.5), min(held, 1), float(1)));
     });
-    this.longTerm.erosion.writeRooted = () => this.renderer.compute(this.k.rooted);
     // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
     // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps
     // as pasture (managed meadow), 3 lets go wild (natural, cover unchanged). Clearing and planting
@@ -348,7 +347,7 @@ export class Ecology {
 
   get coverNode() { return this.cover[this.side]; }
   // Plants act on the water and the ground (stage 1's checks of the bare physics switch this off).
-  setFeedbacks(on) { this.u.act.value = on ? 1 : 0; this.renderer.compute(this.k.effects); }
+  setFeedbacks(on) { this.u.act.value = on ? 1 : 0; this.renderer.compute([this.k.effects, this.k.rooted]); }
   get feedbacks() { return this.u.act.value > 0.5; }
   // Read-only views for the terrain's shader (always buffer 0; see grow).
   drawNodes() { const n = this.terrain.cellCount; return { cover: storage(this.cover[0].value, 'vec4', n).toReadOnly(), wetland: storage(this.coverW[0].value, 'float', n).toReadOnly() }; }
@@ -358,7 +357,7 @@ export class Ecology {
   setUniformCover(f) {
     if (this.side !== 0) throw new Error('Ecology.setUniformCover: cover is not in buffer 0');
     this.u.setA.value.set(f[0], f[1], f[2], f[3]); this.u.setW.value = f[4];
-    this.renderer.compute([this.k.setCover, this.k.effects]);
+    this.renderer.compute([this.k.setCover, this.k.effects, this.k.rooted]);
   }
 
   // Start from a land cover map (NLCD class codes, one byte per cell): suitability first (it splits
@@ -386,7 +385,7 @@ export class Ecology {
     const A = this.cover[0].value, W = this.coverW[0].value;
     A.array.set(a); A.needsUpdate = true; W.array.set(w); W.needsUpdate = true;
     // The suitability buffer is scratch for the touch; recompute it after.
-    this.renderer.compute([this.k.touchCover, this.k.offChannels, this.k.env, this.k.effects]);
+    this.renderer.compute([this.k.touchCover, this.k.offChannels, this.k.env, this.k.effects, this.k.rooted]);
     this.years = 0;
   }
 
@@ -410,12 +409,12 @@ export class Ecology {
     this.u.brushQ.value = community ?? 0;
     this.u.brushAmount.value = 1 - Math.exp(-this.terrain.brush.strength * C.ECO_BRUSH_RATE * Math.max(0, Math.min(dt, C.BRUSH_MAX_STEP_S)));
     this.terrain.u.radius.value = this.terrain.brush.radius;
-    this.renderer.compute([this.k.brush, this.k.effects]);
+    this.renderer.compute([this.k.brush, this.k.effects, this.k.rooted]);
   }
   readLanduse() { return this._read(this.landuse); }
   // Undo for the plant brush: save at the start of a stroke, load to take it back (one step).
   saveUndo() { if (this.side !== 0) throw new Error('Ecology.saveUndo: cover is not in buffer 0'); this.renderer.compute(this.k.undoSave); this.hasUndo = true; }
-  undoLast() { if (!this.hasUndo) return false; this.renderer.compute([this.k.undoLoad, this.k.effects]); this.hasUndo = false; return true; }
+  undoLast() { if (!this.hasUndo) return false; this.renderer.compute([this.k.undoLoad, this.k.effects, this.k.rooted]); this.hasUndo = false; return true; }
   // The whole plant state, for scene files: cover (4 per cell), wetland, land use, soil bucket (2 per
   // cell), and env (years since disturbance, ground at the last disturbance, wetland suitability,
   // wetness index; 4 per cell).
@@ -425,14 +424,14 @@ export class Ecology {
     return { cover, wetland, landuse, bucket, env };
   }
   // After the water is set at a start (a spun-up state): no plants on streams' beds or in pools (decision 111).
-  keepOffChannels() { if (this.side !== 0) throw new Error('Ecology.keepOffChannels: cover is not in buffer 0'); this.renderer.compute([this.k.offChannels, this.k.effects]); }
+  keepOffChannels() { if (this.side !== 0) throw new Error('Ecology.keepOffChannels: cover is not in buffer 0'); this.renderer.compute([this.k.offChannels, this.k.effects, this.k.rooted]); }
   // The soil buckets' water alone (m a cell; the spun-up start of a shipped scene, open item 13 item 3).
   setBucket(water) {
     const n = this.terrain.cellCount;
     if (water.length !== n) throw new Error(`Ecology.setBucket: ${water.length} values, expected ${n}`);
     const a = this.bucket.value.array; for (let k = 0; k < n; k++) { a[2 * k] = water[k]; a[2 * k + 1] = 0; }
     this.bucket.value.needsUpdate = true;
-    this.renderer.compute([this.k.touchState, this.k.effects]);
+    this.renderer.compute([this.k.touchState, this.k.effects, this.k.rooted]);
   }
   setState(s) {
     const n = this.terrain.cellCount;
@@ -440,7 +439,7 @@ export class Ecology {
     put(this.cover[0], s.cover, 4, 'cover'); put(this.coverW[0], s.wetland, 1, 'wetland'); put(this.landuse, s.landuse, 1, 'land use');
     put(this.bucket, s.bucket, 2, 'bucket'); put(this.env, s.env, 4, 'env');
     this.side = 0;
-    this.renderer.compute([this.k.touchState, this.k.effects]);
+    this.renderer.compute([this.k.touchState, this.k.effects, this.k.rooted]);
   }
   // Refresh the plant overlays' data (once a frame while one is shown).
   updateOverlay() { this.renderer.compute(this.k.overlay); }
@@ -458,7 +457,7 @@ export class Ecology {
     this.u.years.value = 0;
     this.renderer.compute([this.k.env, (bare ? this.k.bare : this.k.fromSuit)[this.side]]);
     if (!bare) { this.renderer.compute(this.k.offChannels); this.grow(C.ECO_START_SINCE_YR, C.ECO_LT_STEP_YR); this.years = 0; }
-    else this.renderer.compute(this.k.effects);
+    else this.renderer.compute([this.k.effects, this.k.rooted]);
   }
   // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.
   afterWater(seconds, years) {
@@ -473,7 +472,7 @@ export class Ecology {
     this.u.years.value = years / n;
     const b = [];
     for (let k = 0; k < n; k++) { b.push(this.k.env, this.k.grow[this.side]); this.side = 1 - this.side; }
-    b.push(this.k.effects);
+    b.push(this.k.effects, this.k.rooted);
     this.renderer.compute(b);
     this.years += years;
   }

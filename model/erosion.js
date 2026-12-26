@@ -45,11 +45,11 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
-    this.stream = instancedArray(n, 'vec2');          // x: 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142). y: how far the ground is held by plants, 0 bare to 1 full forest (model/ecology.js, writeRooted; read only with setDetachment on)
+    this.stream = instancedArray(n, 'vec2');          // x: 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142). y: how far the ground is held by plants, 0 bare to 1 full forest (model/ecology.js, writeRooted; read only with setDetachment on, as it is)
     this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
       law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), tauBed: uniform(C.STREAM_BED_CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
-      detach: uniform(0), lnKrRooted: uniform(Math.log(C.RILL_ERODIBILITY_ROOTED_S_PER_M)), lnKrBare: uniform(Math.log(C.RILL_ERODIBILITY_BARE_S_PER_M)),   // setDetachment
+      detach: uniform(1), lnKrRooted: uniform(Math.log(C.RILL_ERODIBILITY_ROOTED_S_PER_M)), lnKrBare: uniform(Math.log(C.RILL_ERODIBILITY_BARE_S_PER_M)),   // setDetachment
       shearBound: uniform(1),   // the friction shear is held to this many times the steepest wet slope's; 1 always, other values only to test what the bound does (decision 141)
       speedup: uniform(C.NATURE_SPEEDUP_DEFAULT), splashSeconds: uniform(0) };
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
@@ -357,12 +357,12 @@ export class Erosion {
     if (tauBed !== undefined) this.u.tauBed.value = Math.max(0, tauBed);
     if (kT !== undefined) this.u.kT.value = Math.max(0, kT);
   }
-  // Dev setting, off by default: outside a stream's bed, pick-up is held to how fast the flow loosens the
-  // ground, K_r (tau - tau_c), with K_r (s/m) between rooted and bare in logs by the plants' ground cover.
+  // On by default, off only for comparisons in dev (decision 143): outside a stream's bed, pick-up is held to
+  // how fast the flow loosens the ground, K_r (tau - tau_c), with K_r (s/m) between rooted and bare in logs by the plants' ground cover.
   setDetachment({ on, rooted, bare } = {}) {
     if (rooted !== undefined) this.u.lnKrRooted.value = Math.log(rooted);
     if (bare !== undefined) this.u.lnKrBare.value = Math.log(bare);
-    if (on !== undefined) { this.u.detach.value = on ? 1 : 0; if (on) { if (!this.writeRooted) throw new Error('Erosion.setDetachment: no plants to say how the ground is held'); this.writeRooted(); } }
+    if (on !== undefined) this.u.detach.value = on ? 1 : 0;
   }
   // Ground years that this many seconds of the current rain stand for.
   yearsFor(waterSeconds) {
@@ -372,7 +372,6 @@ export class Erosion {
   // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
   yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
   _afterBatch(waterSeconds) {
-    if (this.u.detach.value > 0.5) this.writeRooted();   // the cover may have changed
     if (this.water.u.rain.value > 0) { this.u.splashSeconds.value = waterSeconds; this.renderer.compute(this.k.splash); }
     const y = this.yearsFor(waterSeconds);
     this.years += y;

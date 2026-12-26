@@ -53,6 +53,7 @@ export function restore(w) {
   w.erosion.setCreepDiffusivity(C.CREEP_DIFFUSIVITY_M2_PER_YR);
   w.erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M);
   w.erosion.setCapacityLaw({ law: C.CAPACITY_LAW, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
+  w.erosion.setDetachment({ on: true, rooted: C.RILL_ERODIBILITY_ROOTED_S_PER_M, bare: C.RILL_ERODIBILITY_BARE_S_PER_M });
   w.erosion.setSpeedup(C.NATURE_SPEEDUP_DEFAULT);
   water.clearSprings();
   water.setRain({ on: false, mmPerH: C.RAIN_DEFAULT_MM_PER_H });

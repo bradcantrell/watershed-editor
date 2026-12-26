@@ -1,28 +1,34 @@
-// Flowing water loosens rooted ground slowly (Erosion.setDetachment, a dev setting). On the generated hills,
+// Flowing water loosens rooted ground slowly (Erosion.setDetachment, decision 143). On the generated hills,
 // with the shear set by hand OVER_PA over each cell's own critical shear and a carrying capacity far above
 // what can be loosened:
 // 1. outside the streams' beds one step picks up K_r x OVER_PA x dt / bulk density, with the full forest's
 //    K_r under forest and the bare ground's where nothing grows;
 // 2. on a stream's bed (no shear beside it) the pick-up is the same as with the setting off, and with it off the forest's ground
-//    gives far more than the law allows (so the check shows something).
+//    gives far more than the law allows (so the check shows something);
+// 3. the setting is on as the page opens, and what holds the ground follows each change of the plants.
 export const name = 'rooted ground loosens slowly, a stream bed as before';
 
 const OVER_PA = 40;            // Pa over the critical shear; chosen
-const KT_TIMES = 1e6;          // times SHEAR_TRANSPORT_COEFF, so carrying capacity never limits; chosen
+const KT = 1.5e-3;             // m^2/s per Pa^1.5, far over SHEAR_TRANSPORT_COEFF, so carrying capacity never limits; chosen
 const TOLERANCE = 1e-3;        // share; single precision through an exponential
 const MIN_CELLS = 100;         // cells of each kind, or nothing was tested; chosen
 const WATER_M = 0.5;           // m of water on every cell, so the concentration cap does not limit; chosen
 
 export async function run(page) {
-  return page.evaluate(async ({ OVER_PA, KT_TIMES, TOLERANCE, MIN_CELLS, WATER_M }) => {
+  return page.evaluate(async ({ OVER_PA, KT, TOLERANCE, MIN_CELLS, WATER_M }) => {
     const { fail } = await import('/dev/lib/helpers.js'), H = await import('/dev/lib/water-helpers.js');
     const { Fn, If, instanceIndex, int, vec2, select } = await import('three/tsl');
     const w = window.watershed, C = w.constants, out = {};
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     const T = w.terrain, W = w.water, e = w.erosion, n = T.cellCount, N = T.size, read = async (b) => new Float32Array(await w.renderer.getArrayBufferAsync(b.value));
     try {
-      if (e.u.detach.value !== 0) fail('the setting is on by default');
-      e.reset(); e.setMorphFactor(1); e.setSpeedup(1); e.setCapacityLaw({ law: 1, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF * KT_TIMES });
+      if (e.u.detach.value !== 1) fail('the setting is off as the page opens');
+      const held = async () => { const s = await read(e.stream); let lo = Infinity, hi = -Infinity; for (let k = 0; k < n; k++) { lo = Math.min(lo, s[2 * k + 1]); hi = Math.max(hi, s[2 * k + 1]); } return [lo, hi]; };
+      const h0 = await held(); if (!(h0[1] > 0.5)) fail(`a new landscape's plants hold no ground (${h0})`);
+      w.ecology.setUniformCover([0, 0, 0, 0, 0]); const h1 = await held(); if (h1[0] !== 0 || h1[1] !== 0) fail(`bare ground is held (${h1})`);
+      w.ecology.grow(20); const h2 = await held(); if (!(h2[1] > 0)) fail(`ground where plants grew again is not held (${h2})`);
+      out.follows = `held 0-1: a new landscape ${h0.map((v) => v.toFixed(2)).join('-')}, cleared ${h1.join('-')}, after 20 years' growth ${h2.map((v) => v.toFixed(2)).join('-')}`;
+      e.reset(); e.setMorphFactor(1); e.setSpeedup(1); e.setCapacityLaw({ law: 1, tauC: C.CRITICAL_SHEAR_PA, kT: KT });
       const f = await w.channel.readField(); f.on.fill(0); for (let k = 0; k < n; k += 7) { f.on[k] = 1; f.width[k] = T.cellSize; } w.channel.setField(f);   // some cells all channel
       const run = async (cover) => {   // one state of the water, the exchange run with the setting on and then off
         w.ecology.setUniformCover(cover); W.setDepth(new Float32Array(n).fill(WATER_M)); W.step(1); e.setDetachment({ on: true });
@@ -52,8 +58,8 @@ export async function run(page) {
       out.streams = `${beds} beds as with the setting off; ${ground} ground cells give at least ${least.toFixed(0)} times more with it off`;
       return out;
     } finally {
-      e.setDetachment({ on: false }); H.restore(w);
+      H.restore(w);
       await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     }
-  }, { OVER_PA, KT_TIMES, TOLERANCE, MIN_CELLS, WATER_M });
+  }, { OVER_PA, KT, TOLERANCE, MIN_CELLS, WATER_M });
 }

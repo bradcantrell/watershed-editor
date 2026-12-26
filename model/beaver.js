@@ -570,7 +570,7 @@ export class Beaver {
     }
     // Food.
     if (this.colonies.some((c) => c.active) && this.ecology.side === 0) {
-      this.u.cutYears.value = 1; this.renderer.compute([this.k.foodCut, this.ecology.k.effects]);
+      this.u.cutYears.value = 1; this.renderer.compute([this.k.foodCut, this.ecology.k.effects, this.ecology.k.rooted]);
     }
     return events;
   }

@@ -2830,7 +2830,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Ground speed does not change the rate now:** sediment out over one storm, run dry, is 1.40, 1.41, 1.41 and 1.46 m/Myr at ground speeds 1, 20, 200 and 2000.
 - **Cost:** 16 water steps with erosion take 3.29 ms at 1024 (3.07 before) and 18.26 ms at 2048 (17.95 before).
 - **What `K_t` would have to be (measured, not changed).** Storms of 30-212 mm in 6 h were run dry on Doyles River at 1024, at ground speed 1, and what left the map was weighted by how often each depth comes (NOAA Atlas 14). At today's 1.5e-9 that gives 0.015 m/Myr. The middle of the Blue Ridge's measured 3.0-16 m/Myr (Duxbury et al. 2015), 6.93, needs about 290 times as much, 4.4e-7. A run at that value gave 6.92. For the ends of the range it is about 126 times (3.0) and 660 times (16).
-  - **Two halves of this are uncertain.** Storms smaller than the 1-year one carry half of the rate (3.5 of the 6.9), and Atlas 14 does not give how often they come: that was extrapolated. Without them `K_t` would be about twice as large. And the streams' flow between storms is left out: kept up all year it would add 2.5 m/Myr, and `K_t` would be about a quarter smaller. So `K_t` is good to a factor of about 2 or 3 at best.
+  - **Two halves of this are uncertain.** Storms smaller than the 1-year one carry half of the rate (3.5 of the 6.9), and Atlas 14 does not give how often they come: that was extrapolated. Without them `K_t` would be about twice as large. And the streams' flow between storms is left out: kept up all year it would add 2.5 m/Myr, and `K_t` would be about a quarter smaller. So `K_t` is good to a factor of about 2 or 3 at best. (Replaced: `K_t` is now a published value and not fitted, decision 143.)
   - The measured rates are averages over thousands of years. They include what dissolves and what landslides bring, which the storms do not have. So the match is an order-of-magnitude setting, not a calibration.
   - Counting six default storms (180 mm in 6 h) a year instead would give about 5 times today's `K_t`, and one a year about 30 times. That storm comes about once in 390 years there.
   - **The other scenes at 290 times, as tests only:**
@@ -2843,7 +2843,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
     | overview, 512 | 1.3 | 0.8 | 0.4 |
     | overview, 1024 | 1.6 | 1.0 | 1.0 |
 
-    All four are below the measured range. Doyles River gives about 5 times less at 512 than at 1024. In big storms the two agree (187 mm: 76 and 69 micrometres), in small ones they do not (51 mm: 0.11 and 1.6). The cause was not traced. So a `K_t` fitted at one cell size does not carry over to another.
+    All four are below the measured range. Doyles River gives about 5 times less at 512 than at 1024. In big storms the two agree (187 mm: 76 and 69 micrometres), in small ones they do not (51 mm: 0.11 and 1.6). The cause: the critical shear of a river's bed came from the plants in its cell, which differ between the cell sizes (decision 142).
 - **Today's `K_t` at ground speed 200 against 290 times at ground speed 1,** one default storm at 1024 and 3 h after it, mm over the map:
 
   | | sediment out | picked up by shear | by splash | cells at bare rock | largest cut / fill by the storm, m |
@@ -2861,3 +2861,48 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **At 290 times and ground speed 200** one default storm strips 6.6 % of the cells with soil to rock, and three strip 9.4 %. At ground speed 1 one storm strips 0.09 %.
 - **Checks:** 131 is new. 97 now tests law 2. 18 measures with the critical shear at 0, since the new law moves too little there at ground speed 1 to weigh against rounding, and holds the error at the normal setting in m^3.
 - **Revisit:** `makeFlux` in `model/water.js`; `feltCapacity` in `model/erosion.js`; checks 18, 97, 131; decisions 14, 113, 137; open items 52, 62, 63.
+
+### 142. A stream's bed resists by its stones, the same at every cell size (2026-12-26)
+
+- **The fault:** the critical shear was one mean over a cell's plants and bare ground. A river's 10 m cell is all bare (2.3 Pa) where the 20 m cell over it is half forest. So small storms moved far more at 1024 than at 512 (51 mm on Doyles River: 1.6 against 0.11 micrometres).
+- **Decision:** on a stream the channel's bed has the critical shear of its stones, `tau_c = theta_c (rho_s - rho) g D50`, one value at every cell size. The ground beside the channel keeps the plants' value.
+- **The rule is about where a stream runs, not where the model draws a channel in a storm.** A stream is a cell that drains `CHANNEL_HEAD_AREA_M2` or more. In a storm the model also gives most cells of a hillslope a thread of water with a channel's shape; those keep the plants' value.
+- **The stones are 100 mm, chosen, not measured on these rivers.** Hack 1957 (USGS Professional Paper 294-B, table 8) gives a median of 100 mm for 11 mountain streams on sandstone in Virginia, 66-166 mm. The Tye River's, on another rock, are 230-630 mm. Hack also ties the size to slope and drainage area; that is open item 66.
+- **Checks:** 132 is new: on Doyles River at 512 and 1024 no stream's bed gives anything at 5 % under the value, and every one does at 5 % over.
+- **Revisit:** `STREAM_BED_D50_M`, `STREAM_BED_SHIELDS`; `feltCapacity` in `model/erosion.js`; `setStreams` in `model/channel.js`; check 132.
+
+### 143. Storms erode at published rates, and rooted ground loosens slowly (2026-12-26)
+
+- **Decision 1, how much a stream carries:** `q* = 3.97 (tau* - 0.0495)^1.5`, from Wong and Parker 2006 (Journal of Hydraulic Engineering 132, equation 24, read in the paper). In the model's terms `K_t = 3.97 / (rho^1.5 (s - 1) g)`, 7.76e-6 m^2/s per Pa^1.5, about 5,200 times the value before. The two numbers belong together and are not to be mixed with Meyer-Peter and Mueller's 8 and 0.047. The critical shear of 100 mm stones is then 80 Pa. Nothing in it is fitted here.
+- **Decision 2, rooted ground:** outside a stream's bed, flowing water picks up no more than it can loosen, `K_r (tau - tau_c)`. `K_r` is 1.5e-6 s/m under full forest and 1.7e-3 on bare ground (Wagenbrenner, Robichaud and Elliot 2010, Water Resources Research 46, W10507), in logs between them by the plants' ground cover. With plants switched off the ground counts as fully held, as it already did for the critical shear. Without this rule the larger `K_t` took the soil off slopes and hollows: at 2.6e-6 and ground speed 1, three default storms stripped 7 % of the hollows' cells to rock, against 0.03 % with it.
+- **Against measured rates (a test, not a fit).** Storms of 30-212 mm in 6 h, run dry at ground speed 1 and weighted by how often each depth comes (NOAA Atlas 14). The test was 3.5 m/Myr, range 1.5-8: half the middle of the measured 3.0-16 (Duxbury et al. 2015), because about half of the wear here is by debris flows (Eaton et al. 2003), which the model does not have.
+
+  | | m/Myr | |
+  |---|---|---|
+  | Doyles River, 1024 | 8.9 | over the range: a miss, though inside the measured 3.0-16, which includes debris flows |
+  | Doyles River, 512 | 8.95 | over the range |
+  | Moormans River, 1024 | 1.43 | just under |
+  | overview, 512 | 0.91 | under |
+  | overview, 1024 | 1.17 | under |
+
+  A third of this `K_t` (2.57e-6) gave 3.6 on Doyles River and was not taken: it is no published value, and by the results above it would be well under the range on the other scenes (inferred, not run). Meyer-Peter and Mueller's own gave 18.3.
+- **The two cell sizes** give the same yearly rate on Doyles River within 1 %, partly by cancelling. A 77 mm storm moves 3.29 micrometres at 512 and 5.57 at 1024, 1.69 times apart, over the 1.5 set as the limit. That storm is close to the critical shear, where a small difference in shear makes a large one in what is carried. It was accepted as it is. From 108 mm up, 512 and 1024 are within 1.34 times: 32 and 40 micrometres at 108 mm, 485 and 366 at 187 mm.
+- **One and three default storms on Doyles River at 1024** (180 mm in 6 h, about once in 390 years each):
+
+  | | soil cells worn to rock, % | streams cut, mm | streams filled, mm |
+  |---|---|---|---|
+  | the page before, ground speed 200 | 0.27 / 0.80 | 95 / 215 | 128 / 373 |
+  | now, ground speed 1 | 0.10 / 0.31 | 75 / 260 | 30 / 88 |
+  | now, ground speed 3 | 0.22 / 0.65 | 190 / 489 | 65 / 160 |
+  | now, ground speed 10 | 0.53 / 1.01 | 416 / 707 | 137 / 218 |
+
+  0.08 % goes to rock without any storm. The limit had been that streams should not be cut deeper than on the page before. After three storms at ground speed 1 they are, 260 mm against 215. That was accepted on purpose, since three such storms in a row are far rarer than one.
+- **Limits, to be kept in mind:**
+  - **Nearly all the sediment that leaves comes out of the streams' beds.** By these rates Doyles River's beds would drop 1.6-2.1 mm a year. Real streams get their stones back from debris flows, their banks and the hollows. Here the slopes send no new stones. So the total may be about right while its source is not.
+  - Rare storms do much of the wear in the hollows of the Blue Ridge, but largely by debris flows, which are not modelled. Real hollows fill slowly between them (0.05-0.7 mm a year, Parker et al. 2016). Doyles River's gain 0.03-0.04 here; Moormans River's lose 0.02-0.10, the wrong way.
+  - One size of stone, everywhere. Wong and Parker's data are one size too, on plane beds at slopes up to about 0.02; many of these streams are steeper.
+  - The rooted ground's `K_r` comes from two forests in the northwestern United States, on plots at 17-31 Pa, far below our storms. No critical shear could be fitted for undisturbed ground, so the plants' own value is used, while those plots lost soil well under it. A lightly burned plot gave a negative `K_r`.
+  - Crops come out at about 5e-6 s/m. Farmed soils measured 1.2e-3 to 4.5e-2 (Elliot et al. 1989), so crop land loses far too little here (open item 67).
+- **Ground speed:** the slider still opens at 200, which is far too fast with this `K_t`. The opening speed is Brad's to choose, before anything is released.
+- **Checks:** 133 is new.
+- **Revisit:** `BEDLOAD_COEFF`, `SHEAR_TRANSPORT_COEFF`, `RILL_ERODIBILITY_ROOTED_S_PER_M`, `RILL_ERODIBILITY_BARE_S_PER_M`; `pickParts` and `setDetachment` in `model/erosion.js`; the `rooted` kernel in `model/ecology.js`; decisions 14, 141, 142; open items 52, 64, 66, 67.
