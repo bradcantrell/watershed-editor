@@ -113,9 +113,8 @@ export const CAPACITY_DEPTH_LIMIT_M = 1;          // m; chosen, water deeper tha
 // The classic law above (law 0, Mei/Stava) was replaced because, calibrated to the measured basin
 // rate (coefficient 1.5e-4 s/m), it inverted the pattern: hillslopes lowered everywhere and channels
 // filled (rank correlation with Landlab SPACE's lowering against drainage area -0.50). It stays
-// selectable as "classic", at its part 3 value 0.5 s/m, about 3,300 times faster than nature.
+// selectable as "classic", at its part 3 value 0.5 s/m.
 export const CAPACITY_LAW = 1;                    // 0: classic (Mei/Stava); 1: excess shear stress, from the flow's own friction (decision 141); 2: the shear law before that, in dev only
-export const CLASSIC_NATURE_COEFF_S_PER_M = 1.5e-4;   // s/m; the classic coefficient set to match the 10Be rate on Doyles River (part 4 B3); that match is not valid as measured (open item 52)
 export const WATER_DENSITY_KG_PER_M3 = 1000;      // kg/m^3
 export const CRITICAL_SHEAR_PA = 50;              // Pa; Fischenich 2001 (ERDC TN-EMRRP-SR-29): bare bed and bank soils < 12 Pa, vegetated soils 24-190 Pa; 50 chosen in that range
 // The bed of a stream resists as its stones do, not as the plants on the ground beside it (decision 142):
@@ -142,8 +141,8 @@ export const RILL_ERODIBILITY_BARE_S_PER_M = 1.7e-3;     // s/m, bare ground
 // streams are steeper. What it gives against measured erosion rates: decision 143.
 export const BEDLOAD_COEFF = 3.97;                // -, Wong and Parker 2006, equation 24
 export const SHEAR_TRANSPORT_COEFF = BEDLOAD_COEFF / (WATER_DENSITY_KG_PER_M3 ** 1.5 * (SEDIMENT_DENSITY_KG_PER_M3 / WATER_DENSITY_KG_PER_M3 - 1) * GRAVITY_M_PER_S2);   // m^2/s per Pa^1.5, about 7.8e-6
-// "Faster than nature": capacity times this, for teaching; shown in the sidebar and with the clock.
-export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = calibrated rates
+// How much the flow loosens and carries, times this; for the checks (decision 146).
+export const NATURE_SPEEDUP_DEFAULT = 1;          // 1 = the published rate
 export const NATURE_SPEEDUP_MAX = 1000;           // chosen
 export const SHEAR_CAPACITY_MIN_SPEED_M_PER_S = 0.01;   // m/s; chosen, keeps q_s / speed finite in still water
 export const EROSION_RATE_PER_S = 0.02;           // 1/s; chosen, how fast water picks up soil toward its capacity
@@ -153,13 +152,15 @@ export const REPOSE_ANGLE_DEG = 33;               // degrees; chosen, loose soil
 export const ROCK_FAILURE_ANGLE_DEG = 60;          // degrees; chosen, bare rock steeper than this over a 10 m cell falls, and lands as loose soil (talus)
 export const SLUMP_RATE = 0.25;                   // fraction of the excess moved per water step; chosen
 // Morphological factor (Roelvink 2006, Coastal Engineering 53; as in XBeach): each storm changes
-// the ground this many times more than it would. The erosion rates above are still chosen, not
-// calibrated (a comparison with Landlab comes in part 4).
-export const MORPH_FACTOR_DEFAULT = 200;          // chosen
-export const MORPH_FACTOR_MAX = 2000;             // chosen; above this the bed changes faster than the water can follow (a 10x larger factor gave 45x the lowering, part 4 B3)
+// the ground this many times more than it would. The page opens at 1, a storm at its real strength
+// (decision 146; 200 before the published erosion rate of decision 143).
+export const MORPH_FACTOR_DEFAULT = 1;
+export const MORPH_FACTOR_SLIDER_MAX = 20;        // the page's slider goes this far (index.html); chosen.
+export const MORPH_FACTOR_BEFORE_143 = 200;       // the default of scenes saved before the published rate, to work out the rain that fell in them
+export const MORPH_FACTOR_MAX = 2000;             // the model's limit, for the checks and the films; chosen; above this the bed changes faster than the water can follow (a 10x larger factor gave 45x the lowering, part 4 B3)
 // The plants, the soil's creep and the beavers' storm years run on a clock of their own: a storm's rain
 // stands for this many times the years it would fill at ANNUAL_RAINFALL, whatever the ground speed. Chosen:
-// the default ground speed before, so they do in a session what they did.
+// the default ground speed before decision 146, so they do in a session what they did.
 export const LIFE_YEARS_PER_YEAR_OF_RAIN = 200;   // -
 // Ground clock. The rain in the sandbox falls as one long storm, so ground time is counted in rain,
 // not in hours: years = rain depth delivered x morphological factor / annual rainfall. (Dry spells

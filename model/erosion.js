@@ -345,15 +345,9 @@ export class Erosion {
   setCreepDiffusivity(d) { this.creepD = Math.max(0, d); }
   // Sediment capacity coefficient (s/m), for calibration runs; the default is CAPACITY_COEFF_S_PER_M.
   setCapacityCoeff(c) { this.u.capCoeff.value = Math.max(0, c); }
-  // "Faster than nature" factor for teaching (1 = calibrated rates).
+  // How much the flow loosens and carries, times the published rate: for the checks, not on the page (decision 146).
   setSpeedup(n) { this.u.speedup.value = Math.min(C.NATURE_SPEEDUP_MAX, Math.max(1, n)); }
   get speedup() { return this.u.speedup.value; }
-  // How many times faster than the calibrated (natural) rate the ground is changing: the speed-up,
-  // and for the classic law also how far its coefficient is above the one that matches nature.
-  timesNature() {
-    const u = this.u;
-    return u.speedup.value * (u.law.value > 0.5 ? 1 : u.capCoeff.value / C.CLASSIC_NATURE_COEFF_S_PER_M);
-  }
   get law() { return ['classic', 'shear', 'slope shear'][this.u.law.value]; }
   // Capacity law and its constants: law 0 classic (Mei/Stava), 1 excess shear stress, from the flow's
   // own friction; 2 the shear law before decision 141, on the surface's slope, for comparisons in dev only.
@@ -383,8 +377,6 @@ export class Erosion {
   }
   // Years the plants, creep and beavers live through in this many seconds of the current rain, at any ground speed.
   lifeYearsFor(waterSeconds) { return this.water.u.rain.value * waterSeconds * C.LIFE_YEARS_PER_YEAR_OF_RAIN / (this.annualRainfallMm * 1e-3); }
-  // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
-  yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
   _afterBatch(waterSeconds) {
     if (this.water.u.rain.value > 0) { this.u.splashSeconds.value = waterSeconds; this.renderer.compute(this.k.splash); }
     this.years += this.yearsFor(waterSeconds); this.rainM += this.water.u.rain.value * waterSeconds;

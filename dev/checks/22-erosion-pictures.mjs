@@ -1,5 +1,5 @@
-// A long eroding run on the generated landscape (classic erosion law, part 3 setting, about
-// 3,300 times faster than nature): steady rain with erosion
+// A long eroding run on the generated landscape (classic erosion law, part 3 setting):
+// steady rain with erosion
 // at a high morphological factor. Saves the 3D view, the cut/fill map and
 // the soil map to out/. Fails if the ground barely changed, or if it
 // changed beyond reason (a numerical blow-up).

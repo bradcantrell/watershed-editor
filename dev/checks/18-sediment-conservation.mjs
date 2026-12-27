@@ -23,7 +23,7 @@ export async function run(page) {
     const W = await import('/dev/lib/water-helpers.js');
     const w = window.watershed, t = w.terrain, water = w.water, e = w.erosion, C = w.constants, area = t.cellSize ** 2;
     const out = {};
-    for (const [M, tauC] of [[1, 0], [C.MORPH_FACTOR_DEFAULT, 0], [1, C.CRITICAL_SHEAR_PA]]) {
+    for (const [M, tauC] of [[1, 0], [C.MORPH_FACTOR_SLIDER_MAX, 0], [1, C.CRITICAL_SHEAR_PA]]) {
       await t.generate(1);
       W.quiet(water);
       e.reset(); e.setMorphFactor(M); e.setSpeedup(P.SPEEDUP); e.setCapacityLaw({ tauC }); e.setEnabled(true);

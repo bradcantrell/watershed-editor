@@ -1,6 +1,6 @@
 // In-page helpers for the water checks: await import('/dev/lib/water-helpers.js').
 
-// The classic erosion law at its part 3 setting (about 3,300 times faster than nature), for the
+// The classic erosion law at its part 3 setting, for the
 // checks of part 3's mechanisms: rills on a tilted plane, creep against rills, long-run pictures.
 export function classicErosion(e) {
   const C = window.watershed.constants;

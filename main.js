@@ -177,6 +177,8 @@ const CARD_DRY = 'dry now';
 const CARD_SPEED = (v) => `flowing ${v} m/s where it is strongest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
 const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
+const STORM_COUNTS = (n) => (n > 1 ? `each storm counts as ${n}` : 'each storm counts once');   // the ground speed (decision 146)
+const OLD_SPEED_NOTICE = 'This landscape was saved with a faster ground speed. It opens at 1 now, with its ground as you saved it.';
 const RAIN_FALLEN_LINE = (mm) => `rain fallen <span class="hv">${mm}</span> mm`;
 const CARD_NO_WAY = 'water from here has no way out';
 const CARD_FLOODED = 'flooded ground, not a stream';
@@ -294,11 +296,10 @@ async function start() {
   const view = new TerrainView(renderer, canvas);
   const sectionView = new SectionView(document.getElementById('section'));
   let terrain = null, water = null, erosion = null, longTerm = null, section = null, ecology = null, subsurface = null, beaver = null, reading = null, channel = null, sidebar = null;
-  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear', speedup: C.NATURE_SPEEDUP_DEFAULT };
+  const erosionSettings = { on: true, morph: C.MORPH_FACTOR_DEFAULT, annualRainMm: C.ANNUAL_RAINFALL_DEFAULT_MM, law: 'shear' };
   function applyErosionLaw() {
     if (erosionSettings.law === 'classic') { erosion.setCapacityLaw({ law: 0 }); erosion.setCapacityCoeff(C.CAPACITY_COEFF_S_PER_M); }
     else erosion.setCapacityLaw({ law: 1, tauC: C.CRITICAL_SHEAR_PA, kT: C.SHEAR_TRANSPORT_COEFF });
-    erosion.setSpeedup(erosionSettings.speedup);
   }
   const lineSettings = { height: C.LINE_DEFAULT_HEIGHT_M, depth: C.LINE_DEFAULT_DEPTH_M, width: C.LINE_DEFAULT_WIDTH_M };
 
@@ -879,13 +880,7 @@ async function start() {
   function showSpeed() {
     const x = state.waterSteps * C.WATER_DT_S * 60;
     sidebar.showText('waterSteps', `${x.toFixed(0)}x`);
-    if (erosion) sidebar.showText('morph', `${yearsPerMinute().toPrecision(2)} yr/min`);
-    if (erosion) sidebar.showText('speedup', `x${erosionSettings.speedup}`);
-  }
-  // Years of ground change per minute of watching, at the frame rate actually reached.
-  function yearsPerMinute() {
-    const fps = state.frameMs > 0 ? Math.min(1000 / state.frameMs, 240) : 60;
-    return erosion.yearsPerMinute(state.waterRunning ? state.waterSteps * C.WATER_DT_S : 0, fps);
+    if (erosion) sidebar.showText('morph', STORM_COUNTS(erosionSettings.morph));
   }
   // Contour interval from the landscape's relief: a round number (1, 2, 2.5 or 5 x 10^k m) giving
   // about MAP_CONTOUR_LINES lines across the height range; every fifth is an index line.
@@ -1233,16 +1228,19 @@ async function start() {
     state.springMarkers = scene.springs ?? [];
     water.setSpringField(f32('springs.f32', { sum: true }), state.springMarkers);
     view.setSprings(state.springMarkers);
-    for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
+    // A scene saved before the published erosion rate (decision 143; its clocks have no rainM) ran at a ground speed
+    // that would now cut far too fast: it opens at the default, with its ground as saved (decision 146).
+    const oldRate = scene.clocks?.rainM === undefined, oldSpeed = oldRate && +(scene.controls?.morph ?? C.MORPH_FACTOR_BEFORE_143) > C.MORPH_FACTOR_DEFAULT, speedNow = { morph: C.MORPH_FACTOR_DEFAULT };
+    for (const [k, v] of Object.entries({ ...(scene.controls ?? {}), ...(oldRate ? speedNow : {}) })) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
     for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart', 'power'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
-    water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; erosion.rainM = scene.clocks?.rainM ?? erosion.years * erosion.annualRainfallMm * 1e-3 / erosion.morphFactor; longTerm.years = scene.clocks?.longTermYears ?? 0;
+    water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; erosion.rainM = scene.clocks?.rainM ?? erosion.years * erosion.annualRainfallMm * 1e-3 / +(scene.controls?.morph ?? C.MORPH_FACTOR_BEFORE_143); longTerm.years = scene.clocks?.longTermYears ?? 0;
     state.clockStart = scene.clocks?.startDay ?? clockStartFor(state.seasonDay) - water.time / 86400;   // the date it was saved at
     state.landscape.title = scene.landscape.title;
     if (fct > 1) {
       state.landscape.downsampled = { from: saved, factor: fct };
-      showNotice(`Opened at ${n} x ${n} cells of ${data.cellSize} m, averaged from the saved ${saved} x ${saved}, to fit this device.`);
-    }
+      showNotice(`Opened at ${n} x ${n} cells of ${data.cellSize} m, averaged from the saved ${saved} x ${saved}, to fit this device.${oldSpeed ? ` ${OLD_SPEED_NOTICE}` : ''}`);
+    } else if (oldSpeed) showNotice(OLD_SPEED_NOTICE);
     return scene;
   }
 
@@ -1286,7 +1284,6 @@ async function start() {
       else if (name === 'springQ') { waterSettings.springQ = v; water.setSpringDischarge(v); }
       else if (name === 'waterSteps') { state.waterSteps = v; setClockSpeed(null); }   // the fine control: steps a frame, no step lit
       else if (name === 'morph') { erosionSettings.morph = v; erosion.setMorphFactor(v); showSpeed(); }
-      else if (name === 'speedup') { erosionSettings.speedup = v; applyErosionLaw(); showSpeed(); }
       else if (name === 'season') {
         setSeasonDay((v - 0.5) * 365 / 12); sidebar.showText('season', MONTHS[Math.round(v) - 1] ?? '');
         const now = clockDate(state.clockStart, water.time).dayOfYear;   // the date moves to the day chosen, at the same hour
@@ -1931,7 +1928,6 @@ async function start() {
   sidebar.setParam('beaverPace', state.beaverPace, false);
   sidebar.setParam('morph', erosionSettings.morph, false);
   sidebar.setParam('annualRain', erosionSettings.annualRainMm, false);
-  sidebar.setParam('speedup', erosionSettings.speedup, false);
   showSpeed();
   setTool('look');
   setView('orbit');
@@ -1939,7 +1935,6 @@ async function start() {
   function hud() {
     showSpeed();
     const L = (terrain.extent / 1000).toFixed(0), r = state.readout, lt = state.groundMode === 'longterm';
-    const nature = erosion.enabled && erosion.timesNature() > 1.5 ? Math.round(erosion.timesNature()).toLocaleString() : null;
     const lines = [
       `<span class="hv">${state.landscape.title}</span>, ${terrain.size} x ${terrain.size} cells of ${terrain.cellSize} m, ${L} km across`,
       `tool <span class="hv">${state.tool}</span>   view <span class="hv">${view.mode === 'plan' ? 'map' : '3D'}</span>   rain <span class="hv">${waterSettings.rainOn ? `${waterSettings.rainMmPerH} mm/h` : 'off'}</span>`,
@@ -1947,7 +1942,7 @@ async function start() {
       lt
         ? `long term <span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> years of average weather (${erosionSettings.annualRainMm} mm of rain a year), ${C.LT_DT_YEARS} years a step`
         : erosion.enabled ? RAIN_FALLEN_LINE(Math.round(erosion.rainM * 1000).toLocaleString()) : 'erosion off',
-      ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
+      ...(!lt && erosion.enabled && erosion.morphFactor > 1 ? [STORM_COUNTS(erosion.morphFactor)] : []),
     ];
     const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
     // A speed step the graphics card cannot keep up with: what is reached.
@@ -1977,7 +1972,7 @@ async function start() {
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
       : [`<span class="hv">${clockDate(state.clockStart, water.time).text}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${Math.round(erosion.rainM * 1000).toLocaleString()} mm fallen` : null];
-    if (nature) one.push(`${nature}x nature`);
+    if (!lt && erosion.enabled && erosion.morphFactor > 1) one.push(STORM_COUNTS(erosion.morphFactor));
     if (!state.waterRunning) one.push('paused');
     else if (state.sim.asleep) one.push('resting');
     sidebar.setHud(lines, one.filter(Boolean).join(' &middot; '));

@@ -52,6 +52,22 @@ export async function run(page) {
     if (sb.chosen.overlay !== 'cutfill') fail('the overlay was not restored');
     if (water.time !== clocks[0] || e.years !== clocks[1]) fail('the clocks were not restored');
     if (w.state.springMarkers.length !== 1) fail('the spring marker was not restored');
+    // The ground speed (decision 146): opened at 1, on a slider that goes to MORPH_FACTOR_SLIDER_MAX. A scene saved now
+    // keeps its own. One saved before the published erosion rate, with no rainM and a speed of 200, opens at 1 with
+    // its ground as saved, and the rain that fell is worked out at the speed it had.
+    const slider = document.getElementById('morph');
+    if (+slider.max !== C.MORPH_FACTOR_SLIDER_MAX || +slider.defaultValue !== C.MORPH_FACTOR_DEFAULT) fail(`the ground speed slider goes to ${slider.max} from ${slider.defaultValue}, the constants say ${C.MORPH_FACTOR_SLIDER_MAX} from ${C.MORPH_FACTOR_DEFAULT}`);
+    sb.setParam('morph', 10, true);
+    const later = await w.sceneFiles(), old = await w.sceneFiles();
+    sb.setParam('morph', 1, true); await w.openScene(await (await w.makeZip(later)).arrayBuffer());
+    if (sb.param('morph') !== 10 || w.erosion.morphFactor !== 10) fail(`a scene saved at ground speed 10 opened at ${w.erosion.morphFactor}`);
+    const j = old.find((f) => f.name === 'scene.json'), sc = JSON.parse(j.data); delete sc.clocks.rainM; sc.controls.morph = 200; sc.controls.speedup = 100; sc.clocks.groundYears = 20; j.data = JSON.stringify(sc);
+    await w.openScene(await (await w.makeZip(old)).arrayBuffer());
+    if (sb.param('morph') !== 1 || w.erosion.morphFactor !== 1 || w.erosion.speedup !== 1) fail(`an older scene opened at ground speed ${w.erosion.morphFactor}, speed-up ${w.erosion.speedup}`);
+    const z = await w.terrain.readChange(); if (z.some((v, k) => v !== a[1][k])) fail('an older scene\'s ground changed on opening');
+    const rain = 20 * w.erosion.annualRainfallMm * 1e-3 / 200; if (Math.abs(w.erosion.rainM / rain - 1) > 1e-9) fail(`an older scene's rain is ${w.erosion.rainM} m, expected ${rain}`);
+    if (document.getElementById('notice').hidden || !/ground speed/.test(document.getElementById('notice').textContent)) fail('nothing says that an older scene opened at another ground speed');
+    sb.setParam('morph', C.MORPH_FACTOR_DEFAULT, true);
     W.restore(w); w.setWalls({}); sb.choose('overlay', 'water', true);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
     return { zipBytes: blob.size, files: files.map((f) => f.name).join(', '), cellsDiffering: diffs, format: scene.format };

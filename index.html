@@ -20,8 +20,8 @@
        ?v=, so a browser holding an older copy fetches them again (decision 125: the amber CSS stayed
        cached after the cyanotype went live). Check 108 holds the three in step. The modules main.js
        imports are not versioned (an import map cannot add a query); they are revalidated as usual. -->
-  <meta name="release" content="2026-12-26-a">
-  <link rel="stylesheet" href="interface/style.css?v=2026-12-26-a">
+  <meta name="release" content="2026-12-26-b">
+  <link rel="stylesheet" href="interface/style.css?v=2026-12-26-b">
   <script>
     // Phones and small tablets (a touch screen under 900 px, or any window under 900 px wide) get
     // the compact layout: a top bar and a drawer (decision 64). Set before the page draws.
@@ -255,16 +255,14 @@
       <button data-value="off" title="The ground stays as it is">off</button>
     </div>
     <div class="ctrl-toggles" data-group="erosionLaw">
-      <button data-value="shear" class="tg-on" title="Water wears the ground only where it pushes hard enough, in streams but not in the thin film on a forested slope.">by its push</button>
-      <button data-value="classic" title="The sandbox's first rule is that all running water picks up soil. Dramatic, about 3,300 times faster than nature.">classic</button>
+      <button data-value="shear" class="tg-on" title="Water moves soil and stones only where it pushes hard enough. Roots and grass hold the ground, and stones hold a stream's bed.">by its push</button>
+      <button data-value="classic" title="All running water picks up soil, even a thin film. A simple rule that cuts valleys fast, not a measured rate.">classic</button>
     </div>
-    <div class="ctrl-row">
+    <div class="ctrl-row" title="At 1 a storm changes the ground at its real strength. At 10 each storm counts as ten like it.">
       <label for="morph">ground speed <span class="val" id="morph-val"></span></label>
-      <input id="morph" data-param="morph" type="range" min="1" max="2000" step="1" value="200">
-    </div>
-    <div class="ctrl-row">
-      <label for="speedup">faster than nature <span class="val" id="speedup-val"></span></label>
-      <input id="speedup" data-param="speedup" type="range" min="1" max="1000" step="1" value="1">
+      <input id="morph" data-param="morph" type="range" min="1" max="20" step="1" value="1" list="morph-marks">
+      <datalist id="morph-marks"><option value="1"></option><option value="3"></option><option value="10"></option></datalist>
+      <div class="marks" aria-hidden="true"><i style="--at:0">1</i><i style="--at:.1053">3</i><i style="--at:.4737">10</i><i style="--at:1">20</i></div>
     </div>
     <div class="ctrl-row">
       <label for="annualRain">rain in a year (mm)</label>
@@ -338,6 +336,6 @@
     <input id="open-file" type="file" accept=".zip,application/zip" hidden>
   </aside>
 
-  <script type="module" src="main.js?v=2026-12-26-a"></script>
+  <script type="module" src="main.js?v=2026-12-26-b"></script>
 </body>
 </html>

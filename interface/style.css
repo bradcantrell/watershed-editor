@@ -53,6 +53,10 @@ html, body {
   width: 8px; height: 8px; border-radius: 50%;
   background: rgba(232,62,160,0.5); cursor: ew-resize;
 }
+/* Numbers under a slider at their places on it; --at is the share of the range, --thumb the round handle's width. */
+#sidebar .marks { --thumb: 8px; position: relative; height: 10px; font-size: 8px; line-height: 10px; color: rgba(255,255,255,0.35); }
+#sidebar .marks i { position: absolute; left: calc(var(--thumb) / 2 + var(--at) * (100% - var(--thumb))); transform: translateX(-50%); font-style: normal; }
+html.compact #sidebar .marks { --thumb: 22px; height: 14px; font-size: 11px; line-height: 14px; }
 #sidebar input[type="number"], #sidebar select {
   width: 80px; font: inherit; font-size: 9px; color: rgba(232,62,160,0.7);
   background: var(--card); border: 1px solid rgba(255,255,255,0.1); border-radius: 2px;

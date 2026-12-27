@@ -136,7 +136,7 @@ while building inside an approved step and reported afterwards.
 - **Alternatives:** a larger ground speed (unstable above about 2000); hiding the speed-up.
 - **Why:** visible change in a session without pretending it is natural.
 - **Who:** Claude (hub), delegated by Brad.
-- **Revisit:** `NATURE_SPEEDUP_MAX`, `Erosion.timesNature`.
+- **Revisit:** `NATURE_SPEEDUP_MAX`. The slider and the readout were taken off the page by decision 146.
 
 ### 17. Theta stays 0.6; flood shape checked (part 4 B2)
 - **Date:** 2026-11-29
@@ -2928,4 +2928,33 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Older saved scenes** carry no open-water mark, so their ponds keep a bare bed. Their developed land follows the new rule.
 - **The spun-up states** keep their key: the plants, the water and the ground's water read none of this.
 - **Checks:** 135 is new: each class's rate against its formula, the splash, a pond's bed just under and over its critical shear, and the brush. 46 expects the mark, 132 leaves these classes to 135, and 130 names the two constants.
-- **Revisit:** `PAVED_SHARE`, `OPEN_WATER_CLASS`; `groundOf` in `model/erosion.js`; the `rooted` kernel in `model/ecology.js`; open items 68, 69.
+- **Revisit:** `PAVED_SHARE`, `OPEN_WATER_CLASS`; `groundOf` in `model/erosion.js`; the `rooted` kernel in `model/ecology.js`; open item 70.
+
+### 146. The page opens at ground speed 1 (2026-12-26)
+
+- **Decision (Brad):** a storm changes the ground at its real strength when the page opens. The ground speed was 200, chosen for an erosion rate far below the published one (decision 143). The slider runs from 1 to 20, with 1, 3 and 10 marked. Its readout says how many storms each storm counts as, in place of years a minute, since a storm this big stands for far more years than its rain fills (decision 144).
+- **The model** still takes a ground speed up to 2000, for the checks and the films. A film's shot that gives no `groundSpeed` runs at 1 now.
+- **Scenes saved before the published rate** open at 1 with their ground as saved, and a line says so. They are known by having no rain fallen among their clocks. The rain that fell in them is worked out from the speed they were saved with. Scenes saved from now on keep their speed.
+- **"Faster than nature" is gone from the page** (it replaces decision 16). It multiplied how much the flow loosens and carries, nearly what the ground speed does, and the number had nothing measured behind it. The classic law's "about 3,300 times faster than nature" is gone too: it rested on a match to the measured rate that is not valid (open item 52). The model keeps the factor for the checks.
+- **Check 72** gets its sediment from a fixed feed. It had let the valley's own floor supply it, with the erosion sped up 100 times. At the published rate that cuts the floor away by 72 cm at ground speed 200 and 1 cm at 1, with nothing to trap. Now 40 m³ goes into the water 500 m above the dam, on a valley that is held fast. 83 % of it stays above the dam and 22 % without the dam, 3.8 times. At least 2.5 times is wanted, half way to no trapping.
+- **Checks:** 32 opens a scene saved at 10 and an older one saved at 200, and compares the slider with the constants. 18 uses the slider's end in place of the old default. The others that need a fast ground set it themselves.
+- **Revisit:** `MORPH_FACTOR_DEFAULT`, `MORPH_FACTOR_SLIDER_MAX`; `openScene` in `main.js`; decisions 16, 143, 144.
+
+### 147. Loose soil carried through grass: tried and taken out (2026-12-26)
+
+- **Why:** check 40 fails since decision 143. A meadow plot loses 1.3e-5 of what a bare one does. The cover factors of Wischmeier and Smith (1978) give 0.003 to 0.013. The flow's room for sediment is counted from the plants' critical shear, so soil that raindrops have loosened under grass settles again at once.
+- **What was tried:** the room for loose soil counted from the bare soil's critical shear, 2.3 Pa, against the share of the drag that the soil itself feels, (n of bare ground / n of the flow)^1.5. That is Manning's law at the same speed and slope (Wilcock, Pitlick and Cui 2009, USDA Forest Service RMRS-GTR-226, equation 2.13). WEPP splits the shear by friction factors and uses the soil's part for what the flow can carry too (Foster and others 1995, equation 11.2.7). At the same depth in place of the same slope the power would be 2. The plants' critical shear stayed for loosening, and stream beds kept theirs. Nothing was fitted.
+- **What it gave:** a meadow lost 2.9e-3 of what bare ground did, just under the range. The limits for keeping it were set before the runs, on Doyles River at ground speed 1:
+
+  | | without | with | limit |
+  |---|---|---|---|
+  | soil worn to rock after 1 / 3 storms, % | 0.101 / 0.308 | 0.095 / 0.213 | 0.110 / 0.336 |
+  | hollows after 3 storms | fill | fill | not stripping |
+  | streams cut by 1 storm, mm | 74 | 48 | 67.5-82.5 |
+  | sediment out in a 77 mm storm, 1024 over 512 | 1.65 | 2.11 | no more than without |
+  | a water step, ms more (dry, raining; three pairs of runs) | | 0.002-0.006, 0.003-0.007 | 0.003 |
+  | yearly rate at 1024 / 512, m/Myr | 8.7 / 8.9 | 10.6 / 8.3 | none, reported |
+
+- **Decision:** it failed three of the limits and is out. Check 40 stays red, and the README says so in plain words (open item 69).
+- **Why streams were cut less (inferred, not traced):** soil from the slopes now stays in the water, and a stream that already carries soil has less room for stones from its bed. The model has one kind of sediment. Fine soil and stones would need a room of their own each.
+- **Yearly rate:** paved ground and ponds (decision 145) put Doyles River at 8.7 m/Myr, 8.9 before.

@@ -20,7 +20,8 @@ export const GUIDE_STEPS = [
   {
     id: 'rain', target: ['[data-group="rain"]', '#rain'], title: 'rain and runoff',
     text: `<p>Rain falls on every part of the land. Some of it soaks into the soil and the rest runs off downhill, gathers in hollows and joins into streams.</p>
-<p>Turn the rain on and watch the streams appear. Heavier rain makes more runoff and bigger floods.</p>`,
+<p>Turn the rain on and watch the streams appear. Heavier rain makes more runoff and bigger floods.</p>
+<p>The rain here starts at 30 mm an hour. Six hours of that is 180 mm. On Doyles River a storm that big comes about once in 390 years, by NOAA's rainfall records.</p>`,
   },
   {
     id: 'soak', target: ['#infil', '#evap'], title: 'soaking in',
@@ -47,7 +48,8 @@ export const GUIDE_STEPS = [
   {
     id: 'erosion', target: ['[data-group="erosion"]', '[data-group="overlay"]'], title: 'wearing away and laying down',
     text: `<p>Running water drags on the ground. Where it pushes hard enough, in streams and gullies, it picks up loose soil and carries it. Where it slows down, in pools and on flat ground, it drops it again. In a stream the water stands deeper in its narrow channel than it would spread over the whole cell, so it pushes harder on the bed.</p>
-<p>A thin sheet of water running over a slope does not push hard enough to tear up ground held by roots and leaf litter, so hillslopes wear away far more slowly than stream beds. <b>cut / fill</b> shows where ground was worn away (pink) and where it was laid down (green).</p>`,
+<p>A thin sheet of water running over a slope does not push hard enough to tear up ground held by roots and leaf litter, so hillslopes wear away far more slowly than stream beds. <b>cut / fill</b> shows where ground was worn away (pink) and where it was laid down (green).</p>
+<p>Most of the soil and stones a storm moves here come from the beds of streams. How much a stream carries follows measurements of loose stones in flowing water. The stones are taken to be about 10 centimetres across everywhere.</p>`,
   },
   {
     id: 'creep', target: '[data-value="soil"]', title: 'soil creep and slumping',
@@ -55,9 +57,10 @@ export const GUIDE_STEPS = [
 <p><b>soil</b> shows how much loose soil covers the rock.</p>`,
   },
   {
-    id: 'clock', target: ['#morph', '#speedup', '#annualRain'], title: 'the ground clock',
-    text: `<p>Valleys change slowly. In the Blue Ridge the ground is lowered about 1 centimetre in a thousand years. So the ground has its own clock, and it counts rain, not hours. A year on the clock is the rain of one average year, about 1,100 mm around Charlottesville.</p>
-<p><b>ground speed</b> lets each storm change the ground as much as many storms would. The <b>faster than nature</b> setting speeds erosion up beyond what is real, so you can watch it, and the numbers then say how much faster than nature it is.</p>`,
+    id: 'clock', target: ['#morph', '#annualRain'], title: 'how fast the ground changes',
+    text: `<p>Valleys change slowly. In the Blue Ridge the ground is lowered about 1 centimetre in a thousand years.</p>
+<p>At <b>ground speed</b> 1 a storm changes the ground at its real strength. At 10 each storm counts as ten like it, so you see the change sooner.</p>
+<p>Plants keep a clock of their own. With each big storm the plants live through about thirty years. Soil creep and the beavers' storm years keep the same clock. The <b>rain in a year</b> setting says how much rain makes a year.</p>`,
   },
   {
     id: 'longterm', target: '[data-group="groundMode"]', title: 'thousands of years',
