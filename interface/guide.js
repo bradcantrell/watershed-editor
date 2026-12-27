@@ -45,9 +45,11 @@ export class Guide {
     if (ready?.then) ready.then(() => { if (this.open && turn === this.turn) this._place(); });
   }
 
+  // A slider or a number box stands for its whole row, so its name and value are lit and scrolled into view with it.
   _elements(s) {
     const t = typeof s.target === 'function' ? s.target() : s.target;
-    return (Array.isArray(t) ? t : [t]).filter(Boolean).map((x) => (typeof x === 'string' ? this.doc.querySelector(x) : x)).filter(Boolean);
+    return (Array.isArray(t) ? t : [t]).filter(Boolean).map((x) => (typeof x === 'string' ? this.doc.querySelector(x) : x)).filter(Boolean)
+      .map((el) => (el.matches('input') && el.closest('.ctrl-row')) || el);
   }
 
   _target(s) {
