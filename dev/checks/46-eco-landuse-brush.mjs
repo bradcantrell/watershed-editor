@@ -16,7 +16,7 @@ export async function run(page) {
     const lu = await e.readLanduse();
     let wrong = 0, managed = 0;
     for (let i = 0; i < lc.length; i++) {
-      const f = C.ECO_MANAGED_MEADOW[lc[i]], want = f === undefined ? 0 : 1 + f;
+      const f = C.ECO_MANAGED_MEADOW[lc[i]], want = f !== undefined ? 1 + f : lc[i] === C.OPEN_WATER_CLASS ? -1 : 0;   // open water keeps its mark (decision 145)
       if (Math.abs(lu[i] - want) > 1e-6) wrong++;
       if (want >= 1) managed++;
     }

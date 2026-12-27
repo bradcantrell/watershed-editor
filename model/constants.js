@@ -356,6 +356,12 @@ export const ECO_LT_KSED_MULT = [1, 1, 3, 1, 1, 10];
 // developed land kept mostly bare). Set from NLCD at load: the meadow share kept, per class; classes
 // not listed are natural. Chosen (from ECO_NLCD_COVER's meadow shares).
 export const ECO_MANAGED_MEADOW = { 21: 0.8, 22: 0.4, 23: 0.15, 24: 0, 81: 1, 82: 0.9 };
+// The paved share of developed land, which storms do not wear away (decision 145): the middle of the impervious
+// share by which NLCD defines each class (MRLC, National Land Cover Database class legend: 21 under 20 %, 22 20-49,
+// 23 50-79, 24 80-100). The rest of the cell resists as grass. Kernels know a class by its kept meadow share
+// (ECO_MANAGED_MEADOW), so each class here needs a share of its own there.
+export const PAVED_SHARE = { 21: 0.1, 22: 0.35, 23: 0.65, 24: 0.9 };
+export const OPEN_WATER_CLASS = 11;          // NLCD's open water: its bed resists as a stream's
 export const ECO_BRUSH_RATE = 6;                 // per s at full strength: how fast the plant brush brings cover to its target (an exponential approach); chosen
 export const ECO_BRUSH_LANDUSE_AT = 0.3;         // brush weight above which the brush sets the land use; chosen
 

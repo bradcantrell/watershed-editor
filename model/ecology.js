@@ -39,7 +39,7 @@ export class Ecology {
     this.env = instancedArray(n, 'vec4');            // x: years since disturbance, y: ground at the last update (m), z: wetland suitability, w: topographic wetness index
     this.bucket = instancedArray(n, 'vec2');         // x: soil water (m), y: the water model's infiltration ledger at the last update (m)
     this.ledger = instancedArray(n, 'vec4');         // m of water: x in (infiltration), y evapotranspiration, z drainage
-    this.landuse = instancedArray(n, 'float');       // 0: natural; 1 + f: managed, kept as meadow at share f (the rest bare)
+    this.landuse = instancedArray(n, 'float');       // 0: natural; 1 + f: managed, kept as meadow at share f (the rest bare); -1: open water on the land cover map, natural to the plants
     // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
     this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
     this.hasUndo = false;
@@ -273,11 +273,16 @@ export class Ecology {
     });
     // How far plants hold the ground against flowing water, for Erosion.setDetachment: each
     // community's ground cover, litter and stems (SPLASH_GC), over the full forest's; bare 0, grass 0.92.
+    // Developed land gets 2 + its paved share, open water 4 (Erosion.groundOf reads them; decision 145).
     const HELD = this.longTerm.erosion.stream, full = Math.max(...C.SPLASH_GC);
     this.k.rooted = perCell((i) => {
       const ca = this.cover[0].element(i).toVar(), g = C.SPLASH_GC.map((v) => v / full);
       const held = ca.x.mul(g[0]).add(ca.y.mul(g[1])).add(ca.z.mul(g[2])).add(ca.w.mul(g[3])).add(this.coverW[0].element(i).mul(g[4]));
-      HELD.element(i).y.assign(select(this.u.act.greaterThan(0.5), min(held, 1), float(1)));
+      const lu = this.landuse.element(i).toVar(), near = 0.02;   // a class's share, within single precision and no other class's
+      let ground = min(held, 1);
+      for (const [c, paved] of Object.entries(C.PAVED_SHARE)) ground = select(lu.sub(1 + C.ECO_MANAGED_MEADOW[c]).abs().lessThan(near), float(2 + paved), ground);
+      ground = select(lu.lessThan(-0.5), float(4), ground);
+      HELD.element(i).y.assign(select(this.u.act.greaterThan(0.5), ground, float(1)));
     });
     // 7. The plant brush, at the terrain's pick (a soft disc of the terrain brush's radius):
     // mode 0 plants community brushQ (natural land), 1 clears (bare, natural: it grows back), 2 keeps
@@ -396,9 +401,9 @@ export class Ecology {
     const n = this.terrain.cellCount;
     if (codes.length !== n) throw new Error(`Ecology.setLanduseFromLandcover: ${codes.length} classes for ${n} cells`);
     const L = this.landuse.value, a = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const f = C.ECO_MANAGED_MEADOW[codes[i]]; a[i] = f === undefined ? 0 : 1 + f; }
+    for (let i = 0; i < n; i++) { const f = C.ECO_MANAGED_MEADOW[codes[i]]; a[i] = f !== undefined ? 1 + f : codes[i] === C.OPEN_WATER_CLASS ? -1 : 0; }
     L.array.set(a); L.needsUpdate = true;
-    this.renderer.compute([this.k.touchLanduse, this.k.env]);
+    this.renderer.compute([this.k.touchLanduse, this.k.env, this.k.rooted]);
   }
   // One step of the plant brush, dt seconds. mode: 'plant' (with community 0-4), 'clear', 'pasture', 'wild'.
   applyBrush(mode, community, dt) {

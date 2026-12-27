@@ -45,7 +45,7 @@ export class Erosion {
     this.ledger = instancedArray(n, 'float');   // m, sediment carried out through an edge, since the last reset
     this.creepFlow = instancedArray(2 * n, 'vec4');   // m, soil creeping to each of the 8 neighbours this creep step (axis, diagonal)
     this.creepAcc = instancedArray(n, 'float');       // m, creep collected but not yet moved into the ground
-    this.stream = instancedArray(n, 'vec2');          // x: 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142). y: how far the ground is held by plants, 0 bare to 1 full forest (model/ecology.js, writeRooted; read only with setDetachment on, as it is)
+    this.stream = instancedArray(n, 'vec2');          // x: 1 where a stream runs by its drainage area (the channel writes it, model/channel.js setStreams), else 0: there the channel's bed has its own critical shear (decision 142). y: how far the ground is held by plants, 0 bare to 1 full forest, 2 + the paved share on developed land, 4 in open water (model/ecology.js, the rooted kernel; groundOf)
     this.splashCover = instancedArray(n, 'vec2');     // the ground's exposure to splash (decision 70), written by the plants: x the share of open rain on bare ground, (1 - CC)(1 - GC); y drip energy on bare ground, CC KE_drip (1 - GC), J/m^2 per mm of rain. (0, 0) when plants do not act: no splash, as stage 1
     this.u = { morph: uniform(C.MORPH_FACTOR_DEFAULT), kappa: uniform(0), flushAt: uniform(C.CREEP_FLUSH_M), capCoeff: uniform(C.CAPACITY_COEFF_S_PER_M),
       law: uniform(C.CAPACITY_LAW), tauC: uniform(C.CRITICAL_SHEAR_PA), tauBed: uniform(C.STREAM_BED_CRITICAL_SHEAR_PA), kT: uniform(C.SHEAR_TRANSPORT_COEFF),
@@ -162,25 +162,33 @@ export class Erosion {
     // stones, the same at every cell size (decision 142); the ground beside it, and the threads of storm
     // water above the streams' heads, the plants'.
     const ST = this.stream;
+    // What kind of ground a cell is, from stream.y: water (a pond's or lake's bed), how much of it is not paved, how
+    // far it is held, and its critical shear, given the plants' own. Developed land resists as grass where it is not paved.
+    const GRASS = 2;   // the meadow's place in the plants' tables
+    const groundOf = (y, plantsTau) => {
+      const water = y.greaterThan(3.5), built = y.greaterThan(1.5).and(water.not());
+      return { water, built, open: select(built, float(3).sub(y), float(1)), held: select(built, C.SPLASH_GC[GRASS] / Math.max(...C.SPLASH_GC), min(y, 1)),
+        tauC: select(water, this.u.tauBed, select(built, this.u.tauC.mul(C.ECO_TAUC_PA[GRASS] / C.CRITICAL_SHEAR_PA), plantsTau)) };
+    };
     const feltCapacity = (i) => {
       const d = D.element(i), vv = V.element(i).toVar(), speed = vv.xy.length(), f = CH.element(i).toVar(), tau = dZ.element(i).toVar();
       const on = f.y.greaterThan(0.5).and(fract(f.y.mul(0.5)).greaterThan(0.25)), share = select(on, min(f.z.div(dx), 1), float(0)).toVar();
       const qsOf = (t, tc) => { const excess = max(t.sub(tc), 0); return excess.mul(excess.sqrt()).mul(this.u.kT); };
-      const plants = this.u.tauC.mul(vv.z).toVar(), st = ST.element(i).toVar(), stream = st.x.greaterThan(0.5).toVar();
+      const st = ST.element(i).toVar(), stream = st.x.greaterThan(0.5).toVar(), kind = groundOf(st.y, this.u.tauC.mul(vv.z)), plants = kind.tauC.toVar();
       const qsIn = qsOf(tau.x, select(stream, this.u.tauBed, plants)).mul(share).toVar();
       const qs = qsIn.add(qsOf(tau.y, plants).mul(float(1).sub(share))).toVar();
       // What the flow can loosen this step outside a stream's bed (m), and the stream bed's share of the capacity.
       const over = select(stream, float(0), max(tau.x.sub(plants), 0).mul(share)).add(max(tau.y.sub(plants), 0).mul(float(1).sub(share)));
-      const loosen = exp(mix(this.u.lnKrBare, this.u.lnKrRooted, st.y)).mul(over).mul(dt / C.SOIL_BULK_DENSITY_KG_PER_M3).mul(this.u.speedup);
-      const bedShare = select(stream, qsIn.div(max(qs, 1e-30)), float(0));
+      const loosen = exp(mix(this.u.lnKrBare, this.u.lnKrRooted, kind.held)).mul(over).mul(dt / C.SOIL_BULK_DENSITY_KG_PER_M3).mul(this.u.speedup);
+      const bedShare = select(kind.water, float(1), select(stream, qsIn.div(max(qs, 1e-30)), float(0)));   // open water has a bed all over
       const capLaw = min(qs.div(max(speed, C.SHEAR_CAPACITY_MIN_SPEED_M_PER_S)), d.mul(C.CAPACITY_MAX_CONCENTRATION)).mul(this.u.speedup);
       // In a channel cell the water stands w wide, so its depth there is d dx / w or more.
       const hc = select(on, d.div(max(share, 1e-6)), d);
-      return { cap: select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0)), loosen, bedShare };
+      return { cap: select(hc.greaterThan(C.EROSION_MIN_DEPTH_M), min(capLaw, d.mul(C.CAPACITY_MAX_CONCENTRATION)), float(0)), loosen, bedShare, open: kind.open };
     };
     // Pick-up asked for (m), as its part from a stream's bed and from the rest. With setDetachment on, the rest
-    // is no more than the flow can loosen; the stream's bed is loose stones and has no such limit.
-    this.pickParts = (i, want, { loosen, bedShare }) => { const bed = want.mul(bedShare).toVar(), rest = want.sub(bed); return { bed, rest: select(this.u.detach.greaterThan(0.5), min(rest, loosen), rest) }; };
+    // is no more than the flow can loosen, and nothing from under a paved share; the stream's bed is loose stones and has no such limit.
+    this.pickParts = (i, want, { loosen, bedShare, open }) => { const bed = want.mul(bedShare).toVar(), rest = want.sub(bed); return { bed, rest: select(this.u.detach.greaterThan(0.5), min(rest, loosen).mul(open), rest) }; };
     this.feltCapacity = feltCapacity;
     const makeExchange = (capacity) => perCell((i, x, y) => {
       const law = capacity(i, x, y), cap = law.cap;
@@ -291,7 +299,10 @@ export class Erosion {
     // drop it like any other suspended sediment.
     const SC = this.splashCover, SO = w.sources;
     this.k.splash = perCell((i, x, y) => {
-      const d = D.element(i), soil = T.element(i), sc = SC.element(i);
+      // On developed land what is not paved splashes as grass; under open water nothing does (decision 145).
+      const d = D.element(i), soil = T.element(i), kind = groundOf(ST.element(i).y.toVar(), float(0)), bare = 1 - C.SPLASH_GC[GRASS];
+      const grass = vec2((1 - C.SPLASH_CC[GRASS]) * bare, C.SPLASH_CC[GRASS] * Math.max(15.8 * Math.sqrt(C.SPLASH_PH_M[GRASS]) - 5.87, 0) * bare);
+      const sc = select(kind.water, vec2(0), select(kind.built, grass.mul(kind.open), SC.element(i))).toVar();
       const rate = w.u.rain.mul(SO.element(i).x);                                  // m/s of rain
       const iMmH = min(rate.mul(3.6e6), C.SPLASH_KE_MAX_I_MM_PER_H);
       const keOpen = max(log(max(iMmH, 1e-6)).mul(C.SPLASH_KE_B / Math.LN10).add(C.SPLASH_KE_A), 0);   // J/m^2/mm

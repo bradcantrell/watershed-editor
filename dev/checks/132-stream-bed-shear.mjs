@@ -3,7 +3,7 @@
 // 1. on a stream (drainage area from CHANNEL_HEAD_AREA_M2), at 5 % under STREAM_BED_CRITICAL_SHEAR_PA
 //    no cell picks soil up, at 5 % over every one does, whatever grows in the cell;
 // 2. in channel cells above the streams' heads (the threads of a storm's water, set here by hand) the
-//    plants' value still holds, the same two ways;
+//    plants' value still holds, the same two ways (developed land and open water are check 135's);
 // 3. the test shows what it is there for: at 512 and 1024 the plants' own value on the streams differs.
 export const name = "a stream bed's critical shear is its own, at every cell size";
 
@@ -36,6 +36,7 @@ export async function run(page) {
         for (let k = 0; k < n; k++) {
           const x = k % N, y = (k - x) / N;
           if (!field.on[k] || !(d[k] > C.EROSION_MIN_DEPTH_M) || !(soil[k] > 0.01) || x === 0 || y === 0 || x === N - 1 || y === N - 1) continue;
+          if (stream[2 * k] < 0.5 && stream[2 * k + 1] > 1.5) continue;   // developed land and open water have their own (check 135)
           kinds[stream[2 * k] > 0.5 ? 'stream' : 'above'].push(k);
         }
         const picked = {};

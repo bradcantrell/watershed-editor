@@ -2917,3 +2917,15 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Saved scenes** keep the rain that fell. In older ones it is worked out from the ground's years and the ground speed they were saved with.
 - **Checks:** 134 is new: at ground speeds 1, 10, 200 and 2000 the same rain gives the same plants and the same creep, bit for bit. 24, 39 and 76 follow the new clock.
 - **Revisit:** `LIFE_YEARS_PER_YEAR_OF_RAIN`; `lifeYearsFor` in `model/erosion.js`; `main.js`; decisions 16, 94; open items 63, 64.
+
+### 145. Paved ground stays, and open water has a bed (2026-12-26)
+
+- **Why:** on the overview at ground speed 1 the default storm left 2,798 lone marks of 1-4 cells. Off the streams 44 % of their cells were developed land and 12 % open water. The plants' map calls developed land mostly bare, and open water has no plants at all, so both wore away as the loosest bare soil does: 87 % of the open-water cells were marked.
+- **Decision, developed land:** the share under roads and roofs does not wear away, neither by flowing water nor by splash. NLCD defines its developed classes by that share (MRLC's class legend: developed open space under 20 %, low 20-49, medium 50-79, high 80-100). The middles are used: 10, 35, 65 and 90 % (`PAVED_SHARE`). The rest of the cell resists as grass, in its critical shear, how fast it loosens and its splash.
+- **Decision, open water:** its bed has the stream bed's critical shear (decision 142), is not held to how fast bare soil loosens, and gets no splash. Barren ground stays bare.
+- **How:** nothing new is stored for each cell but a mark, -1, in the land use where the map has open water. The plants read it as natural land, as before. The land use already tells the developed classes apart, by the share of meadow each keeps. The plant brush overwrites both.
+- **Result:** the same storm on the overview leaves 2,223 lone marks, 4,618 cells in place of 6,273, and 90 % of these are on streams (77 before). Off the streams 462 cells are left of 1,469: 14 of them developed or open water, 64 barren, most of the others steep forest ground. Of all open-water cells 19 % are marked, and of the densest developed land 1.1 %, 63 before. Around Charlottesville 937 cells are marked, 4,001 before.
+- **Older saved scenes** carry no open-water mark, so their ponds keep a bare bed. Their developed land follows the new rule.
+- **The spun-up states** keep their key: the plants, the water and the ground's water read none of this.
+- **Checks:** 135 is new: each class's rate against its formula, the splash, a pond's bed just under and over its critical shear, and the brush. 46 expects the mark, 132 leaves these classes to 135, and 130 names the two constants.
+- **Revisit:** `PAVED_SHARE`, `OPEN_WATER_CLASS`; `groundOf` in `model/erosion.js`; the `rooted` kernel in `model/ecology.js`; open items 68, 69.
