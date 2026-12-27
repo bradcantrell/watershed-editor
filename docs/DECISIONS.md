@@ -2958,3 +2958,10 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Decision:** it failed three of the limits and is out. Check 40 stays red, and the README says so in plain words (open item 69).
 - **Why streams were cut less (inferred, not traced):** soil from the slopes now stays in the water, and a stream that already carries soil has less room for stones from its bed. The model has one kind of sediment. Fine soil and stones would need a room of their own each.
 - **Yearly rate:** paved ground and ponds (decision 145) put Doyles River at 8.7 m/Myr, 8.9 before.
+
+### 148. The water clock may run about 10 % slower (Brad, 2026-12-27)
+
+- **Why:** a water step costs 0.0135 ms more than before the new erosion (0.193 against 0.180 at 1024, dry). At 1 day/s, 18 h of water took 53.6-55.2 s before and takes about 60 s now, right at check 87's limit.
+- **Decision:** the slower clock is accepted as the cost of the friction shear (decision 141) and the rooted-ground rule (decision 143). Check 87's limit goes from 60 to 66 s: the 60 s chosen before, plus 10 %. It covers those two only. Anything that slows the clock further needs an answer of its own, fine soil and stones apart included (open item 69).
+- **Measured with the new limit:** three runs took 64.3, 59.1 and 63.7 s, and passed. The slowest is within 2 s of the limit, and 16-20 % over the times before the new erosion.
+- **Revisit:** `DAY_LIMIT_MS` in check 87; open item 69.

@@ -82,10 +82,10 @@ Slumping, creep and the long-term routing do not change. Suspended sediment is n
 - The drag share and larger room of decision 147 cost 0.002-0.006 ms a dry step and 0.003-0.007 in rain. All
   of that comes back here.
 - On top comes a second value through `transport` and `exchangeFelt`. I have no measured basis for a number.
-- Check 87 takes about 60 s at 0.193 ms a step, so each 0.001 ms more adds about 0.3 s (if the time goes
+- Check 87 takes about 60 s at 0.193 ms a step (59-64 s in three runs, limit 66), so each 0.001 ms more adds about 0.3 s (if the time goes
   with the step). The part already measured would add 0.6 to 1.9 s.
 
-Check 87 has no room for this today. **It cannot be built without an answer on the clock (open item 65).**
+The slower clock accepted on 2026-12-27 does not cover this (decision 148). **It cannot be built without an answer of its own.**
 
 ## What it would not fix
 

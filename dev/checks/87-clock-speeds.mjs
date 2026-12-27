@@ -14,7 +14,10 @@ import { StepClock, SPEED_S_PER_S, clockDate, clockStartFor, speedText } from '.
 export const name = 'the clock: speed steps, the date, the season following';
 
 const DT_STEP = 0.25;            // s of water a step (WATER_DT_S)
-const DAY_LIMIT_MS = 60000;      // ms allowed for 1 day/s to pass midnight; chosen
+// ms allowed for 1 day/s to pass midnight (18 h of water). The chosen 60 s plus 10 %: Brad accepted a clock about
+// 10 % slower on 2026-12-27, as the cost of the friction shear and the rooted-ground rule (decisions 141, 143, 148).
+// It covers those two only. Anything that slows the clock further needs an answer of its own.
+const DAY_LIMIT_MS = 66000;
 const WEEK_SETTLE_MS = 12000;    // ms at 1 week/s before measuring, for the governor to settle; chosen (open item 40: it gives steps back 1.5 times every 2 s or so, 15 to 109 in 10 s at 1024)
 const WEEK_SPAN_MS = 4000;       // ms the meter and the water clock are compared over; chosen
 const POLL_MS = 100;             // ms between the check's own samples of the water clock; chosen
