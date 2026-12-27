@@ -20,7 +20,7 @@ export async function run(page) {
       let years = 0;
       for (let k = 0; k < 8; k++) {
         water.step(BATCH);
-        const y = w.erosion.yearsFor(BATCH * water.dt); years += y;
+        const y = w.erosion.lifeYearsFor(BATCH * water.dt); years += y;
         e.afterWater(BATCH * water.dt, y);
         await w.renderer.backend.device.queue.onSubmittedWorkDone();
       }

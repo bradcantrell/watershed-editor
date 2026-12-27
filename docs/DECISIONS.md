@@ -1227,6 +1227,7 @@ while building inside an approved step and reported afterwards.
 - **Revisit:** `settleTest`, `RECEDING_SHARE_PER_WATER_S` in `main.js`; `Water.readout`; check 49.
 
 ### 94. The beavers' clock capped at ground speed 200 (amends decision 92)
+- **Replaced (2026-12-26):** by decision 144, the beavers' storm years no longer depend on the ground speed.
 - **Date:** 2026-12-01
 - **Decision:** above ground speed `BEAVER_MAX_GROUND_SPEED` (200, the default), the beavers' years run at 200 / speed of the ground clock's. So a beaver year is never shorter than the default's, about 680 s of water time in the default storm. The plants and the ground keep their full pace.
   - While the cap acts, the readout adds "the beavers keep the pace of ground speed 200, so their ponds have time to fill".
@@ -2906,3 +2907,13 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Ground speed:** the slider still opens at 200, which is far too fast with this `K_t`. The opening speed is Brad's to choose, before anything is released.
 - **Checks:** 133 is new.
 - **Revisit:** `BEDLOAD_COEFF`, `SHEAR_TRANSPORT_COEFF`, `RILL_ERODIBILITY_ROOTED_S_PER_M`, `RILL_ERODIBILITY_BARE_S_PER_M`; `pickParts` and `setDetachment` in `model/erosion.js`; the `rooted` kernel in `model/ecology.js`; decisions 14, 141, 142; open items 52, 64, 66, 67.
+
+### 144. The plants, the soil's creep and the beavers' storm years keep their own clock (2026-12-26)
+
+- **Why:** they ran at the ground speed. With the published erosion rate (decision 143) the ground speed has to come down from 200 to 10 or less, and plants, creep and beavers would then have done 20 to 200 times less for the same rain.
+- **Decision:** a storm's rain gives them 200 times the years it would fill at the yearly rainfall (`LIFE_YEARS_PER_YEAR_OF_RAIN`), whatever the ground speed. 200 was the default ground speed, so in a session they do what they did: one default storm is 32.7 years for them. On Doyles River at 512 the plants and the ground after such a storm at ground speed 200 are the same bit for bit as before the change. The value is chosen for that and has no source.
+- **What it is not:** a plant year and a year of the ground are different things now. The readout gives the rain that fell in place of ground years. The beavers' cap at ground speed 200 (decision 94) is gone, since their pace no longer depends on it; their own clock without rain is not touched.
+- **Splash** still goes with the ground speed: it is erosion by the storm.
+- **Saved scenes** keep the rain that fell. In older ones it is worked out from the ground's years and the ground speed they were saved with.
+- **Checks:** 134 is new: at ground speeds 1, 10, 200 and 2000 the same rain gives the same plants and the same creep, bit for bit. 24, 39 and 76 follow the new clock.
+- **Revisit:** `LIFE_YEARS_PER_YEAR_OF_RAIN`; `lifeYearsFor` in `model/erosion.js`; `main.js`; decisions 16, 94; open items 63, 64.

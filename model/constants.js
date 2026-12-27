@@ -157,6 +157,10 @@ export const SLUMP_RATE = 0.25;                   // fraction of the excess move
 // calibrated (a comparison with Landlab comes in part 4).
 export const MORPH_FACTOR_DEFAULT = 200;          // chosen
 export const MORPH_FACTOR_MAX = 2000;             // chosen; above this the bed changes faster than the water can follow (a 10x larger factor gave 45x the lowering, part 4 B3)
+// The plants, the soil's creep and the beavers' storm years run on a clock of their own: a storm's rain
+// stands for this many times the years it would fill at ANNUAL_RAINFALL, whatever the ground speed. Chosen:
+// the default ground speed before, so they do in a session what they did.
+export const LIFE_YEARS_PER_YEAR_OF_RAIN = 200;   // -
 // Ground clock. The rain in the sandbox falls as one long storm, so ground time is counted in rain,
 // not in hours: years = rain depth delivered x morphological factor / annual rainfall. (Dry spells
 // change little, so a year of ground change is about a year's rain.)
@@ -473,4 +477,3 @@ export const BEAVER_MAX_SITES = 32768;              // sites read back at most; 
 // Part 4: ponds and meadows by age (decision 92).
 export const BEAVER_POND_DEPTH_M = 0.05;            // m of water that makes a cell part of a beaver pond (behind a standing dam, below its crest); chosen
 export const BEAVER_POND_REACH_M = 400;             // m upstream of a dam within which its pond is looked for; chosen (a 2.2 m dam at 0.6 % backs water up about 370 m)
-export const BEAVER_MAX_GROUND_SPEED = 200;          // the ground speed (morphological factor) beyond which the beavers' clock no longer speeds up, so a beaver year is never shorter than the default's (about 680 s of water time) and their ponds fill (decision 92's finding; decision 94); chosen, the default

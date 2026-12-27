@@ -55,6 +55,7 @@ export class Erosion {
     this.creepD = C.CREEP_DIFFUSIVITY_M2_PER_YR;    // m^2/yr
     this.annualRainfallMm = C.ANNUAL_RAINFALL_DEFAULT_MM;
     this.years = 0;                                 // ground time since the last reset
+    this.rainM = 0;                                 // m of rain since the last reset
     this.enabled = false;
     this.fusedApply = true;
     this._build();
@@ -369,12 +370,14 @@ export class Erosion {
     const rainDepthM = this.water.u.rain.value * waterSeconds;   // u.rain is m/s, 0 when rain is off
     return rainDepthM * this.u.morph.value / (this.annualRainfallMm * 1e-3);
   }
+  // Years the plants, creep and beavers live through in this many seconds of the current rain, at any ground speed.
+  lifeYearsFor(waterSeconds) { return this.water.u.rain.value * waterSeconds * C.LIFE_YEARS_PER_YEAR_OF_RAIN / (this.annualRainfallMm * 1e-3); }
   // Years of ground change per minute of watching, at the given water seconds per frame and frames per second.
   yearsPerMinute(waterSecondsPerFrame, framesPerSecond) { return this.yearsFor(waterSecondsPerFrame * framesPerSecond * 60); }
   _afterBatch(waterSeconds) {
     if (this.water.u.rain.value > 0) { this.u.splashSeconds.value = waterSeconds; this.renderer.compute(this.k.splash); }
-    const y = this.yearsFor(waterSeconds);
-    this.years += y;
+    this.years += this.yearsFor(waterSeconds); this.rainM += this.water.u.rain.value * waterSeconds;
+    const y = this.lifeYearsFor(waterSeconds);
     if (y > 0) this.creep(y);
   }
   // Creep for this many years (in stable steps), then move what has collected into the ground
@@ -391,7 +394,7 @@ export class Erosion {
     this.u.flushAt.value = flushAll ? 0 : C.CREEP_FLUSH_M;
     this.renderer.compute(this.k.creepFlush);
   }
-  reset() { this.renderer.compute(this.k.reset); this.years = 0; }
+  reset() { this.renderer.compute(this.k.reset); this.years = 0; this.rainM = 0; }
   // Slumping alone, n times, with no water (checks, and after big sculpting).
   slumpOnly(n = 1) {
     const b = [];

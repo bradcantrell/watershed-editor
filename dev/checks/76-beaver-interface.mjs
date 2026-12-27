@@ -40,17 +40,16 @@ export async function run(page) {
     const y0 = b.years; await frames(60);
     if (b.years !== y0) fail(`with the beavers off ${b.years - y0} beaver years passed`);
     sb.choose('beavers', 'on');
-    // At the fastest ground speed the beavers keep the pace of BEAVER_MAX_GROUND_SPEED (decision 94).
+    // At the fastest ground speed the beavers keep their own clock, the plants' (decision 144).
     // The rain's years alone: the beavers' own clock (decision 126) set to 0 a minute for this, then put back.
     const keepPace = w.state.beaverPace; sb.setParam('beaverPace', 0, true);
     const g0 = w.erosion.years, by0 = b.years + b.yearAcc + (w.state.beaverYears ?? 0);
     try { await frames(240); } finally { sb.setParam('beaverPace', keepPace, true); }
     const yearsOn = b.years - y0, dg = w.erosion.years - g0, db = b.years + b.yearAcc + (w.state.beaverYears ?? 0) - by0;
-    const pace = C.BEAVER_MAX_GROUND_SPEED / C.MORPH_FACTOR_MAX;
+    const pace = C.LIFE_YEARS_PER_YEAR_OF_RAIN / C.MORPH_FACTOR_MAX;
     if (!(yearsOn >= 1)) fail(`with the beavers on, no beaver year passed in 240 frames (ground clock ${dg.toFixed(2)} years)`);
     if (Math.abs(db / dg - pace) > 0.01) fail(`at ground speed ${C.MORPH_FACTOR_MAX} the beavers ran ${(db / dg).toFixed(3)} of the ground's years, expected ${pace}`);
     w.hud();
-    if (!/keep the pace of ground speed/.test(document.getElementById('stats-box').textContent)) fail('the readout does not say the beavers are kept to a slower pace');
     // 4. Ponds and meadows, and the readout.
     if (!(b.stats.pondCells > 0)) fail(`no pond counted after ${yearsOn} years (${b.dams.filter((d) => d.standing).length} dams standing)`);
     v.setOverlay('ponds'); v.render(); await q.onSubmittedWorkDone();

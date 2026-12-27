@@ -177,6 +177,7 @@ const CARD_DRY = 'dry now';
 const CARD_SPEED = (v) => `flowing ${v} m/s where it is strongest`;
 const CARD_ORDER = (o) => `stream order ${o}`;
 const CARD_EDGE = (t) => `water from here reaches the edge in ${t}`;
+const RAIN_FALLEN_LINE = (mm) => `rain fallen <span class="hv">${mm}</span> mm`;
 const CARD_NO_WAY = 'water from here has no way out';
 const CARD_FLOODED = 'flooded ground, not a stream';
 const CARD_FLOODED_FLOW = (d, v) => `water ${d} m deep here, flowing ${v} m/s`;
@@ -1158,7 +1159,7 @@ async function start() {
       format: SCENE_FORMAT, saved: new Date().toISOString(),
       landscape: { kind: L.kind, seed: L.seed, scene: L.scene, title: L.title, size: terrain.size, cellSize_m: terrain.cellSize, georeference: L.meta ? { crs: L.meta.crs, northWest_m: L.meta.northWest_m, source: L.meta.source } : null },
       controls, chosen: { ...sidebar.chosen }, walls: sidebar.flags('walls'), springs: state.springMarkers,
-      clocks: { waterSeconds: water.time, groundYears: erosion.years, longTermYears: longTerm.years, startDay: state.clockStart },
+      clocks: { waterSeconds: water.time, groundYears: erosion.years, rainM: erosion.rainM, longTermYears: longTerm.years, startDay: state.clockStart },
       grids: { heights: 'heights.f32', change: 'change.f32', soil: 'soil.f32', water: 'water.f32', springs: 'springs.f32', format: 'float32 little-endian, row-major, row 0 north, column 0 west' },
       // The plants (stage 2): cover of cove, oak-pine, meadow, riparian (4 per cell), wetland, land use
       // (0 natural, 1 + meadow share managed), soil bucket (water m, ledger m), and their record
@@ -1235,7 +1236,7 @@ async function start() {
     for (const [k, v] of Object.entries(scene.controls ?? {})) if (sidebar.params[k] && k !== 'seed' && k !== 'grid') sidebar.setParam(k, +v, true);
     for (const [g, v] of Object.entries(scene.chosen ?? {})) if (!['start', 'tool', 'plantStart', 'power'].includes(g)) { try { sidebar.choose(g, v, true); } catch { /* a control this version does not have */ } }
     setWalls(scene.walls ?? {});
-    water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; longTerm.years = scene.clocks?.longTermYears ?? 0;
+    water.time = scene.clocks?.waterSeconds ?? 0; erosion.years = scene.clocks?.groundYears ?? 0; erosion.rainM = scene.clocks?.rainM ?? erosion.years * erosion.annualRainfallMm * 1e-3 / erosion.morphFactor; longTerm.years = scene.clocks?.longTermYears ?? 0;
     state.clockStart = scene.clocks?.startDay ?? clockStartFor(state.seasonDay) - water.time / 86400;   // the date it was saved at
     state.landscape.title = scene.landscape.title;
     if (fct > 1) {
@@ -1525,7 +1526,7 @@ async function start() {
         if (steps > 0) {
           water.step(steps);
           const sec = steps * water.dt;
-          const years = erosion.enabled ? erosion.yearsFor(sec) : 0;
+          const years = erosion.enabled ? erosion.lifeYearsFor(sec) : 0;   // the plants' and beavers' own clock, not the ground speed's
           ecology.afterWater(sec, years);
           subsurface.afterWater(sec, { spread: true });
           beaverAfterWater(sec, years);
@@ -1549,17 +1550,12 @@ async function start() {
     }
   }
   // Beavers' dams after a batch of water (stage 3): leakage, the yearly 2-year-flood rule on the
-  // ground clock, and with "floods breach dams" a look at the storm's power over the crests about
+  // plants' and beavers' clock, and with "floods breach dams" a look at the storm's power over the crests about
   // once a second of watching (a small readback, only while water runs: never while resting).
   function beaverAfterWater(sec, years) {
     beaver.afterWater(sec);
     if (!state.beaversOn) return;   // beavers off: they stop where they are, their dams stay (and still leak)
-    // Above BEAVER_MAX_GROUND_SPEED the beavers keep that pace, so a pond has time to fill before
-    // their next year (decision 94); the readout says so.
-    const pace = erosion.morphFactor > C.BEAVER_MAX_GROUND_SPEED ? C.BEAVER_MAX_GROUND_SPEED / erosion.morphFactor : 1;
-    state.beaverCapped = pace < 1;
-    years *= pace;
-    // The yearly rules and the colonies' years run as the ground clock passes whole years; their
+    // The yearly rules and the colonies' years run as their storm years (Erosion.lifeYearsFor) pass whole years; their
     // probes and site list are small readbacks, so a year waits for the last to finish.
     state.beaverYears = (state.beaverYears ?? 0) + years;
     beaverYearsDue();
@@ -1950,7 +1946,7 @@ async function start() {
       CLOCK_LINE(clockDate(state.clockStart, water.time).text, tripTime(water.time), !state.waterRunning),
       lt
         ? `long term <span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> years of average weather (${erosionSettings.annualRainMm} mm of rain a year), ${C.LT_DT_YEARS} years a step`
-        : erosion.enabled ? `ground time <span class="hv">${erosion.years.toFixed(1)}</span> years of rain (<span class="hv">${yearsPerMinute().toPrecision(2)}</span> per minute)` : 'erosion off',
+        : erosion.enabled ? RAIN_FALLEN_LINE(Math.round(erosion.rainM * 1000).toLocaleString()) : 'erosion off',
       ...(nature ? [`erosion <span class="hv">${nature}x</span> faster than nature`] : []),
     ];
     const cm = (v) => (v >= 1 ? `${v.toFixed(1)} m` : `${(v * 100).toFixed(0)} cm`);
@@ -1965,7 +1961,6 @@ async function start() {
     if (!lt && (beaver.dams.some((d) => d.standing) || beaver.colonies.some((c) => c.active) || beaver.stats.meadowCells)) {
       const ha = (cells) => (cells * terrain.cellSize ** 2 / 1e4).toFixed(1);
       lines.push(`beavers <span class="hv">${beaver.colonies.filter((c) => c.active).length}</span> families, <span class="hv">${beaver.dams.filter((d) => d.standing).length}</span> dams, ponds <span class="hv">${ha(beaver.stats.pondCells)}</span> ha, meadows they left <span class="hv">${ha(beaver.stats.meadowCells)}</span> ha`);
-      if (state.beaverCapped) lines.push(`the beavers keep the pace of ground speed ${C.BEAVER_MAX_GROUND_SPEED}, so their ponds have time to fill`);
     }
     if (r && !lt) {
       lines.push(`flowing out at the edges <span class="hv">${r.discharge.total.toFixed(2)}</span> m&sup3;/s`);
@@ -1981,7 +1976,7 @@ async function start() {
       : `<span class="hv">${Math.round(1000 / Math.max(state.frameMs, 1e-3))}</span> frames/s${state.gpuMs > 0 ? `, GPU <span class="hv">${state.gpuMs.toFixed(1)}</span> ms a frame` : ''} &middot; ${power}`);
     const one = lt
       ? [`<span class="hv">${Math.round(longTerm.years).toLocaleString()}</span> yr`, 'long term']
-      : [`<span class="hv">${clockDate(state.clockStart, water.time).text}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${erosion.years.toFixed(1)} yr` : null];
+      : [`<span class="hv">${clockDate(state.clockStart, water.time).text}</span>`, waterSettings.rainOn ? `rain ${waterSettings.rainMmPerH} mm/h` : 'dry', r ? `<span class="hv">${r.discharge.total.toFixed(1)}</span> m&sup3;/s out` : null, erosion.enabled ? `${Math.round(erosion.rainM * 1000).toLocaleString()} mm fallen` : null];
     if (nature) one.push(`${nature}x nature`);
     if (!state.waterRunning) one.push('paused');
     else if (state.sim.asleep) one.push('resting');

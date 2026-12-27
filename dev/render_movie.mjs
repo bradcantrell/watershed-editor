@@ -348,13 +348,12 @@ async function renderShot({ spec, only }) {
     }
     if (!(steps > 0)) return;
     w.water.step(steps);
-    const sec = steps * w.water.dt, years = w.erosion.enabled ? w.erosion.yearsFor(sec) : 0;
+    const sec = steps * w.water.dt, years = w.erosion.enabled ? w.erosion.lifeYearsFor(sec) : 0;
     w.ecology.afterWater(sec, years);
     w.subsurface.afterWater(sec);
     w.beaver.afterWater(sec);
     if (state.beaversOn) {
-      const pace = w.erosion.morphFactor > C.BEAVER_MAX_GROUND_SPEED ? C.BEAVER_MAX_GROUND_SPEED / w.erosion.morphFactor : 1;
-      state.beaverYears = (state.beaverYears ?? 0) + years * pace;
+      state.beaverYears = (state.beaverYears ?? 0) + years;
       // The beavers' own clock (decision 126): beaverYearsPerFrame on top of the rain's, while beavers
       // or their dams are on the land (the page's beaver-years control, by the frame).
       const present = w.beaver.colonies.some((c) => c.active) || w.beaver.dams.some((d) => d.standing);
