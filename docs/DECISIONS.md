@@ -2965,3 +2965,15 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Decision:** the slower clock is accepted as the cost of the friction shear (decision 141) and the rooted-ground rule (decision 143). Check 87's limit goes from 60 to 66 s: the 60 s chosen before, plus 10 %. It covers those two only. Anything that slows the clock further needs an answer of its own, fine soil and stones apart included (open item 69).
 - **Measured with the new limit:** three runs took 64.3, 59.1 and 63.7 s, and passed. The slowest is within 2 s of the limit, and 16-20 % over the times before the new erosion.
 - **Revisit:** `DAY_LIMIT_MS` in check 87; open item 69.
+
+### 149. Labels keep their place on the ground while the camera moves (Brad, 2026-12-28)
+
+- **Why:** the labels in the films jumped about. Every frame placed them afresh by a score, and the best place kept changing. A river's name could move a quarter of the frame's width between two frames. The page did the same while orbiting.
+- **Decision:** a label showing stays at its place on the ground and moves only as the camera moves that place. When the place fails it fades out over 0.4 s, stays away for at least 1 s, and fades in at a new one. A callout is never without words, so its two sides cross-fade.
+- **How:** `view/labelMemory.js`. A name along a river is held by its distance along the river's own path in metres, and its curve is smoothed in metres too, so the frame's edge cannot shift the letters. A place is kept by looser limits than a new one must meet. A better place elsewhere is never a reason to move. Labels showing claim their room before new ones.
+- **In films** the camera is known beforehand. A new place is the one that lasts longest over the coming frames, looked at every 10. A label that would last less than 1.5 s is not shown. A label that is about to fail starts its fade early, so it is gone in time.
+- **A time line traced again** keeps its label where it is while the new line passes within 4 px (per 1000 of height). The label does not slide to the new line.
+- **Stills** drawn without a memory have the labels where they were before. A still taken from a film with `--only` now has the film's labels, because the frames between are followed too.
+- **`--proof=4`** draws a shot at a quarter of its size with the type to the same scale, to judge motion quickly.
+- **Checks:** 136 (new) reads the words as they are drawn over a film's flood view, a film's map and an orbit. It fails on the code before, with moves up to 443 px on a frame 960 px wide.
+- **Revisit:** the constants at the top of `view/labelMemory.js`; `AHEAD_EVERY` in `dev/render_movie.mjs`.

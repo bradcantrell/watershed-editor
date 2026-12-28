@@ -3,8 +3,10 @@
 // governor and rest logic are off, and the script steps the models itself. Modelled on the flume
 // interface's dev/render_movie.js.
 //
-//   node dev/render_movie.mjs <shot.json> --logon-guard=external [--gpu=<adapter text>] [--only=0,12,40] [--headed]
+//   node dev/render_movie.mjs <shot.json> --logon-guard=external [--gpu=<adapter text>] [--only=0,12,40] [--proof=4] [--headed]
 //
+// --proof=4 draws the shot at a quarter of its size, the labels' type and places to the same scale, to
+// judge its motion quickly.
 // --only renders just those frames (the simulation still runs through every frame before them, so
 // a still is the same picture as that frame of the movie). Frames go to out/frames/<name>/
 // (git-ignored) as f00000.png ..., with shot.json beside them: the spec as given, the commit, the
@@ -79,6 +81,10 @@
 //                                            // captionScale: the caption's (scale's when not given; films about 2.5);
 //                                            // leafScale: the leaf's marker's least size on screen times this
 // }
+// The labels keep their places on the ground as the camera moves (view/labelMemory.js), each new place
+// chosen to last over the coming camera. With --only the frames between are not drawn, but their labels
+// are followed, so a still has the labels where the film has them. "drawn".items in the log: each label's
+// key, its place x, y and its ground point's gx, gy (px), alpha, and which place it has taken.
 // Each frame's log also has renderMs (the GPU's drawing and its readback) and annotateMs (the
 // annotations drawn in), for the looks' cost a frame. "timing": n draws each written frame n more
 // times with the look, n times without it (the editor's own) and its annotations n times, and logs
@@ -105,6 +111,8 @@ if (!specFile) { console.error('usage: node dev/render_movie.mjs <shot.json> --l
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').map(Number) ?? null;
 const requiredGpu = args.find((a) => a.startsWith('--gpu='))?.slice(6) ?? null;
 const headed = args.includes('--headed');
+const proof = Number(args.find((a) => a.startsWith('--proof='))?.slice(8) ?? 1);
+if (!(proof >= 1)) { console.error('--proof=<n>: the size divided by n, 1 or more'); process.exit(1); }
 const spec = JSON.parse(await fs.readFile(specFile, 'utf8'));
 if (!/^[A-Za-z0-9_-]+$/.test(spec.name ?? '')) { console.error('the shot needs a "name" of letters, digits, - and _'); process.exit(1); }
 const outDir = path.join(FRAMES_DIR, spec.name);
@@ -185,8 +193,8 @@ try {
   const desc = JSON.stringify(adapter ?? {});
   if (requiredGpu && !desc.toLowerCase().includes(requiredGpu.toLowerCase())) throw new Error(`the adapter is not "${requiredGpu}": ${desc}`);
   const t0 = Date.now();
-  const result = await page.evaluate(renderShot, { spec, only });
-  const sidecar = { spec, only, commit, dirty, adapter, frames: result.written, setup: result.setup, notes: result.notes, end: result.end, renderMs: Date.now() - t0, made: new Date().toISOString() };
+  const result = await page.evaluate(renderShot, { spec, only, proof });
+  const sidecar = { spec, only, proof, commit, dirty, adapter, frames: result.written, setup: result.setup, notes: result.notes, end: result.end, renderMs: Date.now() - t0, made: new Date().toISOString() };
   sidecar.log = result.log;
   for (const n of result.notes) {
     if (n.beavers) console.log(`frame ${n.frame}: beavers at ${JSON.stringify(n.beavers)}: "${n.said}" (${n.families} families now)`);
@@ -208,7 +216,7 @@ try {
 process.exit(code);
 
 // ---- in the page -------------------------------------------------------------------------
-async function renderShot({ spec, only }) {
+async function renderShot({ spec, only, proof }) {
   const w = window.watershed, C = w.constants, state = w.state, view = w.view, q = w.renderer.backend.device.queue;
   const notes = [];   // what the page said to events (a beaver release), for the log and shot.json
   // "lodges": false draws no lodges (the beavers' only marks; their dams are ground and stay).
@@ -218,6 +226,7 @@ async function renderShot({ spec, only }) {
   const { clockDate, seasonDate, yearsText } = await import('/interface/clock.js');
   const { tripTime, LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js');
   const { Vector3 } = await import('three');
+  const { createLabelMemory, LABEL_FADE_S } = await import('/view/labelMemory.js');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
   const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
   const fail = (m) => { throw new Error(m); };
@@ -379,7 +388,7 @@ async function renderShot({ spec, only }) {
   }
   const camKeys = spec.camera ?? [], seasonKeys = Array.isArray(spec.season) ? spec.season.map((k) => ({ frame: k.frame, day: k.day, ease: k.ease })) : null;
   if (typeof spec.season === 'number') w.setSeasonDay(spec.season);
-  const [W, H] = spec.size ?? [1920, 1080], aspect = W / H;
+  const [W, H] = (spec.size ?? [1920, 1080]).map((v) => Math.round(v / proof)), aspect = W / H;
   let mapWidthM = null;   // metres across the output on the map (its frustum is refitted after each render)
   function placeCamera(frame) {
     const get = (f, d) => keyed(camKeys, frame, f) ?? d;
@@ -425,11 +434,49 @@ async function renderShot({ spec, only }) {
     }
     return dateNow().text;
   }
-  function lookOpts(frame) {
+  function captionAt(frame) {
     const a = spec.annotations ?? {}, fade = CAPTION_FADE_S * (spec.fps ?? 30);
     const cp = (a.caption ?? []).find((c) => frame >= c.from && frame <= c.to);
-    const caption = cp ? { text: cp.text, alpha: Math.min(1, (frame - cp.from + 1) / fade, (cp.to - frame + 1) / fade) } : null;
-    return { clock: clockText(), hide: a.hide ?? [], caption, typeScale: a.scale ?? 1, captionScale: a.captionScale ?? null };
+    return cp ? { text: cp.text, alpha: Math.min(1, (frame - cp.from + 1) / fade, (cp.to - frame + 1) / fade) } : null;
+  }
+  function lookOpts(frame) {
+    const a = spec.annotations ?? {};
+    return { clock: clockText(), hide: a.hide ?? [], caption: captionAt(frame), typeScale: a.scale ?? 1, captionScale: a.captionScale ?? null,
+      dpr: Math.max(1, H * proof / 1080) / proof };   // the type of the full size, scaled down with a proof
+  }
+  // The labels: their memory, and the coming views they choose their places by.
+  const AHEAD_EVERY = 10;   // frames between the coming views; chosen
+  const labels = createLabelMemory(), fps = spec.fps ?? 30, lastFrame = (spec.frames ?? 1) - 1;
+  const leafProgress = (frame) => Math.min(1, Math.max(0, (frame - leafAnim.from + 1) / leafAnim.frames));
+  // What a coming frame will show: its camera, its caption and where its leaf will be.
+  function viewAt(frame, from) {
+    placeCamera(frame);
+    if (leafAnim) view.setLeafProgress(leafProgress(frame));
+    return { project: w.lookProjector(W, H), inS: (frame - from) / fps, caption: captionAt(frame), leafAt: view.leafHead()?.at };
+  }
+  function backTo(frame) { placeCamera(frame); if (leafAnim) view.setLeafProgress(leafProgress(frame)); }
+  // The annotations of a frame, drawn on g. The camera and the leaf are at that frame before and after.
+  function annotate(g, frame) {
+    const soon = viewAt(Math.min(lastFrame, frame + Math.ceil(LABEL_FADE_S * fps)), frame);
+    backTo(frame);
+    const ahead = () => {
+      const views = [];
+      for (let f = frame + AHEAD_EVERY; f < lastFrame + AHEAD_EVERY; f += AHEAD_EVERY) views.push(viewAt(Math.min(f, lastFrame), frame));
+      backTo(frame);
+      return views;
+    };
+    return w.drawLookAnnotations(g, W, H, { ...lookOpts(frame), memory: labels, time: frame / fps, soon, ahead });
+  }
+  async function freshFlow(frame) {
+    const a = spec.annotations;
+    if (a.flowAt && (flowAt === null || frame - flowAt >= (spec.readingEvery ?? 30))) { await w.setFlowCallout(at(a.flowAt)); flowAt = frame; if (!state.flowCallout) fail(`no flow callout at ${JSON.stringify(a.flowAt)} (frame ${frame})`); }
+  }
+  // A frame between the ones --only asks for: its labels followed on a canvas of one pixel.
+  async function followLabels(frame) {
+    await freshFlow(frame);
+    backTo(frame);
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    annotate(c.getContext('2d'), frame);
   }
   view.setLeafLineScale(W / 1600);   // the leaf's line as wide as on a 1600-pixel-wide screen
   view.leafMarkerScale = spec.annotations?.leafScale ?? 1;   // the marker's least size on screen, larger in a film (V2: lost among the crowns)
@@ -477,7 +524,7 @@ async function renderShot({ spec, only }) {
   }
   async function writeFrame(frame) {
     placeCamera(frame);
-    if (leafAnim) view.setLeafProgress(Math.min(1, (frame - leafAnim.from + 1) / leafAnim.frames));
+    if (leafAnim) view.setLeafProgress(leafProgress(frame));
     view.time.value = frame / (spec.fps ?? 30);   // the water's shimmer on the shot's clock, not the wall's
     if (view.plants) view.plants.frameDt = 1 / (spec.fps ?? 30);   // the trees' ease on the shot's clock too (view/plants.js TREE_EASE_S)
     const t0 = performance.now();
@@ -488,10 +535,9 @@ async function renderShot({ spec, only }) {
     g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer, px.byteOffset, px.byteLength), W, H), 0, 0);
     let annotateMs = null;
     if (spec.look && spec.annotations) {
-      const a = spec.annotations;
-      if (a.flowAt && (flowAt === null || frame - flowAt >= (spec.readingEvery ?? 30))) { await w.setFlowCallout(at(a.flowAt)); flowAt = frame; if (!state.flowCallout) fail(`no flow callout at ${JSON.stringify(a.flowAt)} (frame ${frame})`); }
+      await freshFlow(frame);
       const t2 = performance.now();
-      lastDrawn = w.drawLookAnnotations(g, W, H, lookOpts(frame));
+      lastDrawn = annotate(g, frame);
       annotateMs = performance.now() - t2;
     }
     frameCost = { renderMs: +(t1 - t0).toFixed(1), annotateMs: annotateMs === null ? null : +annotateMs.toFixed(2), drawn: lastDrawn };
@@ -500,9 +546,9 @@ async function renderShot({ spec, only }) {
       const time = async (n) => { const ms = []; for (let r = 0; r < n; r++) { const a = performance.now(); await view.renderToPixels(W, H); ms.push(performance.now() - a); } return ms; };
       const lookMs = await time(spec.timing);
       let ann = [];
-      if (spec.look && spec.annotations) { const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sg = sc.getContext('2d'); for (let r = 0; r < spec.timing; r++) { sg.clearRect(0, 0, W, H); const a = performance.now(); w.drawLookAnnotations(sg, W, H, lookOpts(frame)); ann.push(performance.now() - a); } }
+      if (spec.look && spec.annotations) { const sc = document.createElement('canvas'); sc.width = W; sc.height = H; const sg = sc.getContext('2d'); for (let r = 0; r < spec.timing; r++) { sg.clearRect(0, 0, W, H); const a = performance.now(); annotate(sg, frame); ann.push(performance.now() - a); } }
       let plainMs = null;
-      if (spec.look) { const keepFlow = state.flowCallout; await w.setMapLook(''); placeCamera(frame); plainMs = med(await time(spec.timing)); await w.setMapLook(spec.look); state.flowCallout = keepFlow; placeCamera(frame); }
+      if (spec.look) { const keepFlow = state.flowCallout, keepEpoch = state.lookEpoch; await w.setMapLook(''); placeCamera(frame); plainMs = med(await time(spec.timing)); await w.setMapLook(spec.look); state.flowCallout = keepFlow; state.lookEpoch = keepEpoch; placeCamera(frame); }
       frameCost.timing = { n: spec.timing, lookMs: med(lookMs), plainMs, annotateMs: ann.length ? med(ann) : null };
     }
     const k = W / 1600;   // drawn-in parts scaled as on a 1600-pixel-wide screen
@@ -539,7 +585,7 @@ async function renderShot({ spec, only }) {
       if (view.cfWindow && view.overlayName === 'cutfill') await w.updateCutFillScale();   // the window's 98th percentile, a frame
       written.push(await writeFrame(f));
       log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: dateNow().text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
-    }
+    } else if (!inWarm && spec.look && spec.annotations) { await freshReading(f); await followLabels(f); }
   }
   const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions
   const end = { families: w.beaver.colonies.filter((c) => c.active).length, dams: w.beaver.dams.filter((d) => d.standing).length, pondCells: w.beaver.stats.pondCells, meadowCells: w.beaver.stats.meadowCells, lodges, lodgesDrawn: spec.lodges !== false };

@@ -2,7 +2,7 @@
 // (drawing them, the section profile) and interface (sidebar, keys, pointer, guide, scene files).
 // Also exposes window.watershed for the headless checks in dev/checks/.
 
-import { WebGPURenderer, LinearSRGBColorSpace, Vector3 } from 'three';
+import { WebGPURenderer, LinearSRGBColorSpace, Matrix4 } from 'three';
 import { Terrain } from './model/terrain.js';
 import { Water } from './model/water.js';
 import { Erosion } from './model/erosion.js';
@@ -22,6 +22,7 @@ import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from '.
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS, LOOK_TIME_MARKS_S } from './view/terrainView.js';
 import { inkLines, streamPaths, drawAnnotations, contourPolylines, ANNOTATION_STYLES } from './view/annotations.js';
+import { createLabelMemory } from './view/labelMemory.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -233,6 +234,8 @@ async function start() {
     power: 'full', stepsCap: null, fullOk: 0, slowFrames: 0, slowHold: 0, window: [], restoredTo: null, ceiling: null, ceilingUntil: 0, onBattery: false, gridCap: C.DEFAULT_GRID_SIZE, device: null,
   };
 
+  const labelMemory = createLabelMemory();   // the page's labels in a look: where each one is kept (view/labelMemory.js)
+  let labelsNext = 0;                        // the frame asked for to finish their fades (finishLabels)
   let activity = null;   // when to draw and when to rest (interface/activity.js), made before the first landscape
   // Without WebGPU, a plain page says what is needed, with a still of Doyles River.
   if (!navigator.gpu) return showNoGpu('none');
@@ -416,6 +419,7 @@ async function start() {
     view.setInkedStreams(ink);
     state.inkedStreams = ink;   // for the names set along them (view/annotations.js streamPaths)
     state.streamNames = ink ? streamPaths(ink) : [];
+    state.lookEpoch = (state.lookEpoch ?? 0) + 1;   // another look or landscape: the labels start again (view/labelMemory.js)
     // A scene drawn round a basin (its outline in scene.json: the overview) names the basin's own
     // streams alone (not the James beyond the Rivanna's mouth, nor its neighbours' rivers), and puts
     // the outlet where the basin's largest line leaves it.
@@ -487,12 +491,20 @@ async function start() {
     state.flowCallout = { at: [x, ground[best], z], text: c.discharge < CARD_DRY_M3_PER_S ? LOOK_FLOW_DRY : c.fromBeyond || c.aside ? LOOK_FLOW_ALONE(fix(c.discharge)) : LOOK_FLOW(fix(c.discharge), against), discharge: c.discharge, ratio };
     return c;
   }
-  // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
-  // (the main stem's flow, the leaf), the stream names along their lines, the landforms, the outlet,
-  // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
-  // clock: true (the date), false, or the words to draw in its place (render_movie's counters);
-  // hide: kinds left out (streams, landforms, outlet, leaf, legend, credit, callouts, frame);
-  // caption: { text, alpha } drawn top left; typeScale, captionScale: a film's larger type (render_movie's shots).
+  // Where a ground point falls on a w x h px drawing with the camera as it is now ([x, y], or null
+  // behind it). It holds that view: the camera may move on (render_movie's coming views).
+  function lookProjector(w, h) {
+    const cam = view.camera, ex = view.exaggeration.value;
+    view._fitCameras(w / h);
+    cam.updateMatrixWorld();
+    const m = new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).elements;
+    view._fitCameras(view._w / view._h);
+    return ([x, y, z]) => {
+      const Y = y * ex, W = m[3] * x + m[7] * Y + m[11] * z + m[15];
+      if (W <= 0) return null;
+      return [((m[0] * x + m[4] * Y + m[8] * z + m[12]) / W + 1) / 2 * w, (1 - (m[1] * x + m[5] * Y + m[9] * z + m[13]) / W) / 2 * h];
+    };
+  }
   // The depth, speed and stream order overlays' legend in a look (view's lookLegend), as entries.
   function lookLegendEntries() {
     const L = view.lookLegend();
@@ -500,24 +512,26 @@ async function start() {
     const css = (c) => `rgb(${c.map((v) => Math.round(255 * v)).join(',')})`;
     return [{ title: true, name: L.title }, ...L.entries.map((e) => ({ line: true, colour: css(e.rgb), name: e.name }))];
   }
-  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null, typeScale = 1, captionScale = null } = {}) {
+  // Everything the look draws over the view (view/annotations.js), at w x h px: the live callouts
+  // (the main stem's flow, the leaf), the stream names along their lines, the landforms, the outlet,
+  // the time-to-the-edge lines' labels on that overlay, the date, scale, north and credit.
+  // clock: true (the date), false, or the words to draw in its place (render_movie's counters);
+  // hide: kinds left out (streams, landforms, outlet, leaf, legend, credit, callouts, frame);
+  // caption: { text, alpha } drawn top left; typeScale, captionScale: a film's larger type (render_movie's shots).
+  // memory (view/labelMemory.js) and time (s): the labels keep their places as the camera moves;
+  // ahead() and soon: a film's coming views. dpr: the pixel ratio the type is sized for (a film's
+  // proofs at a smaller size), else the drawing's own.
+  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null, typeScale = 1, captionScale = null, memory = null, time = 0, ahead = null, soon = null, dpr = null } = {}) {
     if (!state.mapLook) return null;
     const hidden = new Set(hide);
-    const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value;
+    const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value, project = lookProjector(w, h);
     view._fitCameras(w / h);
-    const dir = cam.getWorldDirection(new Vector3());
-    const project = (p) => {
-      const v = new Vector3(p[0], p[1] * ex, p[2]);
-      if (!plan && v.clone().sub(cam.position).dot(dir) <= 0) return null;
-      v.project(cam);
-      return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h];
-    };
     const callouts = [];
-    if (state.flowCallout && !hidden.has('callouts')) callouts.push({ text: state.flowCallout.text, at: state.flowCallout.at });
+    if (state.flowCallout && !hidden.has('callouts')) callouts.push({ key: `flow ${state.flowCallout.at[0]},${state.flowCallout.at[2]}`, text: state.flowCallout.text, at: state.flowCallout.at });
     const head = hidden.has('leaf') ? null : view.leafHead();
     if (head && Number.isFinite(head.seconds)) {
       const km = head.metres >= 1000 ? `${(head.metres / 1000).toFixed(1)} km` : `${Math.round(head.metres)} m`;
-      callouts.push({ text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at });
+      callouts.push({ key: `leaf ${state.leaf?.trips}`, text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at, ahead: 'leafAt' });
     }
     const labels = [];
     if (state.outlet && !hidden.has('outlet')) labels.push({ text: LOOK_OUTLET, note: state.outlet.meets ? LOOK_OUTLET_MEETS(riverShort(state.outlet.name), riverShort(state.outlet.meets)) : state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
@@ -535,7 +549,7 @@ async function start() {
         // Places to try along the five longest lines: each one's middle first, then out from it.
         const along = [];
         for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) for (const l of lines.slice(0, 5)) along.push(l[Math.floor(f * (l.length - 1))]);
-        contours.push({ lines: plan ? lines : [], colour, width: TIME_LINE_WIDTH, label: LOOK_TIME_WORDS[m], labelAlong: along });
+        contours.push({ lines: plan ? lines : [], colour, width: TIME_LINE_WIDTH, label: LOOK_TIME_WORDS[m], labelAlong: along, on: lines });
       });
     }
     // The dams on the ponds overlay (V2b): a short white stroke across the stream at each standing dam.
@@ -552,12 +566,16 @@ async function start() {
     let north = 0;
     if (!plan) { const t = view.orbitControls.target, a = project([t.x, t.y / ex, t.z]), b = project([t.x, t.y / ex, t.z - 100]); if (a && b) north = Math.atan2(b[0] - a[0], a[1] - b[1]); }
     const mpp = plan ? view.mapMetresPerPixel(w) : (() => { const t = view.orbitControls.target; return 2 * t.distanceTo(cam.position) * Math.tan(cam.fov * Math.PI / 360) / h; })();
+    // Ground near the middle of the view, to tell a cut from a moving camera.
+    const t = plan ? view.planControls.target : view.orbitControls.target, far = plan ? mpp * w / 4 : t.distanceTo(cam.position) / 4;
+    const probes = memory ? [[0, 0], [far, 0], [0, far]].map(([dx, dz]) => [t.x + dx, plan ? 0 : t.y / ex, t.z + dz]) : null;
     const drawn = drawAnnotations(g, w, h, {
+      memory, time, ahead, soon, probes, scene: `${state.lookEpoch} ${view.mode}`,
       style: state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook, project, callouts, streams: hidden.has('streams') ? [] : state.streamNames ?? [], labels, contours, strokes,
       legend: hidden.has('legend') ? null : contours.length ? [{ line: true, colour: ANNOTATION_STYLES[state.mapLook === 'prussian' ? 'cyanotype' : state.mapLook].contourLine, name: LOOK_TIME_LEGEND }] : lookLegendEntries(),
       metresPerPixel: mpp, north, credit: !hidden.has('credit') && (state.inkedStreams?.length || state.landforms?.length) ? LOOK_CREDIT : null, frame: !page && !hidden.has('frame') && state.mapLook !== 'venice',
       clock: typeof clock === 'string' ? clock : clock ? clockDate(state.clockStart, water.time).text : null, caption, typeScale, captionScale: captionScale ?? undefined,
-      dpr: page ? Math.min(window.devicePixelRatio || 1, 2) : undefined,   // the page's canvas is drawn at its pixel ratio
+      dpr: dpr ?? (page ? Math.min(window.devicePixelRatio || 1, 2) : undefined),   // the page's canvas is drawn at its pixel ratio
     });
     view._fitCameras(view._w / view._h);
     return drawn;
@@ -1470,7 +1488,7 @@ async function start() {
     const path = trip.points.map(([px, pz, t]) => ({ x: px, y: at(px, pz), z: pz, t }));
     // The last trip from (about) the same spot: kept as a ghost to compare.
     const same = state.leaf && Math.hypot(state.leaf.from[0] - x, state.leaf.from[1] - z) < LEAF_SAME_SPOT_CELLS * dx ? state.leaf : null;
-    state.leaf = { from: [x, z], trip, path, before: same ? same.trip : null };
+    state.leaf = { from: [x, z], trip, path, before: same ? same.trip : null, trips: (state.leaf?.trips ?? 0) + 1 };   // trips: tells this trip's callout from the last one's
     view.setLeafPaths(path, same ? same.path : null);
     state.leafAnim = { t0: performance.now() };
     activity.wake();
@@ -1604,8 +1622,25 @@ async function start() {
     if (furniture.width !== Math.round(r.width * dpr) || furniture.height !== Math.round(r.height * dpr)) { furniture.width = Math.round(r.width * dpr); furniture.height = Math.round(r.height * dpr); }
     const g = furniture.getContext('2d');
     g.clearRect(0, 0, furniture.width, furniture.height);
-    if (lookOn) { const t = performance.now(); drawLookAnnotations(g, furniture.width, furniture.height, { clock: false, page: true }); state.annotationMs = performance.now() - t; return; }
+    if (lookOn) {
+      const t = performance.now();
+      const drawn = drawLookAnnotations(g, furniture.width, furniture.height, { clock: false, page: true, memory: labelMemory, time: t / 1000 });
+      state.annotationMs = performance.now() - t;
+      if (drawn?.restless) finishLabels();
+      return;
+    }
     drawMapFurniture(g, furniture.width, furniture.height, view.mapMetresPerPixel(r.width) / dpr, dpr, view.mapLegend());
+  }
+
+  // The labels' fades run on when the page has come to rest: this canvas alone is drawn, the 3D view
+  // is not. It ends by itself once no label is fading or looking for a place.
+  function finishLabels() {
+    if (labelsNext) return;
+    labelsNext = requestAnimationFrame(() => {
+      labelsNext = 0;
+      if (activity?.away || !state.running) return;
+      if (activity.resting) drawFurniture(); else finishLabels();
+    });
   }
 
   function resize() {
@@ -2085,7 +2120,7 @@ async function start() {
     dropLeafAt, get leaf() { return state.leaf; },
     updateReading, setStreams, spunKey, get spun() { return state.spun; }, get reading() { return reading; }, get readingState() { return state.reading; },
     cardAt, cardAtScreen, cardLines, hideCard, get card() { return state.card; }, get names() { return state.names; },
-    activity, setPower, setTrees, setMapLook, updateCutFillScale, groundYearsNow, setFlowCallout, drawLookAnnotations, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverClockOn, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
+    activity, setPower, setTrees, setMapLook, updateCutFillScale, groundYearsNow, setFlowCallout, drawLookAnnotations, lookProjector, labelMemory, wakeSim, fillStreams, setRestWhenSettled, restWhenSettled: () => restWhenSettled(), stepsNow, firstRain, setDrawer, showValueAt, releaseAt, beaverClockOn, beaverNotices: BEAVER_NOTICES, drawFurniture: () => drawFurniture(), hud: () => hud(),
     sceneFiles, openScene, makeZip, readZip, saveImage, updateCutFillScale, contourInterval: () => contourInterval(), orbitVideo: () => orbitVideo(),
     pause() { state.running = false; },
     resume() { state.running = true; },

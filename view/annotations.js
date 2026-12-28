@@ -17,6 +17,10 @@
 // Labels that would overlap a label already placed try other places round their anchor, then are
 // left out, in the order given (put the important first).
 //
+// Every call places the labels afresh, as a still wants. Over a moving camera that makes them jump
+// from one good place to another, so the page and the films give a memory (view/labelMemory.js),
+// which keeps each label at its place on the ground and fades it when it must move.
+//
 // No DOM and no water: the caller gives the items, the projection and the scale.
 
 const LEADER_TRIES = [[1, -1], [1, 1], [-1, -1], [-1, 1], [0, -1.4], [0, 1.4], [1.6, 0], [-1.6, 0]];   // offsets round the anchor, in leader lengths; chosen
@@ -83,16 +87,73 @@ function haloText(g, st, s, x, y, k, colour) {
 }
 const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
+// A name's letters, one by one, for setting it along a line: their widths, the space between them,
+// the length of it all and the letters' height, px.
+function measureAlong(g, st, it, k) {
+  const tier = st.tiers[it.tier] ?? st.tiers.stream;
+  setType(g, st, it.tier, k);
+  g.letterSpacing = '0px';
+  const chars = [...(tier.caps ? it.text.toUpperCase() : it.text)], sp = (tier.spacing ?? 0) * tier.size * k, h = tier.size * k;
+  const cw = chars.map((c) => g.measureText(c).width), total = cw.reduce((a, b) => a + b, 0) + sp * (cw.length - 1);
+  return { chars, cw, total, sp, h };
+}
+// The letters drawn where they were set: the halo under every letter first, then the letters, so no
+// halo covers its neighbour.
+function drawGlyphs(g, st, glyphs, h, k) {
+  const colour = st.waterText ?? st.text;
+  for (const pass of ['halo', 'fill']) for (const gl of glyphs) {
+    g.save(); g.translate(gl.x, gl.y); g.rotate(gl.ang);
+    if (pass === 'halo') { g.lineJoin = 'round'; g.lineWidth = st.haloPx * 2 * k; g.strokeStyle = st.halo; g.strokeText(gl.ch, 0, h * 0.35); }
+    else { g.fillStyle = colour; g.fillText(gl.ch, 0, h * 0.35); }
+    g.restore();
+  }
+}
+
+// A label or callout measured: its words and note, their widths and the box round both, px.
+function measurePoint(g, st, it, k) {
+  setType(g, st, it.tier, k);
+  const s = textOf(st, it.tier, it.text), w = g.measureText(s).width, h = (st.tiers[it.tier] ?? st.tiers.minor).size * k;
+  let nw = 0, nh = 0, ns = null;
+  if (it.note) { setType(g, st, 'note', k); ns = it.note; nw = g.measureText(ns).width; nh = st.tiers.note.size * 1.25 * k; }
+  return { s, w, h, ns, nw, nh, bw: Math.max(w, nw), bh: h + nh };
+}
+// It drawn: anchor a, at { x0, y0 (the box's corner), cx, cy (the leader's end), ox, oy (its side) }.
+function drawPoint(g, st, it, a, at, m, k) {
+  // Leader from the anchor to the label's near corner, and the anchor's dot.
+  if (it.tier !== 'region' && (at.ox || at.oy)) {
+    g.strokeStyle = st.line; g.lineWidth = 1 * k;
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(at.cx, at.cy); g.stroke();
+  }
+  if (it.marker !== false && it.tier !== 'region') {
+    g.fillStyle = st.dotRing; g.beginPath(); g.arc(a[0], a[1], 3.6 * k, 0, Math.PI * 2); g.fill();
+    g.fillStyle = it.tier === 'callout' ? st.accent : st.dot; g.beginPath(); g.arc(a[0], a[1], 2.4 * k, 0, Math.PI * 2); g.fill();
+  }
+  const side = at.ox > 0.3 ? 0 : at.ox < -0.3 ? 2 : 1;
+  setType(g, st, it.tier, k);
+  haloText(g, st, m.s, at.x0 + (m.bw - m.w) / 2 * side, at.y0 + m.h * 0.85, k, it.tier === 'callout' ? st.text : undefined);
+  if (m.ns) {
+    setType(g, st, 'note', k);
+    haloText(g, st, m.ns, at.x0 + (m.bw - m.nw) / 2 * side, at.y0 + m.h + m.nh * 0.85, k, st.noteColour);
+  }
+}
+// A time line's label measured, and drawn on its point q. The label is near-white; the line keeps
+// its colour (Brad 2026-12-07).
+function measureTime(g, st, it, k) {
+  setType(g, st, 'contour', k);
+  const s = textOf(st, 'contour', it.text);
+  return { s, w: g.measureText(s).width, h: st.tiers.contour.size * k };
+}
+function drawTime(g, st, it, q, m, k) {
+  setType(g, st, 'contour', k);
+  haloText(g, st, m.s, q[0] - m.w / 2, q[1] + m.h * 0.35, k, it.colour ?? st.contourText ?? st.text);
+}
+
 // A name set along a line: the line projected, cut where it leaves the frame, walked in either
 // direction (the one that reads left to right); each place along it scored by how much the letters
 // turn and how far from level they sit, the best that hits nothing already placed drawn letter by
 // letter. Returns whether it was placed.
 function placeAlong(g, st, it, project, k, W, H, placed) {
-  const tier = st.tiers[it.tier] ?? st.tiers.stream;
-  setType(g, st, it.tier, k);
-  g.letterSpacing = '0px';
-  const s = tier.caps ? it.text.toUpperCase() : it.text, sp = (tier.spacing ?? 0) * tier.size * k, h = tier.size * k;
-  const cw = [...s].map((c) => g.measureText(c).width), total = cw.reduce((a, b) => a + b, 0) + sp * (cw.length - 1);
+  const { chars: s, cw, total, sp, h } = measureAlong(g, st, it, k);
   const edge = EDGE_PX * k, runs = [];
   let run = [];
   for (const p of it.path) {
@@ -152,14 +213,7 @@ function placeAlong(g, st, it, project, k, W, H, placed) {
     }
   }
   if (!best) return false;
-  // Halo under every letter first, then the letters, so no halo covers its neighbour.
-  const colour = st.waterText ?? st.text;
-  for (const pass of ['halo', 'fill']) for (const gl of best.glyphs) {
-    g.save(); g.translate(gl.x, gl.y); g.rotate(gl.ang);
-    if (pass === 'halo') { g.lineJoin = 'round'; g.lineWidth = st.haloPx * 2 * k; g.strokeStyle = st.halo; g.strokeText(gl.ch, 0, h * 0.35); }
-    else { g.fillStyle = colour; g.fillText(gl.ch, 0, h * 0.35); }
-    g.restore();
-  }
+  drawGlyphs(g, st, best.glyphs, h, k);
   for (const gl of best.glyphs) placed.push(gl.box);
   return true;
 }
@@ -171,7 +225,10 @@ export const annotationScale = (H, dpr) => Math.min(H / 1000, LABEL_K_MAX * (dpr
 // ([{ text, tier: 'river' | 'stream', path: [[x, y, z], ...] }], streamPaths), contours, legend,
 // metresPerPixel (at the subject, for the scale bar), north (radians on screen from up, clockwise),
 // credit, clock (the date's words, top right), caption ({ text, alpha }, top left), frame,
-// typeScale and captionScale (a film's larger type) }.
+// typeScale and captionScale (a film's larger type) }. Over a moving camera also: memory
+// (createLabelMemory, view/labelMemory.js), time (s), scene (anything that changes with the landscape,
+// the look or the view), probes (ground points near the middle, to tell a cut), and for a film ahead
+// and soon (the coming views). A callout then needs a key that stays the same while its words change.
 export function drawAnnotations(g, W, H, opts) {
   const st0 = typeof opts.style === 'string' ? ANNOTATION_STYLES[opts.style] : opts.style;
   if (!st0) throw new Error(`no annotation style ${opts.style}`);
@@ -190,34 +247,39 @@ export function drawAnnotations(g, W, H, opts) {
 
   // The date, top right in the look's type: kept clear before anything else is placed.
   let clockW = 0;
+  const clockBoxes = [];
   if (opts.clock) {
     setType(g, st, 'clock', k);
     const s = textOf(st, 'clock', opts.clock), w = g.measureText(s).width, h = st.tiers.clock.size * k, x = W - 30 * k - w, y = 30 * k + h;
     haloText(g, st, s, x, y, k);
-    placed.push({ x0: x - MARGIN_PX * k, x1: W, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    clockBoxes.push({ x0: x - MARGIN_PX * k, x1: W, y0: 0, y1: y + MARGIN_PX * k * 2 });
+    placed.push(...clockBoxes);
     clockW = w + 30 * k;
     drawn.clock = s;
   }
   // A caption, top left in the look's type, a size above the minor names, faded by its alpha (0-1);
   // wrapped to CAPTION_SHARE of the frame's width, and short of the clock (V2b: in the tall reel a
   // caption ran off the frame); kept clear before anything else is placed. The legend moves below it.
-  let captionBottom = 0;
-  if (opts.caption?.text && (opts.caption.alpha ?? 1) > 0) {
+  const captionLayout = (caption) => {
+    if (!(caption?.text && (caption.alpha ?? 1) > 0)) return null;
     setType(g, st, 'caption', k);
-    const h = st.tiers.caption.size * k, x = 30 * k, room = Math.min(CAPTION_SHARE * W, W - x - clockW - 20 * k);
-    const lines = [];
-    for (const word of opts.caption.text.split(/\s+/)) {
+    const h = st.tiers.caption.size * k, x = 30 * k, room = Math.min(CAPTION_SHARE * W, W - x - clockW - 20 * k), lines = [];
+    for (const word of caption.text.split(/\s+/)) {
       const tryLine = lines.length ? `${lines[lines.length - 1]} ${word}` : word;
-      if (lines.length && g.measureText(tryLine).width <= room) lines[lines.length - 1] = tryLine; else if (!lines.length) lines.push(word); else lines.push(word);
+      if (lines.length && g.measureText(tryLine).width <= room) lines[lines.length - 1] = tryLine; else lines.push(word);
     }
+    const w = Math.max(...lines.map((ln) => g.measureText(ln).width)), y = 30 * k + h + (lines.length - 1) * h * 1.3;
+    return { lines, h, x, y, box: { x0: 0, x1: x + w + MARGIN_PX * k, y0: 0, y1: y + MARGIN_PX * k * 2 } };
+  };
+  let captionBottom = 0;
+  const cap = captionLayout(opts.caption);
+  if (cap) {
     g.save(); g.globalAlpha = Math.min(1, Math.max(0, opts.caption.alpha ?? 1));
-    let w = 0;
-    lines.forEach((ln, q) => { haloText(g, st, ln, x, 30 * k + h + q * h * 1.3, k); w = Math.max(w, g.measureText(ln).width); });
+    cap.lines.forEach((ln, q) => haloText(g, st, ln, cap.x, 30 * k + cap.h + q * cap.h * 1.3, k));
     g.restore();
-    const y = 30 * k + h + (lines.length - 1) * h * 1.3;
-    placed.push({ x0: 0, x1: x + w + MARGIN_PX * k, y0: 0, y1: y + MARGIN_PX * k * 2 });
-    captionBottom = y + 10 * k;
-    drawn.caption = opts.caption.text; drawn.captionLines = lines.length;
+    placed.push(cap.box);
+    captionBottom = cap.y + 10 * k;
+    drawn.caption = opts.caption.text; drawn.captionLines = cap.lines.length;
   }
   // Strokes (the dams on the ponds overlay): short white lines on a dark halo, under the labels.
   for (const sk of opts.strokes ?? []) {
@@ -244,20 +306,20 @@ export function drawAnnotations(g, W, H, opts) {
     // Its label at labelAt, or at the first of labelAlong (points along its lines, the likeliest
     // first) where it fits inside the frame and hits nothing already placed.
     const cands = c.label ? (c.labelAt ? [c.labelAt] : c.labelAlong ?? []) : [];
-    if (cands.length) setType(g, st, 'contour', k);
+    if (!cands.length || opts.memory) continue;
+    const it = { text: c.label, colour: c.labelColour }, m = measureTime(g, st, it, k);
     for (const at of cands) {
       const q = project(at); if (!q) continue;
-      const s = textOf(st, 'contour', c.label), w = g.measureText(s).width, h = st.tiers.contour.size * k;
-      const box = { x0: q[0] - w / 2 - MARGIN_PX * k, x1: q[0] + w / 2 + MARGIN_PX * k, y0: q[1] - h, y1: q[1] + MARGIN_PX * k };
+      const box = { x0: q[0] - m.w / 2 - MARGIN_PX * k, x1: q[0] + m.w / 2 + MARGIN_PX * k, y0: q[1] - m.h, y1: q[1] + MARGIN_PX * k };
       const inside = box.x0 >= EDGE_PX * k && box.y0 >= EDGE_PX * k && box.x1 <= W - EDGE_PX * k && box.y1 <= H - EDGE_PX * k;
-      // The label near-white; the line keeps its colour (Brad 2026-12-07).
-      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); haloText(g, st, s, q[0] - w / 2, q[1] + h * 0.35, k, c.labelColour ?? st.contourText ?? st.text); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; break; }
+      if (inside && !placed.some((b) => overlaps(b, box))) { placed.push(box); drawTime(g, st, it, q, m, k); drawn.contourLabels = (drawn.contourLabels ?? 0) + 1; break; }
     }
   }
 
   // Callouts, then the names along streams, then labels (callouts are never dropped).
   const callouts = (opts.callouts ?? []).map((c) => ({ ...c, tier: 'callout', must: true }));
-  const items = [...callouts, { streams: true }, ...(opts.labels ?? [])];
+  if (opts.memory) drawRemembered(g, st, k, W, H, opts, callouts, placed, clockBoxes, captionLayout, drawn);
+  const items = opts.memory ? [] : [...callouts, { streams: true }, ...(opts.labels ?? [])];
   for (const it of items) {
     if (it.streams) {
       for (const sn of opts.streams ?? []) { if (placeAlong(g, st, sn, project, k, W, H, placed)) drawn.streams++; else drawn.streamsDropped++; }
@@ -269,12 +331,7 @@ export function drawAnnotations(g, W, H, opts) {
     // drawn while its anchor is in the frame at all (V2b), its box moved inside below.
     const edge = it.must ? 0 : EDGE_PX * k;
     if (a[0] < edge || a[1] < edge || a[0] > W - edge || a[1] > H - edge) continue;
-    setType(g, st, it.tier, k);
-    const s = textOf(st, it.tier, it.text);
-    const w = g.measureText(s).width, h = (st.tiers[it.tier] ?? st.tiers.minor).size * k;
-    let nw = 0, nh = 0, ns = null;
-    if (it.note) { setType(g, st, 'note', k); ns = it.note; nw = g.measureText(ns).width; nh = st.tiers.note.size * 1.25 * k; setType(g, st, it.tier, k); }
-    const bw = Math.max(w, nw), bh = h + nh;
+    const m = measurePoint(g, st, it, k), { bw, bh } = m;
     const lead = it.tier === 'region' ? 0 : LEADER_PX * k;
     // Region names sit on their anchor; the rest try places round it on a leader.
     const tries = it.tier === 'region' ? [[0, 0]] : (it.marker === false ? [[0, 0], ...LEADER_TRIES] : LEADER_TRIES);
@@ -291,31 +348,16 @@ export function drawAnnotations(g, W, H, opts) {
     });
     let pick = cands.find((c) => c.inside && c.clear) ?? (it.must ? cands.find((c) => c.inside) : null);
     if (!pick && it.must) {
-      const c = cands[0], m = MARGIN_PX * k;
+      const c = cands[0], mg = MARGIN_PX * k;
       const sx = Math.min(0, W - c.b.x1) + Math.max(0, -c.b.x0), sy = Math.min(0, H - c.b.y1) + Math.max(0, -c.b.y0);
       const x0 = c.at.x0 + sx, y0 = c.at.y0 + sy;
-      pick = { b: { x0: x0 - m, x1: x0 + bw + m, y0: y0 - m, y1: y0 + bh + m },
+      pick = { b: { x0: x0 - mg, x1: x0 + bw + mg, y0: y0 - mg, y1: y0 + bh + mg },
         at: { ...c.at, x0, y0, cx: Math.min(Math.max(a[0], x0), x0 + bw), cy: Math.min(Math.max(a[1], y0), y0 + bh) } };
     }
     if (pick) { box = pick.b; at = pick.at; }
     if (!box) { drawn.dropped++; continue; }
     placed.push(box);
-    // Leader from the anchor to the label's near corner, and the anchor's dot.
-    if (lead > 0 && (at.ox || at.oy)) {
-      g.strokeStyle = st.line; g.lineWidth = 1 * k;
-      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(at.cx, at.cy); g.stroke();
-    }
-    if (it.marker !== false && it.tier !== 'region') {
-      g.fillStyle = st.dotRing; g.beginPath(); g.arc(a[0], a[1], 3.6 * k, 0, Math.PI * 2); g.fill();
-      g.fillStyle = it.tier === 'callout' ? st.accent : st.dot; g.beginPath(); g.arc(a[0], a[1], 2.4 * k, 0, Math.PI * 2); g.fill();
-    }
-    const tx = at.x0 + (bw - w) / 2 * (at.ox > 0.3 ? 0 : at.ox < -0.3 ? 2 : 1);
-    haloText(g, st, s, tx, at.y0 + h * 0.85, k, it.tier === 'callout' ? st.text : undefined);
-    if (ns) {
-      setType(g, st, 'note', k);
-      const nx = at.x0 + (bw - nw) / 2 * (at.ox > 0.3 ? 0 : at.ox < -0.3 ? 2 : 1);
-      haloText(g, st, ns, nx, at.y0 + h + nh * 0.85, k, st.noteColour);
-    }
+    drawPoint(g, st, it, a, at, m, k);
     if (it.tier === 'callout') drawn.callouts++; else drawn.labels++;
   }
   g.letterSpacing = '0px';
@@ -367,6 +409,31 @@ export function drawAnnotations(g, W, H, opts) {
   g.restore();
   drawn.boxes = placed;   // everything placed, for the checks (V2b: nothing crosses the frame)
   return drawn;
+}
+
+// The labels kept in place by opts.memory: the same items, in the same order (the time lines' labels
+// first, then callouts, names along streams, labels), measured and drawn as above.
+function drawRemembered(g, st, k, W, H, opts, callouts, placed, clockBoxes, captionLayout, drawn) {
+  const spot = (at) => `${at[0].toFixed(0)},${at[2].toFixed(0)}`, items = [];
+  for (const c of opts.contours ?? []) if (c.label) items.push({ key: `time ${c.label}`, kind: 'time', it: { text: c.label, colour: c.labelColour, first: c.labelAt ? [c.labelAt] : c.labelAlong ?? [], on: c.on ?? c.lines } });
+  for (const it of callouts) items.push({ key: `callout ${it.key ?? `${it.text} ${spot(it.at)}`}`, kind: 'point', must: true, it });
+  for (const it of opts.streams ?? []) items.push({ key: `along ${it.text}`, kind: 'along', it });
+  for (const it of opts.labels ?? []) items.push({ key: `label ${it.text} ${spot(it.at)}`, kind: 'point', it });
+  const kept = new Map(), once = (what, it, f) => { const key = `${what}|${it.tier}|${it.text}|${it.note ?? ''}`; if (!kept.has(key)) kept.set(key, f()); return kept.get(key); };
+  const now = opts.memory.draw({
+    g, st, k, W, H, opts, items, fixed: placed.slice(), clockBoxes, captionBox: (c) => captionLayout(c)?.box ?? null,
+    look: { LEADER_TRIES, LEADER_PX, MARGIN_PX, EDGE_PX, ALONG_TURN, ALONG_TILT, ALONG_SMOOTH },
+    measure: (it) => once('m', it, () => (it.on ? measureTime(g, st, it, k) : measurePoint(g, st, it, k))),
+    measureAlong: (it) => once('a', it, () => measureAlong(g, st, it, k)),
+    drawAlong: (glyphs, h, it) => { setType(g, st, it.tier, k); g.letterSpacing = '0px'; drawGlyphs(g, st, glyphs, h, k); },
+    drawPoint: (it, a, at, m) => drawPoint(g, st, it, a, at, m, k),
+    drawTime: (it, q, m) => drawTime(g, st, it, q, m, k),
+  });
+  placed.push(...now.boxes);
+  const count = (f) => new Set(now.items.filter(f).map((e) => e.key)).size;
+  Object.assign(drawn, { items: now.items, restless: now.restless, dropped: now.dropped, callouts: count((e) => e.key.startsWith('callout')), streams: count((e) => e.kind === 'along'),
+    labels: count((e) => e.key.startsWith('label')), contourLabels: count((e) => e.kind === 'time') });
+  drawn.streamsDropped = (opts.streams?.length ?? 0) - drawn.streams;
 }
 
 // The names of a scene's streams, each set along its inked line (Claude (hub) 2026-12-07: a dot and a
