@@ -10,16 +10,20 @@
 //   a frame at most one step from nothing;
 // - the flow callout, its words changing length on the way, is never less than fully shown (two
 //   sides cross-fading count together);
+// - a leaf on a stream full of bends, the camera following: its words glide. Their speed on the screen
+//   changes by at most SHAKE_PX from one frame to the next, they are always fully shown, and they never
+//   cover the marker, which stays on the stream;
 // - by hand: a time line traced again 1 px away keeps its label where it is, 60 px away fades it out;
 //   another label may not push out one showing; a cut starts the labels again, at once;
 // - without a memory the same call twice draws the same places (stills do not change).
 export const name = 'labels keep their place on the ground while the camera moves, and fade when they must move';
 const W = 960, H = 540;          // px; chosen
 const MOVE_PX = 2 * H / 1080;    // 2 px at 1080p (the job's limit)
+const SHAKE_PX = 1;              // px a frame, a frame, at 960 wide (the job's limit)
 const FPS = 30, FADE_S = 0.4;    // the fade the job asked for
 
 export async function run(page) {
-  const r = await page.evaluate(async ({ W, H, MOVE_PX, FPS, FADE_S }) => {
+  const r = await page.evaluate(async ({ W, H, MOVE_PX, SHAKE_PX, FPS, FADE_S }) => {
     const { drawAnnotations } = await import('/view/annotations.js');
     const make = await import('/view/labelMemory.js').then((m) => m.createLabelMemory, () => () => null);
     const w = window.watershed, v = w.view, st = w.state, keep = { gridCap: st.gridCap, mode: v.mode };
@@ -44,8 +48,8 @@ export async function run(page) {
       await w.setMapLook('cyanotype');
       const L = w.terrain.extent, N = w.terrain.size, dx = w.terrain.cellSize, ground = await w.terrain.readGround(), ex = v.exaggeration.value;
       const mix = (a, b, f) => a + (b - a) * f, ease = (f) => f * f * (3 - 2 * f);
-      const orbit = (tx, tz, az, el, d) => {
-        const x = tx * L, z = tz * L, y = ground[Math.floor(z / dx) * N + Math.floor(x / dx)] * ex, A = az * Math.PI / 180, E = el * Math.PI / 180, cam = v.orbitCamera;
+      const orbit = (tx, tz, az, el, d, under = null) => {   // under: the target's height, m (else the ground there)
+        const x = tx * L, z = tz * L, y = (under ?? ground[Math.floor(z / dx) * N + Math.floor(x / dx)]) * ex, A = az * Math.PI / 180, E = el * Math.PI / 180, cam = v.orbitCamera;
         cam.fov = 40; cam.position.set(x - d * Math.sin(A) * Math.cos(E), y + d * Math.sin(E), z + d * Math.cos(A) * Math.cos(E));
         v.orbitControls.target.set(x, y, z); cam.lookAt(x, y, z); cam.updateProjectionMatrix();
       };
@@ -108,6 +112,35 @@ export async function run(page) {
         }
         out.runs[which] = o;
       }
+      // The leaf: 6 km in 200 frames down a made path, a sharp bend every 130 m and a long swing.
+      {
+        w.setView('orbit'); st.flowCallout = null;
+        const path = Array.from({ length: 401 }, (_, q) => { const x = (0.3 + 0.0011 * q) * L + (q % 24 < 12 ? 45 : -45), z = 0.55 * L + 200 * Math.sin(q / 45); return { x, y: ground[Math.floor(z / dx) * N + Math.floor(x / dx)], z, t: 60 * q }; });
+        const level = path.reduce((a, p) => a + p.y, 0) / path.length;   // the camera level, so what shakes is the label
+        v.setLeafPaths(path);
+        const rec = recorder(new Set(st.streamNames.map((e) => e.text))), memory = make(), frames = 260, from = 20, over = 200, last = (f) => Math.min(1, Math.max(0, (f - from + 1) / over));
+        const show = (f) => { orbit(0.3 + 0.44 * ease(Math.min(1, f / (frames - 1))), 0.55, 0, 45, 2500, level); v.setLeafProgress(last(f)); return v.leafEased?.((f - from + 1) / over, FPS / over); };
+        const view = (f, now) => { const leafText = show(f); return { project: w.lookProjector(W, H), inS: (f - now) / FPS, leafAt: v.leafHead().at, leafText }; };
+        const o = { frames: 0, shake: 0, shakes: 0, at: null, shown: 1, covered: 0, markerShake: 0 }; let b1 = [], b2 = [], m1 = null, m2 = null;
+        for (let f = from; f < frames; f++) {
+          const soon = view(Math.min(frames - 1, f + 12), f), leafText = show(f), project = w.lookProjector(W, H);
+          const ahead = () => { const a = []; for (let q = f + 5; q < frames + 4; q += 5) a.push(view(Math.min(q, frames - 1), f)); show(f); return a; };
+          w.drawLookAnnotations(rec.g, W, H, { clock: false, hide: ['landforms', 'outlet'], typeScale: 1.8, dpr: 0.5, memory, time: f / FPS, soon, ahead, leafText });
+          const words = rec.take().filter((t) => / so far$/.test(t.s)), m = project(v.leafHead().at);
+          o.frames += words.length > 0; o.shown = Math.min(o.shown, words.reduce((a, t) => a + t.alpha, 0));
+          for (const t of words) {
+            if (m[0] > t.x0 - 2 && m[0] < t.x1 + 2 && m[1] > t.y - 14 && m[1] < t.y + 4) o.covered++;
+            // The same words in the two frames before: the pair that makes the least change of speed.
+            let d = Infinity;
+            for (const p of b1) for (const q of b2) for (const e of ['x0', 'x1']) d = Math.min(d, Math.hypot(t[e] - 2 * p[e] + q[e], t.y - 2 * p.y + q.y));
+            if (d < Infinity && t.alpha > 0.17) { if (d > o.shake) { o.shake = d; o.at = f; } if (d > SHAKE_PX) o.shakes++; }
+          }
+          if (m2) o.markerShake = Math.max(o.markerShake, Math.hypot(m[0] - 2 * m1[0] + m2[0], m[1] - 2 * m1[1] + m2[1]));
+          b2 = b1; b1 = words; m2 = m1; m1 = m;
+        }
+        v.setLeafPaths(null);
+        out.leaf = o;
+      }
       // By hand: x and z are the drawing's own px.
       const rec = recorder(new Set()), project = (p) => [p[0], p[2]], line = (y) => [Array.from({ length: 41 }, (_, q) => [80 + 20 * q, 0, y])];
       const draw = (memory, time, o) => { drawAnnotations(rec.g, W, H, { style: 'cyanotype', project, memory, time, ...o }); return rec.take(); };
@@ -124,14 +157,14 @@ export async function run(page) {
       out.hand.cut = cut.length === 1 && cut[0].alpha === 1;
       out.hand.still = JSON.stringify(draw(undefined, 0, { labels: [A, B] })) === JSON.stringify(draw(undefined, 0, { labels: [A, B] }));
     } finally {
-      st.flowCallout = null;
+      st.flowCallout = null; v.setLeafPaths(null);
       await w.setMapLook('');
       w.setView(keep.mode); v.resetView();
       st.gridCap = keep.gridCap;
       await w.newLandscape({ kind: 'generated', seed: w.constants.DEFAULT_SEED });
     }
     return out;
-  }, { W, H, MOVE_PX, FPS, FADE_S });
+  }, { W, H, MOVE_PX, SHAKE_PX, FPS, FADE_S });
 
   const problems = [], res = {};
   for (const [which, o] of Object.entries(r.runs)) {
@@ -141,6 +174,13 @@ export async function run(page) {
     if (!(o.callout >= 0.99)) problems.push(`${which}: the flow callout was down to alpha ${o.callout.toFixed(2)}`);
     res[which] = `largest move against the ground ${o.worst.toFixed(2)} px of ${H} high (${o.worstAt}); frames shown ${JSON.stringify(o.seen)}`;
   }
+  const lf = r.leaf;
+  if (lf.frames !== 240) problems.push(`the leaf's words were drawn in ${lf.frames} of 240 frames`);
+  if (!(lf.markerShake > 3 * SHAKE_PX)) problems.push(`the made path is too smooth to test with (its marker's speed changes by ${lf.markerShake.toFixed(1)} px at most)`);
+  if (lf.shakes) problems.push(`the leaf's words shake in ${lf.shakes} frames, their speed changing by up to ${lf.shake.toFixed(1)} px a frame (frame ${lf.at})`);
+  if (lf.covered) problems.push(`the leaf's words cover its marker in ${lf.covered} frames`);
+  if (!(lf.shown >= 0.99)) problems.push(`the leaf's words were down to alpha ${lf.shown.toFixed(2)}`);
+  res.leaf = `its words' speed changes by at most ${lf.shake.toFixed(2)} px a frame, its marker's by ${lf.markerShake.toFixed(1)}`;
   for (const [what, ok] of Object.entries(r.hand)) if (!ok) problems.push(`by hand, "${what}" failed`);
   if (problems.length) throw new Error(problems.join('; '));
   return { ...res, byHand: Object.keys(r.hand).join(', ') };

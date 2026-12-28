@@ -10,6 +10,8 @@
 //     cannot shift the letters. The letters keep their spacing on the screen;
 //   a label on a leader or a callout: its offset from its anchor, in px;
 //   a time line's label: its point on the ground.
+// The leaf moves, and its marker follows every bend of the stream. Its words are held to a smoothed
+// place instead (textAt, view.leafEased), and the leader runs from them to the marker.
 // A place is kept while it still works, by looser limits than a new place must meet. A better place
 // elsewhere is never a reason to move. Labels already showing claim their room before new ones.
 //
@@ -20,8 +22,9 @@
 // No DOM and no water. The page and render_movie each keep a memory of their own.
 
 export const LABEL_FADE_S = 0.4;   // s, a label's fade in or out; chosen
+export const LEAF_WORDS_S = 1;     // s each side that the leaf's place is averaged over for its words (a raised cosine, about as smooth as 0.7 s evenly); chosen
 const AWAY_S = 1;            // s a label stays away after it has faded out; chosen
-const MIN_STAY_S = 1.5;      // s a new place must last, where the coming views are known; chosen
+const MIN_STAY_S = 2;        // s a new place must last, where the coming views are known, and must have before the film ends; chosen
 const LIFE_SHARE = 0.9;      // places lasting at least this share of the longest are judged on their looks; chosen
 const RETRY_S = 0.25;        // s between searches for a label that found no place; chosen
 const MAX_STEP_S = 0.1;      // s, the most time one drawing counts for in a fade (a page back from a rest); chosen
@@ -34,6 +37,9 @@ const PATH_STEP_M = 4;       // m between the samples of a path; chosen
 const PATH_SAMPLES_MAX = 6000;   // of one path; chosen
 const WALK_MAX = 400;        // samples walked each way from a name's middle, at most; chosen
 const CALLOUT_SHIFTS = [0.25, 0.75, 0, 1];   // where along a callout set over or under its anchor the leader meets it, besides its middle; chosen
+const MOVING_LEADS = [1, 2, 3];   // leader lengths tried for words that glide beside a moving marker; chosen
+const MARKER_CLEAR_PX = 13;       // px per 1000 of height kept between such words and the marker (a new place: MARKER_ROOM_PX); chosen
+const MARKER_ROOM_PX = 22;        // chosen
 const TIME_PLACES = 19;      // places tried along each time line; chosen
 const TIME_LINES = 5;        // the longest lines tried; chosen
 
@@ -95,6 +101,7 @@ export function createLabelMemory() {
 
     const nowView = { project: opts.project };
     const anchorOf = (it, view) => (it.ahead && view[it.ahead]) || it.at;
+    const wordsOf = (it, view) => (it.textAhead && view[it.textAhead]) || it.textAt;   // where moving words are held, or undefined
 
     // Where a label at a place falls in a view: { boxes: [{ box (with its margin), tight }], ... },
     // or null where it cannot be drawn (behind the camera, past the line's end, letters turned too far).
@@ -108,10 +115,15 @@ export function createLabelMemory() {
         const tight = { x0: a[0] - m.w / 2, x1: a[0] + m.w / 2, y0: a[1] - m.h / 2, y1: a[1] + m.h / 2 };
         return { a, m, x: a[0], y: a[1], boxes: [{ tight, box: { x0: tight.x0 - margin, x1: tight.x1 + margin, y0: a[1] - m.h, y1: a[1] + margin } }] };
       }
+      const wordsAt = wordsOf(item.it, view), b = wordsAt ? view.project(wordsAt) : a;
+      if (!b) return null;
       // The edge beside the leader stays where it is when the words change their width.
-      const x0 = a[0] + (place.right ? place.dx1 - m.bw : place.dx), y0 = a[1] + place.dy;
-      const tight = { x0, y0, x1: x0 + m.bw, y1: y0 + m.bh };
-      return { a, m, x: place.right ? x0 + m.bw : x0, y: y0, at: { x0, y0, cx: a[0] + place.lx, cy: a[1] + place.ly, ox: place.ox, oy: place.oy }, boxes: [{ tight, box: grown(tight, margin) }] };
+      const x0 = b[0] + (place.right ? place.dx1 - m.bw : place.dx), y0 = b[1] + place.dy, words = { x0, y0, x1: x0 + m.bw, y1: y0 + m.bh };
+      // The room they take is that of their longest (it.longest), so words that grow need no new place.
+      const tight = place.right ? { ...words, x0: words.x1 - m.room } : { ...words, x1: x0 + m.room };
+      // The leader ends at the label's corner; from moving words, at their nearest point to the marker.
+      const cx = wordsAt ? Math.min(words.x1, Math.max(words.x0, a[0])) : a[0] + place.lx, cy = wordsAt ? Math.min(words.y1, Math.max(words.y0, a[1])) : a[1] + place.ly;
+      return { a, m, held: b, near: wordsAt ? Math.hypot(a[0] - cx, a[1] - cy) : null, x: place.right ? x0 + m.bw : x0, y: y0, at: { x0, y0, cx, cy, ox: place.ox, oy: place.oy }, boxes: [{ tight, box: grown(tight, margin) }] };
     }
 
     function layAlong(item, place, view, loose) {
@@ -169,6 +181,7 @@ export function createLabelMemory() {
       if (!geo) return false;
       const e = loose || item.must ? 0 : edge, [ax, ay] = geo.a;
       if (item.kind !== 'time' && (ax < e || ay < e || ax > W - e || ay > H - e)) return false;
+      if (geo.near !== null && geo.near !== undefined && geo.near < (loose ? MARKER_CLEAR_PX : MARKER_ROOM_PX) * k) return false;   // words over the marker
       const boxEdge = loose || item.kind === 'point' ? 0 : edge;
       if (!geo.boxes.every((b) => inside(loose ? b.tight : b.box, W, H, boxEdge))) return false;
       return !blocks || !geo.boxes.some((b) => blocks.some((o) => (loose ? hits(b.tight, o.tight) : hits(b.box, o.box))));
@@ -203,10 +216,10 @@ export function createLabelMemory() {
       const lead = it.tier === 'region' ? 0 : look.LEADER_PX * k, m = kit.measure(it);
       const tries = it.tier === 'region' ? [[0, 0]] : it.marker === false ? [[0, 0], ...look.LEADER_TRIES] : look.LEADER_TRIES.slice();
       if (item.must) for (const f of CALLOUT_SHIFTS) tries.push([0, -1.4, f], [0, 1.4, f]);
-      return tries.map(([ox, oy, f = 0.5]) => {
-        const lx = ox * lead, ly = oy * lead, dx = ox > 0.3 ? lx : ox < -0.3 ? lx - m.bw : lx - f * m.bw;
-        return { ox, oy, lx, ly, dx, dx1: dx + m.bw, right: ox < -0.3, dy: oy > 0.3 ? ly : oy < -0.3 ? ly - m.bh : ly - m.bh / 2, id: `${ox},${oy}${f === 0.5 ? '' : `,${f}`}` };
-      });
+      return (it.textAt ? MOVING_LEADS : [1]).flatMap((far) => tries.map(([ox, oy, f = 0.5]) => {
+        const lx = ox * lead * far, ly = oy * lead * far, dx = ox > 0.3 ? lx : ox < -0.3 ? lx - m.room : lx - f * m.room;
+        return { ox, oy, lx, ly, dx, dx1: dx + m.room, right: ox < -0.3, dy: oy > 0.3 ? ly : oy < -0.3 ? ly - m.bh : ly - m.bh / 2, id: `${ox},${oy}${f === 0.5 ? '' : `,${f}`}${far > 1 ? ` x${far}` : ''}` };
+      }));
     }
     function timePlaces(it) {
       const out = [...it.first];
@@ -257,7 +270,8 @@ export function createLabelMemory() {
       if (filmed) {
         for (const f of found) f.life = lifeOf(item, f.place);
         const longest = Math.max(...found.map((f) => f.life));
-        if (!item.must && longest < MIN_STAY_S) return null;
+        const seen = coming(), left = seen.length ? seen[seen.length - 1].inS : 0;   // s to the film's end
+        if (!item.must && (longest < MIN_STAY_S || (!first && left < MIN_STAY_S))) return null;
         const ok = found.filter((f) => f.life >= LIFE_SHARE * longest);
         found.length = 0; found.push(...ok);
       }
@@ -267,7 +281,7 @@ export function createLabelMemory() {
     function forced(item) {
       const p = placesFor(item)[0], geo = lay(item, p, nowView, true), b = geo.boxes[0].box;
       const sx = Math.min(0, W - b.x1) + Math.max(0, -b.x0), sy = Math.min(0, H - b.y1) + Math.max(0, -b.y0), dx = p.dx + sx, dy = p.dy + sy, m = geo.m;
-      return { ...p, right: false, dx, dy, lx: Math.min(Math.max(0, dx), dx + m.bw), ly: Math.min(Math.max(0, dy), dy + m.bh), id: 'forced' };
+      return { ...p, right: false, dx, dy, lx: Math.min(Math.max(0, dx), dx + m.room), ly: Math.min(Math.max(0, dy), dy + m.bh), id: 'forced' };
     }
 
     // The traced line gone from under a time label's point?
@@ -291,15 +305,18 @@ export function createLabelMemory() {
     for (const e of list) { const item = items.get(e.item.key); if (item) e.item = item; else e.out = true; e.seeking = false; }
     const blocks = fixedIn(kit.fixed), soonFixed = opts.soon ? fixedIn([...kit.clockBoxes, kit.captionBox(opts.soon.caption)]) : null;
     const showing = (key) => list.find((e) => !e.out && e.item.key === key), seekers = [];
+    // A callout whose anchor is about to leave the frame needs no other side.
+    const sideToCome = (item) => { const a = opts.soon.project(anchorOf(item.it, opts.soon)); return a && a[0] >= 0 && a[1] >= 0 && a[0] <= W && a[1] <= H; };
     for (const item of items.values()) {
       const e = showing(item.key); if (!e) continue;
       const geo = lay(item, e.place, nowView, true);
       const ok = good(item, geo, true, blocks) && !(item.kind === 'time' && offLine(e, item));
+      const lasts = ok && (!opts.soon || good(item, lay(item, e.place, opts.soon, true), true, soonFixed));
       if (item.must) {
-        if (ok) blocks.push(...geo.boxes);
+        if (lasts || (ok && !sideToCome(item))) blocks.push(...geo.boxes);
         else if (!geo || geo.a[0] < 0 || geo.a[1] < 0 || geo.a[0] > W || geo.a[1] > H) e.out = true;   // its anchor has left the frame
         else { e.seeking = true; seekers.push(e); }
-      } else if (ok && (!opts.soon || good(item, lay(item, e.place, opts.soon, true), true, soonFixed))) blocks.push(...geo.boxes);
+      } else if (lasts) blocks.push(...geo.boxes);
       else e.out = true;
     }
     // What is fading out still fills its room, but not for its own callout's new side.
@@ -344,6 +361,7 @@ export function createLabelMemory() {
     for (const e of list.slice().sort((a, b) => (order.get(a.item.key) ?? -1) - (order.get(b.item.key) ?? -1))) {
       const geo = e.alpha > 0 ? lay(e.item, e.place, nowView, 'any') : null;
       if (!geo) continue;
+      if (!e.at || Math.hypot(geo.x - e.at[0], geo.y - e.at[1]) > 0.01) { changed = t; e.at = [geo.x, geo.y]; }
       kit.g.save(); kit.g.globalAlpha = e.alpha;
       if (e.item.kind === 'along') kit.drawAlong(geo.glyphs, geo.h, e.item.it);
       else if (e.item.kind === 'time') kit.drawTime(e.item.it, geo.a, geo.m);
@@ -351,7 +369,7 @@ export function createLabelMemory() {
       kit.g.restore();
       drawn.boxes.push(...geo.boxes.map((b) => b.box));
       const r1 = (v) => +v.toFixed(2);
-      drawn.items.push({ key: e.item.key, kind: e.item.kind, x: r1(geo.x), y: r1(geo.y), gx: r1(geo.a[0]), gy: r1(geo.a[1]), alpha: +e.alpha.toFixed(3), out: e.out || undefined, place: e.place.id });
+      drawn.items.push({ key: e.item.key, kind: e.item.kind, x: r1(geo.x), y: r1(geo.y), gx: r1((geo.held ?? geo.a)[0]), gy: r1((geo.held ?? geo.a)[1]), ...(geo.near === null || geo.near === undefined ? {} : { markerX: r1(geo.a[0]), markerY: r1(geo.a[1]), markerClear: r1(geo.near) }), alpha: +e.alpha.toFixed(3), out: e.out || undefined, place: e.place.id });
     }
     drawn.restless = t - changed < SETTLE_S;
     return drawn;

@@ -60,11 +60,15 @@
 //   "anchors": { "Doyles River": [0.45, 0.6] },   // points for labels added later: each one's place on the output, in pixels, logged every frame
 //                                            // (the ground there, drawn, plus "anchorHeightM"; null while behind the camera)
 // Every frame written is logged in shot.json's "log": the water time (s), the date, the ground years,
-// the long-term years, the beaver years and the season's day, and the anchors' places.
+// the long-term years, the beaver years and the season's day, the anchors' places on the output and the leaf's on the map.
 //   "camera": [                              // keys; each field eased between keys ("ease": "inOut" (default) | "linear")
 //     { "frame": 0, "target": [0.5, 0.5], "targetHeightM": 0, "azimuth": 0, "elevation": 35, "distanceKm": 9, "fov": 40 },
 //     { "frame": 119, "azimuth": 360 }       // a key gives only what changes; azimuth 0 looks north, 90 east
 //   ],                                       // the map view uses "target" and "widthKm" (the width shown)
+//   "cameraSmoothS": 0.8,                   // the camera's keys rounded: every field averaged over this many s each side (a raised
+//                                            // cosine), the ground under the target too, so its speed never jumps at a key. It passes near
+//                                            // the keys, not through them. A start or stop is gentle where the first or last key is at least
+//                                            // this far from the clip's end. Default 0: the keys as given, each key's ease
 //   "panel": true,                           // the section panel drawn in, bottom left
 //   "furniture": true,                       // on the map: the scale bar, north arrow and legend drawn in
 //   "look": "venice" | "cyanotype" | "prussian",   // a map look (decision 125; as ?look=); without one, the editor's own colours (?look=colour)
@@ -226,7 +230,7 @@ async function renderShot({ spec, only, proof }) {
   const { clockDate, seasonDate, yearsText } = await import('/interface/clock.js');
   const { tripTime, LEAF_KNOWN_AFTER_S } = await import('/model/leaf.js');
   const { Vector3 } = await import('three');
-  const { createLabelMemory, LABEL_FADE_S } = await import('/view/labelMemory.js');
+  const { createLabelMemory, LABEL_FADE_S, LEAF_WORDS_S } = await import('/view/labelMemory.js');
   const SCENES = { doyles: 'scenes/rivanna-doyles/scene.json', moormans: 'scenes/rivanna-moormans/scene.json', overview: 'scenes/rivanna-overview/scene.json' };
   const PLANT_KINDS = ['cove', 'oak', 'meadow', 'riparian', 'wetland'];
   const fail = (m) => { throw new Error(m); };
@@ -390,8 +394,22 @@ async function renderShot({ spec, only, proof }) {
   if (typeof spec.season === 'number') w.setSeasonDay(spec.season);
   const [W, H] = (spec.size ?? [1920, 1080]).map((v) => Math.round(v / proof)), aspect = W / H;
   let mapWidthM = null;   // metres across the output on the map (its frustum is refitted after each render)
+  const smoothFrames = (spec.cameraSmoothS ?? 0) * (spec.fps ?? 30), SMOOTH_SAMPLES = 4;   // samples a frame of the average; chosen
+  if (!(smoothFrames >= 0)) fail(`cameraSmoothS must be seconds, 0 or more, not ${JSON.stringify(spec.cameraSmoothS)}`);
+  // A keyed value (a number or a list) averaged over smoothFrames each side of a frame.
+  function rounded(frame, value) {
+    if (!smoothFrames) return value(frame);
+    const n = Math.ceil(smoothFrames * SMOOTH_SAMPLES); let sum = null, all = 0;
+    for (let q = 1 - n; q < n; q++) {
+      const v = value(frame + q / n * smoothFrames), weight = 1 + Math.cos(Math.PI * q / n);
+      if (v === undefined) return undefined;
+      const a = Array.isArray(v) ? v : [v];
+      sum = a.map((x, j) => (sum?.[j] ?? 0) + weight * x); all += weight;
+      if (q === n - 1) return Array.isArray(v) ? sum.map((x) => x / all) : sum[0] / all;
+    }
+  }
   function placeCamera(frame) {
-    const get = (f, d) => keyed(camKeys, frame, f) ?? d;
+    const get = (f, d) => rounded(frame, (q) => keyed(camKeys, q, f)) ?? d;
     const [tx, tz] = at(get('target', [0.5, 0.5]));
     if (view.mode === 'plan') {
       const cam = view.planCamera, km = get('widthKm', null);
@@ -400,7 +418,7 @@ async function renderShot({ spec, only, proof }) {
       mapWidthM = view.setMapWidth(km === null ? null : km * 1000, aspect);   // widthKm: the frame's width, in every look
       return;
     }
-    const e = view.exaggeration.value, ty = (groundAt(tx, tz) + get('targetHeightM', 0)) * e;
+    const e = view.exaggeration.value, under = rounded(frame, (q) => groundAt(...at(keyed(camKeys, q, 'target') ?? [0.5, 0.5]))), ty = (under + get('targetHeightM', 0)) * e;
     const az = get('azimuth', 0) * Math.PI / 180, el = get('elevation', 35) * Math.PI / 180, d = get('distanceKm', L() / 1000) * 1000;
     const cam = view.orbitCamera;
     cam.fov = get('fov', 40);
@@ -445,14 +463,15 @@ async function renderShot({ spec, only, proof }) {
       dpr: Math.max(1, H * proof / 1080) / proof };   // the type of the full size, scaled down with a proof
   }
   // The labels: their memory, and the coming views they choose their places by.
-  const AHEAD_EVERY = 10;   // frames between the coming views; chosen
+  const AHEAD_EVERY = 5;   // frames between the coming views; chosen
   const labels = createLabelMemory(), fps = spec.fps ?? 30, lastFrame = (spec.frames ?? 1) - 1;
   const leafProgress = (frame) => Math.min(1, Math.max(0, (frame - leafAnim.from + 1) / leafAnim.frames));
+  const leafText = (frame) => (leafAnim ? view.leafEased((frame - leafAnim.from + 1) / leafAnim.frames, LEAF_WORDS_S * fps / leafAnim.frames) : null);
   // What a coming frame will show: its camera, its caption and where its leaf will be.
   function viewAt(frame, from) {
     placeCamera(frame);
     if (leafAnim) view.setLeafProgress(leafProgress(frame));
-    return { project: w.lookProjector(W, H), inS: (frame - from) / fps, caption: captionAt(frame), leafAt: view.leafHead()?.at };
+    return { project: w.lookProjector(W, H), inS: (frame - from) / fps, caption: captionAt(frame), leafAt: view.leafHead()?.at, leafText: leafText(frame) };
   }
   function backTo(frame) { placeCamera(frame); if (leafAnim) view.setLeafProgress(leafProgress(frame)); }
   // The annotations of a frame, drawn on g. The camera and the leaf are at that frame before and after.
@@ -465,7 +484,7 @@ async function renderShot({ spec, only, proof }) {
       backTo(frame);
       return views;
     };
-    return w.drawLookAnnotations(g, W, H, { ...lookOpts(frame), memory: labels, time: frame / fps, soon, ahead });
+    return w.drawLookAnnotations(g, W, H, { ...lookOpts(frame), memory: labels, time: frame / fps, soon, ahead, leafText: leafText(frame) });
   }
   async function freshFlow(frame) {
     const a = spec.annotations;
@@ -494,6 +513,8 @@ async function renderShot({ spec, only, proof }) {
     if (!r) fail(`the ${times ? 'time to the edge' : 'stream network'} could not be worked out at frame ${frame}`);
     readingAt = frame; readingFor = kind;
   }
+  // The leaf's place on the map, as the spec's positions; undefined with none.
+  function leafPlace() { const h = leafAnim ? view.leafHead() : null; return h ? [+(h.at[0] / L()).toFixed(4), +(h.at[2] / L()).toFixed(4)] : undefined; }
   // Where each anchor falls on the output (pixels from the top left), or null behind the camera.
   function anchorsAt() {
     const out = {};
@@ -584,7 +605,7 @@ async function renderShot({ spec, only, proof }) {
       await freshReading(f);
       if (view.cfWindow && view.overlayName === 'cutfill') await w.updateCutFillScale();   // the window's 98th percentile, a frame
       written.push(await writeFrame(f));
-      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: dateNow().text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
+      log.push({ frame: f, waterTime: +w.water.time.toFixed(2), date: dateNow().text, groundYears: +(w.erosion.years ?? 0).toFixed(3), longTermYears: +(w.longTerm.years ?? 0).toFixed(1), beaverYears: +(w.beaver.years + (w.beaver.yearAcc ?? 0)).toFixed(3), seasonDay: +(+state.seasonDay).toFixed(2), anchors: anchorsAt(), leaf: leafPlace(), ...frameCost, flow: state.flowCallout?.text ?? undefined });
     } else if (!inWarm && spec.look && spec.annotations) { await freshReading(f); await followLabels(f); }
   }
   const lodges = w.beaver.lodges().map((l) => [+(l.x / L()).toFixed(3), +(l.z / L()).toFixed(3)]);   // as fractions of the map, as the spec's positions

@@ -22,7 +22,7 @@ import { HEIGHTS_ENCODING, BYTES_ENCODING, planesToHeights, inflateRaw } from '.
 import * as C from './model/constants.js';
 import { TerrainView, DEFAULT_VERTICAL_EXAGGERATION, MAP_LOOKS, LOOK_TIME_MARKS_S } from './view/terrainView.js';
 import { inkLines, streamPaths, drawAnnotations, contourPolylines, ANNOTATION_STYLES } from './view/annotations.js';
-import { createLabelMemory } from './view/labelMemory.js';
+import { createLabelMemory, LEAF_WORDS_S } from './view/labelMemory.js';
 import { SectionView } from './view/sectionView.js';
 import { drawMapFurniture } from './view/mapFurniture.js';
 import { Sidebar, Pointer } from './interface/sidebar.js';
@@ -109,6 +109,7 @@ const RUNNING_LABEL = 'running';
 const RESTING_LABEL = 'resting';
 const RESTING_LINE = 'resting, nothing is changing, click or press space to run';
 const RESTING_DRY_LINE = 'resting, the land is dry, turn on rain to see water flow';
+const LEAF_LONGEST_S = 10 * 3600 + 58 * 60;   // s, a long trip's time, for the room the leaf's words are given in the looks; chosen
 const LEAF_SCREEN_MS = 8000;             // ms a leaf takes to follow its path on screen, whatever the trip's length; chosen
 const LEAF_NOTICE_MS = 12000;            // ms the leaf's trip stays said; chosen
 const LEAF_SAME_SPOT_CELLS = 3;          // cells; a drop this near the last is the same spot, and the last trip is kept to compare; chosen
@@ -520,8 +521,9 @@ async function start() {
   // caption: { text, alpha } drawn top left; typeScale, captionScale: a film's larger type (render_movie's shots).
   // memory (view/labelMemory.js) and time (s): the labels keep their places as the camera moves;
   // ahead() and soon: a film's coming views. dpr: the pixel ratio the type is sized for (a film's
-  // proofs at a smaller size), else the drawing's own.
-  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null, typeScale = 1, captionScale = null, memory = null, time = 0, ahead = null, soon = null, dpr = null } = {}) {
+  // proofs at a smaller size), else the drawing's own. leafText: where the leaf's words are held, when
+  // not at its marker (view.leafEased).
+  function drawLookAnnotations(g, w, h, { clock = true, page = false, hide = [], caption = null, typeScale = 1, captionScale = null, memory = null, time = 0, ahead = null, soon = null, dpr = null, leafText = null } = {}) {
     if (!state.mapLook) return null;
     const hidden = new Set(hide);
     const cam = view.camera, plan = view.mode === 'plan', ex = view.exaggeration.value, project = lookProjector(w, h);
@@ -531,7 +533,7 @@ async function start() {
     const head = hidden.has('leaf') ? null : view.leafHead();
     if (head && Number.isFinite(head.seconds)) {
       const km = head.metres >= 1000 ? `${(head.metres / 1000).toFixed(1)} km` : `${Math.round(head.metres)} m`;
-      callouts.push({ key: `leaf ${state.leaf?.trips}`, text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at, ahead: 'leafAt' });
+      callouts.push({ key: `leaf ${state.leaf?.trips}`, text: LOOK_LEAF(tripTime(head.seconds), km), at: head.at, longest: LOOK_LEAF(tripTime(LEAF_LONGEST_S), '88.8 km'), textAt: leafText ?? undefined, ahead: 'leafAt', textAhead: 'leafText' });
     }
     const labels = [];
     if (state.outlet && !hidden.has('outlet')) labels.push({ text: LOOK_OUTLET, note: state.outlet.meets ? LOOK_OUTLET_MEETS(riverShort(state.outlet.name), riverShort(state.outlet.meets)) : state.outlet.name ? LOOK_OUTLET_NOTE(state.outlet.name) : undefined, tier: 'minor', at: state.outlet.at });
@@ -1491,6 +1493,7 @@ async function start() {
     state.leaf = { from: [x, z], trip, path, before: same ? same.trip : null, trips: (state.leaf?.trips ?? 0) + 1 };   // trips: tells this trip's callout from the last one's
     view.setLeafPaths(path, same ? same.path : null);
     state.leafAnim = { t0: performance.now() };
+    state.leaf.t0 = state.leafAnim.t0;
     activity.wake();
     return trip;
   }
@@ -1624,7 +1627,7 @@ async function start() {
     g.clearRect(0, 0, furniture.width, furniture.height);
     if (lookOn) {
       const t = performance.now();
-      const drawn = drawLookAnnotations(g, furniture.width, furniture.height, { clock: false, page: true, memory: labelMemory, time: t / 1000 });
+      const drawn = drawLookAnnotations(g, furniture.width, furniture.height, { clock: false, page: true, memory: labelMemory, time: t / 1000, leafText: state.leaf?.t0 ? view.leafEased((t - state.leaf.t0) / LEAF_SCREEN_MS, LEAF_WORDS_S * 1000 / LEAF_SCREEN_MS) : null });
       state.annotationMs = performance.now() - t;
       if (drawn?.restless) finishLabels();
       return;

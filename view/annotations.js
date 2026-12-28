@@ -115,7 +115,8 @@ function measurePoint(g, st, it, k) {
   const s = textOf(st, it.tier, it.text), w = g.measureText(s).width, h = (st.tiers[it.tier] ?? st.tiers.minor).size * k;
   let nw = 0, nh = 0, ns = null;
   if (it.note) { setType(g, st, 'note', k); ns = it.note; nw = g.measureText(ns).width; nh = st.tiers.note.size * 1.25 * k; }
-  return { s, w, h, ns, nw, nh, bw: Math.max(w, nw), bh: h + nh };
+  const bw = Math.max(w, nw), room = it.longest ? Math.max(bw, g.measureText(textOf(st, it.tier, it.longest)).width) : bw;   // room: of the longest its words may get
+  return { s, w, h, ns, nw, nh, bw, room, bh: h + nh };
 }
 // It drawn: anchor a, at { x0, y0 (the box's corner), cx, cy (the leader's end), ox, oy (its side) }.
 function drawPoint(g, st, it, a, at, m, k) {

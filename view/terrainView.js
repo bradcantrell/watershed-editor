@@ -772,6 +772,21 @@ export class TerrainView {
     const t = (a.t ?? NaN) + ((b.t ?? NaN) - (a.t ?? NaN)) * u;
     return { at: [L.at.x, L.at.y, L.at.z], metres: want, seconds: t, done: want >= along[along.length - 1] - 1e-6 };
   }
+  // Where the leaf's words are held: its place averaged over progress f, w each side (a raised cosine:
+  // the middle counts most), so they glide while the marker follows every bend. f is the time since it
+  // was let go over the time the drawing takes, and runs on past 1, where the words come to rest at the end.
+  leafEased(f, w) {
+    if (!this._leaf) return null;
+    const { path, along } = this._leaf, total = along[along.length - 1], n = 160, sum = [0, 0, 0];
+    let k = 1, all = 0;
+    for (let q = 1; q < 2 * n; q++) {
+      const u = q / n - 1, weight = 1 + Math.cos(Math.PI * u), want = total * Math.min(1, Math.max(0, f + u * w));
+      while (k < path.length - 1 && along[k] < want) k++;
+      const a = path[k - 1], b = path[Math.min(k, path.length - 1)], seg = along[Math.min(k, path.length - 1)] - along[k - 1], t = seg > 0 ? Math.min(1, Math.max(0, (want - along[k - 1]) / seg)) : 1;
+      sum[0] += weight * (a.x + (b.x - a.x) * t); sum[1] += weight * (a.y + (b.y - a.y) * t); sum[2] += weight * (a.z + (b.z - a.z) * t); all += weight;
+    }
+    return sum.map((v) => v / all);
+  }
   // The marker LEAF_MARKER_M across, or LEAF_MARKER_MIN_PX on the screen where that is larger;
   // each frame, as the camera moves. wPx, hPx: the drawing's size (the canvas's, or a still's).
   _sizeLeafMarker(wPx = this.renderer.domElement.width || 1600, hPx = this.renderer.domElement.height || 900) {
