@@ -2979,3 +2979,77 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **`--proof=4`** draws a shot at a quarter of its size with the type to the same scale, to judge motion quickly.
 - **Checks:** 136 (new) reads the words as they are drawn over a film's flood view, a film's map and an orbit, and beside a leaf on a winding stream. It fails on the code before, with moves up to 443 px on a frame 960 px wide.
 - **Revisit:** the constants at the top of `view/labelMemory.js`; `AHEAD_EVERY` in `dev/render_movie.mjs`.
+
+### 150. White Oak Run's missing water: what was found, and the rule before any run is scored (Brad, 2026-12-28)
+
+- **Why:** the model gives about a third more winter flow than White Oak Run's gauge, and the basin loses about 110 mm a year more than Hamon's evapotranspiration, where NF Moormans and Rush River match it (decision 136, open item 48). Brad asked for this before fine soil and stones. Nothing is tuned to close the gap.
+- **State:** the rule below is written before any run. The interception is proposed here and not built.
+
+**What is known about the basin**
+
+| source | how it was read | what it says |
+|---|---|---|
+| Lynch 1987, USGS WRI 87-4131 | the sections on low flow and water budgets in full | The station "is located on an alluvial fan that transmits a large part of the water leaving the basin during base-flow periods" (p. 30). Of the park's basins it has the largest suspected flow under the ground, "less than 5 percent of the annual water loss from the basin" (p. 58). Both rest on Vreeland 1983. |
+| the same, p. 58-61 | in full | Rain less runoff in water year 1983: White Oak Run about 26 inches, NF Moormans about 23, Rush River about 20. Rain measured at several points in White Oak Run's basin: 43.4, 33.8 and 43.4 inches in water years 1980-82. |
+| USGS WRI 85-4115, p. 41 | the page | 40.7 inches of rain and 15.1 of runoff on White Oak Run, July 1981 to June 1982. |
+| Vreeland 1983, M.S. thesis, University of Virginia | not found, title only | "The role of shallow groundwater in the hydrogeochemical response of the White Oak Run catchment". The source of both statements on flow under the gauge. |
+| Hornberger and others 1985; Oda and others 2018; the watershed study's data paper (hyp.14164) | not read, the publishers refuse automated reading | A search summary gives Oda's mean rain for the basin as 1,357 mm a year. Not used. |
+
+- **The area is right.** USGS gives 1.95 mi² (5.05 km²) and the scene's outline 5.09. Table 7 of WRI 87-4131 prints 1.32, which its own runoff figures contradict.
+- **The gridded rain is right over the year and may be high in winter.** Against the rain measured in the basin, water years 1980-82: 3,116 mm against 3,063 (+2 %). October to April: 1,693 against 1,553 (+9 %, about 47 mm a winter; the single years +18, -6 and +8 %). No rain measured in the basin was found for the three winters of the runs. The nearest long daily station is 22 km away, across the ridge.
+- **So with the basin's own rain it still loses more than Hamon:** 654 mm a year in 1980-82, from the runoff printed in the report. The grid's rain is not the main cause over whole years.
+- **Water passes under the gauge.** 5 % is 26 mm a year if it is of the flow, 61 mm if of the rain. The report does not say which. At low flow the share is large. **So the gauge's dry level, and the shape of its recessions, may not be the basin's own.** The soil layer and the zone were fitted on them.
+
+**What was found in the model**
+
+`tools/gauge_balance.py` is a daily copy of the plants' bucket, from rain and temperature only. Means over all years of each record, in mm:
+
+| | rain | Hamon | evapotranspiration today | with interception | with interception and FAO-56's soil law |
+|---|---|---|---|---|---|
+| White Oak Run, year / winter | 1217 / 566 | 590 / 113 | 397 / 80 | 443 / 95 | 585 / 113 |
+| NF Moormans, year / winter | 1072 / 511 | 607 / 115 | 403 / 81 | 445 / 95 | 587 / 115 |
+| Rush River, year / winter | 1012 / 434 | 616 / 111 | 406 / 78 | 447 / 91 | 592 / 111 |
+
+- **The model evaporates only about two thirds of Hamon.** Its evapotranspiration falls in proportion to the bucket's water over the bucket's whole size, 200 mm. The bucket drains to 140 mm, so a soil at field capacity gives 70 % of the demand and never more for long. In FAO-56 (chapter 8, read in full) a soil at field capacity gives all of it, until a share p of its water is used. This is a second cause in the model, and over a year it is larger than interception.
+- **The runs start with a full soil.** By the same copy, on 20 October 1991 the bucket under White Oak Run held 112 mm, not 140, and with FAO-56's law 50. In the runs of decision 136 that difference ran off as flow.
+
+**Interception, as proposed**
+
+- **Canopy:** Helvey and Patric 1965, for hardwoods of the eastern United States (abstract; the full paper was not found). A canopy holds 0.51 mm in winter and 0.91 mm in summer. Their loss in proportion to the rain, 2.4 and 5.8 %, is not added in the model: it is what evaporates while it rains, which the store gives by itself. The size check below tests that.
+- **Litter:** Helvey 1964 (USFS Research Paper SE-8, read in full). Dry weight 0.76 kg/m² in winter and 0.61 in summer. A kilogram gives up 1.75 kg of water after a soaking, so 1.3 and 1.1 mm. About 25 mm of rain fills it. It dries by 63 % in 1.3 days in winter and 3.5 in summer (fitted by eye to figures 3 and 4).
+- **By plants:** both apply to cove, oak-pine and riparian forest, by cover. Pines keep more than hardwoods in winter and are counted as hardwoods, so oak-pine is on the low side. Meadow and wetland get 0.1 mm for each unit of leaf and stem area (Noah-MP's parameter table, grassland): 0.08 mm in winter, 0.25 in summer, and no litter. Bare and paved ground get none.
+- **Season:** winter values from November to April, summer values otherwise. The page has no seasons and takes summer's.
+- **One supply of energy.** The wet share of the canopy evaporates at the full demand and the dry share transpires, as in Noah-MP: wet share = (water held / most it can hold)^(2/3), transpiration times (1 - wet share) (technical note, sections 3.6 and 3.7, read). What the canopy leaves goes to the litter, up to its drying rate, and what the litter leaves goes to the soil. **Canopy, litter and soil together never take more than the crop coefficient times Hamon.** Noah-MP solves an energy balance. Using Hamon as the limit is our step, and it is what stops an overshoot at NF Moormans and Rush River.
+- **Weak point:** a wet canopy can evaporate faster than the sun alone would drive it, with heat from the air. In winter this limit may hold interception down.
+
+**The rule**
+
+1. **Runs.** Zone off. Four arms on the same code: *start*, today's model with the soil's starting water from the daily copy; *interception*; *interception and FAO-56's soil law* (p = 0.7 for forest, table 22's conifers, since it lists no broadleaved forest; 0.6 for meadow, its grazed pasture), only if that change is approved; and *old*, decision 136's runs, on record and not made again. Each arm starts from its own soil water.
+2. **Winters:** decision 136's nine. White Oak Run 1992, 1991, 1986; NF Moormans 1960, 1963, 1957; Rush River 1954, 1974, 1960. **Whole years:** November to October, one a basin, the nearest the median rain that has an hourly station, chosen from rain alone: White Oak Run 1983, NF Moormans 1962, Rush River 1967 (the year they end). Gooney Run's flows stay unread.
+3. **Size check, before any flow is compared.** Winter canopy 24-41 mm and litter 9-28 mm (decision 136's ranges). Whole-year litter 2-5 % of the rain. Evapotranspiration over a year no more than the crop coefficient times Hamon. If one fails, the runs stop and it is reported.
+4. **NF Moormans and Rush River decide. White Oak Run does not,** because of the water under its gauge. An arm is better if on both of them:
+   - the mean winter flow over three winters is nearer the gauge's than in the *start* arm, and not more than 40 mm below it (a single winter scatters by 60-75 mm about its gauge's mean, so three by about 40);
+   - the whole year's evapotranspiration is nearer the basin's long-term rain less flow, 589 and 624 mm;
+   - neither k nor b is further from the gauge's than in the *start* arm by more than that basin's tolerance.
+
+   Better on one and worse on the other: not settled, and it goes to Brad.
+5. **What may be claimed at White Oak Run.** The gap is about 115 mm a winter. Interception alone may explain up to 20 mm of it. With the soil law, up to 40: Hamon leaves no room for more. The start's share is reported by itself and is not credited to interception. If an arm closes more than that, it is traced as a fault before it is reported as a success. Of the year's 110 mm over Hamon, interception may explain nothing, since it is inside Hamon.
+6. **The rest is not modelled.** If White Oak Run stays too wet by what rule 5 leaves, the model is left alone there, and the README says so.
+7. **Nothing is fitted.** No published value above is changed after a run. A failure is reported as it is.
+8. **Known when this was written:** all flows of the three gauges, decision 136's runs on White Oak Run, and the table above. Real-rain runs on NF Moormans and Rush River have not been made. The soil law was looked at because the daily copy fell short of Hamon, and rain less flow at two basins was already known to match Hamon. So its success over whole years is expected, and is weak evidence.
+
+### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
+
+- **Decision:** the zone stays off and no new store is built. After decision 150's runs the model without the zone is compared again with White Oak Run, NF Moormans and Rush River, with real rain and decision 136's scoring. If the dry level is clearly too low on at least two of the three, a power-law store is worth trying and goes to Brad. If not, the idea is dropped.
+- **Which run:** the arm decision 150 accepts, three winters pooled. If it accepts none, the *start* arm.
+- **"Clearly too low"** is below the gauge by more than decision 136's tolerance for that basin:
+
+  | | gauge, mm/day | tolerance | too low if under | as a share of the gauge |
+  |---|---|---|---|---|
+  | White Oak Run | 0.630 | 0.244 | 0.385 | 61 % |
+  | NF Moormans | 0.844 | 0.444 | 0.400 | 47 % |
+  | Rush River | 0.906 | 0.519 | 0.387 | 43 % |
+
+- **This test can hardly say yes.** The model would have to run at under half the gauge on NF Moormans and Rush River. With design storms and no zone it gave 0.62 and 0.75 there (decision 133), well above the lines, and 0.654 on White Oak Run with real rain. White Oak Run's gauge also misses the water under it, most of all at low flow, so there the model could be too low and not show it. **A "no" means the gauges cannot tell, not that the store is absent.**
+- **A second look, reported and not deciding:** the mean over the three basins of model over gauge. Its tolerance is the root of the sum of the squared shares over 3, about 0.29, so a mean under 0.71 is too low. It uses all three together and can tell more than any one.
+- **Revisit:** `GROUNDWATER_ON`; `tools/gauge_fit.py`; open items 13, 48.
