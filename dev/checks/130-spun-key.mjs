@@ -7,10 +7,12 @@
 // 2. what the key leaves out by name still exists and is used nowhere in the water, the channels or the
 //    ground's water;
 // 3. another value of any constant in the key gives another key, and one of a constant left out the same;
-// 4. every state shipped has this key.
+// 4. every state shipped has this key;
+// 5. interception and the soil's law (decision 150) are left out while both are off, and with either on every
+//    constant of theirs is in and changes the key.
 import fs from 'node:fs';
 import * as C from '../../model/constants.js';
-import { spunKeyNames, spunKeyOf, SPUN_KEY_ALSO, SPUN_KEY_LEFT_OUT } from '../../model/spunKey.js';
+import { spunKeyNames, spunKeyOf, SPUN_KEY_ALSO, SPUN_KEY_LEFT_OUT, SPUN_KEY_WATER_USE } from '../../model/spunKey.js';
 export const name = "the spun-up states' key covers every constant the spin uses";
 
 const ROOT = new URL('../../', import.meta.url);
@@ -34,7 +36,9 @@ export async function run() {
     for (const k of names) { if (!(k in C)) throw new Error(`model/${f}.js names C.${k}, which model/constants.js does not have`); used.set(k, [...(used.get(k) ?? []), f]); }
     if (names.length < 5 || (used.size === before)) throw new Error(`model/${f}.js: only ${names.length} constants found; the check no longer reads it`);
   }
-  const missing = [...used.keys()].filter((k) => !inKey.has(k) && !excused.has(k));
+  const idle = !C.ECO_INTERCEPTION && C.ECO_SOIL_LAW === 'bucket' ? SPUN_KEY_WATER_USE : [];
+  for (const k of SPUN_KEY_WATER_USE) if (!used.has(k)) throw new Error(`${k} is on the list of interception and the soil's law and no longer in the code`);
+  const missing = [...used.keys()].filter((k) => !inKey.has(k) && !excused.has(k) && !idle.includes(k));
   if (missing.length) throw new Error(`used by the spin's code and neither in the key nor excused here: ${missing.map((k) => `${k} (${[...new Set(used.get(k))].join(', ')})`).join('; ')}`);
   const both = [...excused].filter((k) => inKey.has(k)), gone = [...excused, ...SPUN_KEY_ALSO, ...SPUN_KEY_LEFT_OUT].filter((k) => !used.has(k));
   if (both.length || gone.length) throw new Error(`in the key and excused: ${both.join(', ') || 'none'}; named by the lists and no longer in the code: ${gone.join(', ') || 'none'}`);
@@ -42,6 +46,11 @@ export async function run() {
   const key = spunKeyOf(C), other = (v) => (Array.isArray(v) ? [...v, 1] : typeof v === 'number' ? v * 1.5 + 1 : typeof v === 'boolean' ? !v : `${JSON.stringify(v)} other`);
   for (const k of inKey) if (spunKeyOf({ ...C, [k]: other(C[k]) }) === key) throw new Error(`another value of ${k} gives the same key`);
   for (const k of SPUN_KEY_LEFT_OUT) if (spunKeyOf({ ...C, [k]: other(C[k]) }) !== key) throw new Error(`${k} is left out, but another value of it gives another key`);
+  for (const on of [{ ...C, ECO_INTERCEPTION: true }, { ...C, ECO_SOIL_LAW: 'fao' }]) {
+    const k0 = spunKeyOf(on);
+    if (!C.ECO_INTERCEPTION && C.ECO_SOIL_LAW === 'bucket' && k0 === key) throw new Error('interception or the soil law switched on gives the same key: old states would pass for new ones');
+    for (const k of SPUN_KEY_WATER_USE.filter((n) => n !== 'ECO_INTERCEPTION' && n !== 'ECO_SOIL_LAW')) if (spunKeyOf({ ...on, [k]: typeof on[k] === 'object' && !Array.isArray(on[k]) ? { ...on[k], more: 1 } : other(on[k]) }) === k0) throw new Error(`with the switches on, another value of ${k} gives the same key`);
+  }
   let states = 0; const stale = [];
   for (const d of fs.readdirSync(new URL('scenes/', ROOT))) {
     const f = new URL(`scenes/${d}/scene.json`, ROOT); if (!fs.existsSync(f)) continue;

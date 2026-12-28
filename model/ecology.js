@@ -43,7 +43,7 @@ export class Ecology {
     // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
     this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
     this.hasUndo = false;
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), td: uniform(C.SUB_TD_S_PER_M), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), td: uniform(C.SUB_TD_S_PER_M), leafOn: uniform(1), rainM: uniform(0), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     // What plants do to the water follows the deficit under the ground: refreshed after each of its
     // steps (every SUB_STEP_S of water) and after growth, not after every batch (it costs 0.28 ms a
@@ -51,8 +51,24 @@ export class Ecology {
     subsurface.afterStep = () => this.renderer.compute(this.k.effects);
     this.years = 0;
     this._build();
+    this.setWaterUse();
     this.reset();
   }
+
+  // Whether the leaves and the litter hold rain, and the soil's law (decision 150). The kernels are
+  // built for the choice, so what is off costs nothing and leaves today's arithmetic as it is.
+  // leafOn 1 takes the summer values (the page's, whose water knows no season), 0 the winter ones.
+  setWaterUse({ interception = C.ECO_INTERCEPTION, soilLaw = C.ECO_SOIL_LAW, leafOn = 1 } = {}) {
+    if (soilLaw !== 'bucket' && soilLaw !== 'fao') throw new Error(`Ecology: unknown soil law "${soilLaw}"`);
+    if (leafOn !== 0 && leafOn !== 1) throw new Error(`Ecology: leafOn is 0 or 1, not ${leafOn}`);
+    this.u.leafOn.value = leafOn;
+    if (this.waterUse && this.waterUse.interception === !!interception && this.waterUse.soilLaw === soilLaw) return;
+    this.waterUse = { interception: !!interception, soilLaw };
+    this.k.bucket = this._makeBucket(this.waterUse);
+    if (interception && !this.caught) { const n = this.terrain.cellCount; this.caught = instancedArray(n, 'vec4'); this.dried = instancedArray(n, 'vec2'); this._makeCatch(); }
+    if (interception) this.renderer.compute(this.k.clearCaught);
+  }
+  setLeafOn(on) { this.u.leafOn.value = on ? 1 : 0; }
 
   _build() {
     const t = this.terrain, w = this.water, N = t.size, dx = t.cellSize, total = t.cellCount;
@@ -82,14 +98,29 @@ export class Ecology {
     this.k = {};
 
     // 1. Soil-moisture bucket over `seconds` of water time.
-    this.k.bucket = [0, 1].map((s) => perCell((i) => {
+    this._makeBucket = ({ interception, soilLaw }) => [0, 1].map((s) => perCell((i) => {
       // Infiltration since the water ledger's last reset: its compensated total and the current batch (decision 75).
       const b = B.element(i).toVar(), inf = WH.element(i).y.add(WO.element(i).y.add(WL.element(i).y));
       // The water ledger counts from its last reset; if it was reset since, all of it is new.
-      const inflow = select(inf.lessThan(b.y), inf, inf.sub(b.y));
+      // With interception k.catch has seen to that already, and has counted what it caught as read; where it caught
+      // all there was, a rounding must not pass for a reset.
+      const inflow = interception ? max(inf.sub(b.y), 0).toVar() : select(inf.lessThan(b.y), inf, inf.sub(b.y));
       const cap = float(C.ECO_BUCKET_M);
       const w1 = b.x.add(inflow).toVar();
-      const et = min(w1, u.pet.mul(u.seconds).mul(kc(this.cover[s].element(i), this.coverW[s].element(i))).mul(clamp(w1.div(cap), 0, 1)));
+      // What the soil can give: in proportion to the bucket's water ('bucket'), or as FAO-56 ('fao': all of
+      // the demand until ECO_FREE_SHARE of the water at field capacity is used, then in proportion; bare
+      // ground keeps the first law). What the wet leaves and the litter took is off the demand (k.dry).
+      const ca = this.cover[s].element(i), cw = this.coverW[s].element(i);
+      const demand = u.pet.mul(u.seconds).mul(kc(ca, cw));
+      let give = demand.mul(clamp(w1.div(cap), 0, 1));
+      if (soilLaw === 'fao') {
+        const ks = C.ECO_FREE_SHARE.map((p) => clamp(w1.div(C.ECO_BUCKET_M * C.ECO_FIELD_CAPACITY * (1 - p)), 0, 1));
+        const bare = max(float(1).sub(ca.x.add(ca.y).add(ca.z).add(ca.w).add(cw)), 0);
+        give = u.pet.mul(u.seconds).mul(ca.x.mul(ks[0]).add(ca.y.mul(ks[1])).mul(C.ECO_KC_FOREST).add(ca.z.mul(ks[2]).mul(C.ECO_KC_MEADOW))
+          .add(ca.w.mul(ks[3]).mul(C.ECO_KC_RIPARIAN)).add(cw.mul(ks[4]).mul(C.ECO_KC_WETLAND)).add(bare.mul(C.ECO_KC_BARE).mul(clamp(w1.div(cap), 0, 1))));
+      }
+      if (interception) give = give.mul(max(float(1).sub(LG.element(i).w.div(max(demand, 1e-12))), 0));
+      const et = min(w1, give);
       const w2 = w1.sub(et).toVar();
       const fc = float(C.ECO_BUCKET_M * C.ECO_FIELD_CAPACITY);
       // Drainage below the roots, TOPMODEL's unsaturated zone (Beven and Kirkby 1979; Beven 2012,
@@ -104,6 +135,42 @@ export class Ecology {
       // What drains below the roots recharges the water under the ground (decision 81).
       this.subsurface.pend.element(i).x.addAssign(drain);
     }));
+    // 1b. Rain held by the leaves and the litter (decision 150), built only when switched on. `caught`,
+    // m of water: x on the leaves, y in the litter, w all caught so
+    // far; `dried`: x and y what dried off the leaves and the litter so far. Two kernels before the
+    // bucket's (8 storage buffers a kernel): `catch` takes the rain that fell and soaked in since, up to the
+    // room left (the rain itself, not the water's ledger, which counts what seeps out of the ground as rain), and counts it as read in the bucket's own ledger (b.y), so the bucket never gets it; `dry`
+    // lets it evaporate from the plants' demand, leaves first, and hands what it used on in LG.w.
+    this._makeCatch = () => {
+      const S2 = this.caught, G2 = this.dried;
+      const leaf = [0, 1, 2, 3, 4].map((q) => mix(float(C.ECO_CANOPY_MM.winter[q] * 1e-3), float(C.ECO_CANOPY_MM.summer[q] * 1e-3), u.leafOn));
+      const leafRoom = (ca, cw) => ca.x.mul(leaf[0]).add(ca.y.mul(leaf[1])).add(ca.z.mul(leaf[2])).add(ca.w.mul(leaf[3])).add(cw.mul(leaf[4]));
+      const litterRoom = (ca) => ca.x.add(ca.y).add(ca.w).mul(mix(float(C.ECO_LITTER_MM.winter * 1e-3), float(C.ECO_LITTER_MM.summer * 1e-3), u.leafOn));
+      this.k.catch = [0, 1].map((s) => perCell((i) => {
+        const h = S2.element(i).toVar(), b = B.element(i).toVar(), hi = WH.element(i), lo = WO.element(i), now = WL.element(i);
+        const inf = hi.y.add(lo.y.add(now.y)).toVar(), fell = u.rainM.mul(w.sources.element(i).x);
+        const soaked = select(inf.lessThan(b.y), inf, inf.sub(b.y));
+        const back = select(inf.lessThan(b.y), float(0), b.y);   // the bucket's own count starts again with the water's ledger
+        const free = max(min(fell, soaked), 0).toVar(), ca = this.cover[s].element(i);
+        const onLeaf = min(free, max(leafRoom(ca, this.coverW[s].element(i)).sub(h.x), 0)).toVar();
+        const through = free.sub(onLeaf);
+        const inLitter = min(through, max(litterRoom(ca).sub(h.y), 0).mul(float(1).sub(exp(through.div(C.ECO_LITTER_FILL_MM * 1e-3).negate())))).toVar();
+        S2.element(i).assign(vec4(h.x.add(onLeaf), h.y.add(inLitter), 0, h.w.add(onLeaf).add(inLitter)));
+        B.element(i).y.assign(back.add(onLeaf).add(inLitter));
+      }));
+      this.k.dry = [0, 1].map((s) => perCell((i) => {
+        const h = S2.element(i).toVar(), ca = this.cover[s].element(i), cw = this.coverW[s].element(i);
+        const demand = u.pet.mul(u.seconds).mul(kc(ca, cw)).toVar();
+        const wet = pow(clamp(h.x.div(max(leafRoom(ca, cw), 1e-9)), 0, 1), C.ECO_WET_SHARE_POWER);
+        const offLeaf = min(h.x, demand.mul(wet)).toVar();
+        const perS = mix(float(1 / (86400 * C.ECO_LITTER_DRY_DAYS.winter)), float(1 / (86400 * C.ECO_LITTER_DRY_DAYS.summer)), u.leafOn);
+        const offLitter = min(h.y.mul(float(1).sub(exp(u.seconds.mul(perS).negate()))), demand.sub(offLeaf)).toVar();
+        S2.element(i).assign(vec4(h.x.sub(offLeaf), h.y.sub(offLitter), h.z, h.w));
+        G2.element(i).addAssign(vec2(offLeaf, offLitter));
+        LG.element(i).w.assign(offLeaf.add(offLitter));
+      }));
+      this.k.clearCaught = perCell((i) => { S2.element(i).assign(vec4(0)); G2.element(i).assign(vec2(0)); LG.element(i).w.assign(0); });
+    };
 
     // 2. Topographic wetness index from the long-term mode's routing (its discharge and slope).
     this.k.twi = perCell((i) => {
@@ -394,7 +461,7 @@ export class Ecology {
     this.years = 0;
   }
 
-  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); this.years = 0; this.hasUndo = false; }
+  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); if (this.waterUse.interception) this.renderer.compute(this.k.clearCaught); this.years = 0; this.hasUndo = false; }
 
   // Land use from NLCD class codes (ECO_MANAGED_MEADOW): managed where listed, natural elsewhere.
   setLanduseFromLandcover(codes) {
@@ -467,7 +534,9 @@ export class Ecology {
   // After a batch of water steps: the bucket over the water seconds, then `years` of plant change.
   afterWater(seconds, years) {
     this.u.seconds.value = seconds;
-    this.renderer.compute(this.k.bucket[this.side]);
+    if (this.waterUse.interception) this.u.rainM.value = this.water.u.rain.value * seconds;   // m of rain over the batch where it rains at full strength
+    if (this.waterUse.interception) this.renderer.compute([this.k.catch[this.side], this.k.dry[this.side], this.k.bucket[this.side]]);
+    else this.renderer.compute(this.k.bucket[this.side]);
     if (years > 0) this.grow(years);
   }
   // Plant change over this many years, in steps of at most maxStep years.
@@ -487,6 +556,8 @@ export class Ecology {
   readSuitability() { return Promise.all([this._read(this.suit), this._read(this.env)]); }
   readBucket() { return this._read(this.bucket); }
   readLedger() { return this._read(this.ledger); }
+  // m a cell: on the leaves, in the litter, nothing, all caught; and dried off each. Null when off.
+  async readCaught() { return this.waterUse.interception ? { held: await this._read(this.caught), dried: await this._read(this.dried) } : null; }
 
-  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData, this.undoCover, this.undoW, this.undoLand]) b.value.dispose?.(); }
+  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData, this.undoCover, this.undoW, this.undoLand, this.caught, this.dried].filter(Boolean)) b.value.dispose?.(); }
 }

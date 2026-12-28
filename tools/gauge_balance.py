@@ -32,6 +32,7 @@ LITTER_KG_M2 = {"winter": 0.76, "summer": 0.61}        # dry weight: 3.4 and 2.7
 LITTER_HELD = 1.75                                     # kg of water a kg of litter gives up after a soaking: 215 % less 40 %; Helvey 1964
 LITTER_FILL_MM = 4.5                                   # mm of rain on the litter that fills 63 % of its room; fitted by eye to fig. 4
 LITTER_DRY_DAYS = {"winter": 1.3, "summer": 3.5}       # days to dry by 63 %; fitted by eye to fig. 3
+WHOLE = {"01628060": 1983, "02031500": 1962, "01662500": 1967}   # the whole years of decision 150, November to October, by the year they end
 P_FREE = 0.7                                           # FAO-56 table 22, conifers (it lists no broadleaved forest); also its value for deep roots at low demand
 COLD = (11, 12, 1, 2, 3, 4)
 IN_BASIN_IN = {1980: (43.4, 0.62), 1981: (33.8, 13.4 / 33.8), 1982: (43.4, 0.48)}   # inches, and the share from October to April, measured at several points in the basin; Lynch 1987, USGS WRI 87-4131, p. 61
@@ -91,13 +92,16 @@ def sizes():
                 print(f"  {arm:<13}{label:<28}", " ".join(f"{v:6.0f}" for v in np.mean([got[y, part] for y in years], 0)))
 
 
+def starts(cl, pet, law, intercept, years):
+    _, soil = balance(cl, pet, law, intercept)
+    return {y: round(soil[dt.date(y - 1, 11, 1) - dt.timedelta(SPIN_DAYS + 1)], 1) for y in years}   # a day before the record is a KeyError
+
+
 def start():
     for site, (name, _, _, winters) in SITES.items():
         cl, pet = climate(site)
         for arm, law, intercept in ARMS:
-            _, soil = balance(cl, pet, law, intercept)
-            at = {y: dt.date(y - 1, 11, 1) - dt.timedelta(SPIN_DAYS + 1) for y in winters}
-            print(f"{name}, {arm}: bucket at the start of the run, mm of {FIELD_MM:.0f} at field capacity", {y: round(soil[d], 1) if d in soil else "before the record" for y, d in at.items()})
+            print(f"{name}, {arm}: bucket at the start of the run, mm of {FIELD_MM:.0f} at field capacity", starts(cl, pet, law, intercept, winters + (WHOLE[site],)))
 
 
 def rain():

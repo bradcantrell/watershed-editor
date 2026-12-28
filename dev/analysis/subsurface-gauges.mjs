@@ -15,7 +15,9 @@
 // Not a check. The run plan comes from GAUGE_RUN, JSON: { site, label, form, m, n, mp, tdScale,
 // petMmPerDay, spinDays, seqDays, dryDays, channel (default true), groundwater (the zone under the layer,
 // decision 123; default the page's GROUNDWATER_ON), gwM (its mgw, m) and gwCPerH (C, 1/h; decision 127's fit),
-// gwPattern (the layer's drainage pattern, G3; default the page's GROUNDWATER_PATTERN) }, e.g.
+// gwPattern (the layer's drainage pattern, G3; default the page's GROUNDWATER_PATTERN), grid (the scene drawn on
+// a coarser grid, cells), interception, soilLaw (decision 150; default the page's; the leaves' values follow the
+// month, winter from November to April), bucketMm (the soil's water at the start, mm; default field capacity) }, e.g.
 //   GAUGE_RUN='{"site":"01628060","label":"exp"}' node dev/harness.mjs "gauge run" --dir=dev/analysis --gpu=nvidia --logon-guard=external
 // Writes out/gauge-runs/<site>-<label>.json (git-ignored).
 import fs from 'node:fs';
@@ -53,10 +55,16 @@ export async function run(page) {
     const w = window.watershed, C = w.constants, dev = w.renderer.backend.device;
     const url = `/out/gauge-scenes/${P.site}/scene.json`;
     if (P.groundwater !== undefined) w.setGroundwater(P.groundwater, { m: P.gwM ?? C.GROUNDWATER_M_M, cPerH: P.gwCPerH ?? C.GROUNDWATER_C_PER_H, pattern: P.gwPattern ?? C.GROUNDWATER_PATTERN });
+    const cap0 = w.state.gridCap; if (P.grid) w.state.gridCap = P.grid;
     await w.newLandscape({ kind: 'scene', scene: url });
+    w.state.gridCap = cap0;
     const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
-    const mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
-    const g = meta.gauge.cell[1] * N + meta.gauge.cell[0];
+    let mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
+    if (P.grid && P.grid !== N) throw new Error(`asked for a grid of ${P.grid}, drawn at ${N}`);
+    const f = Math.round(Math.sqrt(mask.length)) / N;   // the basin's outline is on the scene's own grid
+    if (f > 1) { const { downsampleClasses } = await import('/model/resample.js'); mask = downsampleClasses(mask, N * f, f); }
+    if (mask.length !== N * N) throw new Error(`the basin's outline has ${mask.length} cells for a grid of ${N}`);
+    const g = Math.floor(meta.gauge.cell[1] / f) * N + Math.floor(meta.gauge.cell[0] / f);
     let basinCells = 0; for (const v of mask) basinCells += v;
     const areaM2 = basinCells * dx * dx;
     const water = w.water, eco = w.ecology, sub = w.subsurface;
@@ -65,7 +73,11 @@ export async function run(page) {
     if (P.petMmPerDay !== undefined) eco.u.pet.value = P.petMmPerDay * 1e-3 / 86400;
     sub.setTransmissivity({ form: P.form ?? 'exponential', m: P.m, n: P.n, mp: P.mp });
     eco.u.td.value = C.SUB_TD_S_PER_M * P.tdScale;
+    eco.setWaterUse({ interception: P.interception, soilLaw: P.soilLaw });
+    const use = { ...eco.waterUse };
+    if ((P.interception !== undefined && use.interception !== P.interception) || (P.soilLaw !== undefined && use.soilLaw !== P.soilLaw)) throw new Error('the page did not take the water use asked for');
     eco.reset(); await eco.refreshWetness();
+    if (P.bucketMm !== undefined) eco.setBucket(new Float32Array(N * N).fill(P.bucketMm * 1e-3));
     sub.startSteady(eco.env); water.reset();
     // W.quiet clears and freezes the channel inside the cell (for checks of the bare physics); the
     // gauge runs keep it, seeded from the steady start's base flow as a new landscape is (decision 112).
@@ -117,11 +129,28 @@ export async function run(page) {
       for (let k = 0; k < mask.length; k++) if (mask[k]) { layer += L[4 * k + 1]; if (Z) zone += Z[4 * k + 1]; }
       sources.push({ hour, layerM3: layer * A, zoneM3: zone * A });
     };
+    // The basin's water, mm over it, since the start: for the balance of the scored days.
+    const books = [];
+    const snapBooks = async (day) => {
+      const [surf, wl, b, el, d, ct] = await Promise.all([water.readDepthExact(), water.readLedger(), eco.readBucket(), eco.readLedger(), sub.readDeficit(), eco.readCaught()]);
+      const s = { day, rain: 0, evaporated: 0, onLand: 0, bucket: 0, soilEt: 0, ground: 0, leafDried: 0, litterDried: 0, held: 0 };
+      for (let k = 0; k < mask.length; k++) if (mask[k]) {
+        s.rain += wl[4 * k]; s.evaporated += wl[4 * k + 2]; s.onLand += surf[k]; s.bucket += b[2 * k]; s.soilEt += el[4 * k + 1]; s.ground -= d[k];
+        if (ct) { s.leafDried += ct.dried[2 * k]; s.litterDried += ct.dried[2 * k + 1]; s.held += ct.held[4 * k] + ct.held[4 * k + 1]; }
+      }
+      const rl = await sub.readLedger(); let back = 0; for (let k = 0; k < mask.length; k++) if (mask[k]) back += rl[4 * k + 1];
+      s.rain -= back;   // the water's ledger counts what came out of the ground as it counts rain
+      for (const k of Object.keys(s)) if (k !== 'day') s[k] *= 1000 / basinCells;
+      books.push(s);
+    };
+    let kcMean = 0;   // the basin's mean crop coefficient: its demand over the bare Hamon
+    { const { a, w: aw } = await eco.readCover(); for (let k = 0; k < mask.length; k++) if (mask[k]) { const c = [a[4 * k], a[4 * k + 1], a[4 * k + 2], a[4 * k + 3], aw[k]], bare = Math.max(1 - c.reduce((x, v) => x + v, 0), 0); kcMean += ((c[0] + c[1]) * C.ECO_KC_FOREST + c[2] * C.ECO_KC_MEADOW + c[3] * C.ECO_KC_RIPARIAN + c[4] * C.ECO_KC_WETLAND + bare * C.ECO_KC_BARE) / basinCells; } }
     const totalDays = P.spinDays + P.seqDays + P.dryDays, stepsPerHour = Math.round(3600 / water.dt / P.BATCH);
     const raining = (hour) => { const day = hour / 24; if (day >= P.spinDays + P.seqDays) return false; const inCycle = hour % (P.STORM_EVERY_DAYS * 24); return inCycle < P.STORM_MM / P.STORM_MM_PER_H; };
     const t0 = performance.now(); w.renderer.compute(clear);
     for (let hour = 0; hour < totalDays * 24; hour++) {
       if (P.real && hour < (P.startLateH ?? 0)) { hourly.push(NaN); hourlyCell.push(NaN); continue; }
+      if (P.real && hour % 24 === 0) eco.setLeafOn(P.leafOn[hour / 24]);
       if (P.real) { water.setRain({ on: P.real.mm[hour] > 0, mmPerH: P.real.mm[hour] }); eco.u.pet.value = P.real.petMmPerDay[Math.floor(hour / 24)] * 1e-3 / 86400; }
       else water.setRain({ on: raining(hour), mmPerH: P.STORM_MM_PER_H });
       for (let b = 0; b < stepsPerHour; b++) { for (let s = 0; s < P.SAMPLES; s++) { water.step(P.BATCH / P.SAMPLES); sample(); } eco.afterWater(P.BATCH * water.dt, 0); sub.afterWater(P.BATCH * water.dt); }
@@ -138,24 +167,24 @@ export async function run(page) {
         wetted.push({ hour, cells: n, cells1mm: n1 });
       }
       if (hour % 24 === 23) await dev.queue.onSubmittedWorkDone();
-      if (hour + 1 === P.spinDays * 24 || hour + 1 === (P.spinDays + P.seqDays) * 24 || hour + 1 === totalDays * 24) await snapSources(hour + 1);
+      if (hour + 1 === P.spinDays * 24 || hour + 1 === (P.spinDays + P.seqDays) * 24 || hour + 1 === totalDays * 24) { await snapSources(hour + 1); if (P.real) await snapBooks((hour + 1) / 24); }
     }
     const u = await sub.readout();
     const zoneBuilt = !!sub.below;
     let chanCells = 0; if (w.channel) { const f = await w.channel.readField(); for (let k = 0; k < mask.length; k++) if (mask[k] && f.on[k]) chanCells++; }
     for (const b of [slotOf, weightOf, probe]) b.value.dispose?.();
-    W.restore(w);
+    eco.setWaterUse(); W.restore(w);
     w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources };
-  }, { ...plan, real, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH: batch, SAMPLES });
+    return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources, books, use, cellM: dx, kcMean };
+  }, { ...plan, real, leafOn: real ? real.petMmPerDay.map((_, d) => { const m = new Date(Date.parse(`${real.firstDay}T00:00Z`) + d * 864e5).getUTCMonth() + 1; return m >= 5 && m <= 10; }) : null, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH: batch, SAMPLES });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
   const days = [];
   for (let d = 0; d * 24 < r.hourly.length; d++) { const h = r.hourly.slice(d * 24, d * 24 + 24); days.push(h.reduce((a, b) => a + b, 0) / h.length); }
   const mmDay = (q) => q * 86400 / r.areaM2 * 1000;
   if (real) {   // the days and the hours only: tools/gauge_score.py scores them as it scores the gauge
-    const result = { plan, rain: { file: plan.rain, firstDay: real.firstDay, totalMm: +real.mm.slice(24 * real.spinDays).reduce((a, v) => a + v, 0).toFixed(1) }, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1), dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(5)) };
+    const result = { plan, rain: { file: plan.rain, firstDay: real.firstDay, totalMm: +real.mm.slice(24 * real.spinDays).reduce((a, v) => a + v, 0).toFixed(1) }, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, cellM: r.cellM, waterUse: r.use, kcMean: r.kcMean, hamonMm: +real.petMmPerDay.slice(real.spinDays).reduce((a, v) => a + v, 0).toFixed(1), books: r.books, wallMinutes: +(r.wallS / 60).toFixed(1), dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(5)) };
     const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly }, null, 1));
     return { file: `${plan.site}-${plan.label}.json`, wallMinutes: result.wallMinutes };   // no score and no flow in the log

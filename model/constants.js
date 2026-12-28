@@ -251,6 +251,15 @@ export const ECO_KC_MEADOW = 0.85;
 export const ECO_KC_RIPARIAN = 1.05;
 export const ECO_KC_WETLAND = 1.1;
 export const ECO_KC_BARE = 0.35;
+// Rain held by leaves and litter, and how the soil gives up its water (decision 150). Both off until measured.
+export const ECO_INTERCEPTION = false;           // rain caught by the canopy and the litter dries off from there; off by default
+export const ECO_SOIL_LAW = 'bucket';            // how evapotranspiration falls as the soil dries: 'bucket' in proportion to the water over ECO_BUCKET_M; 'fao' as FAO-56 eq. 84, on the water held at field capacity
+export const ECO_CANOPY_MM = { winter: [0.508, 0.508, 0.08, 0.508, 0.08], summer: [0.914, 0.914, 0.25, 0.914, 0.25] };   // mm of rain a full cover holds: cove, oak-pine, meadow, riparian, wetland. Forest: the constants of Helvey and Patric 1965 (Water Resour. Res. 1(2), abstract; throughfall and stemflow of eastern hardwoods, 0.020 and 0.036 inch a storm). Meadow and wetland: 0.1 mm per unit of leaf and stem area, grassland, November-April and May-October means (Noah-MP's parameter table, CH2OP, LAI and SAI)
+export const ECO_LITTER_MM = { winter: 1.33, summer: 1.07 };   // mm the litter of a full forest cover gives up after a soaking: 0.76 and 0.61 kg/m^2 dry (3.4 and 2.7 short tons an acre) times 1.75 (215 % water less 40 %); Helvey 1964, USFS Research Paper SE-8, figs. 2 and 4
+export const ECO_LITTER_FILL_MM = 4.5;           // mm of rain reaching the litter that fill 63 % of its room; fitted by eye to Helvey 1964, fig. 4
+export const ECO_LITTER_DRY_DAYS = { winter: 1.3, summer: 3.5 };   // days for the litter to dry by 63 %; fitted by eye to Helvey 1964, fig. 3
+export const ECO_WET_SHARE_POWER = 2 / 3;        // the canopy's wet share = (water held / most it holds)^this; Noah-MP technical note, eq. 3.7.18 (0.667)
+export const ECO_FREE_SHARE = [0.7, 0.7, 0.6, 0.7, 0.6];   // share of the water at field capacity used before evapotranspiration falls (p of FAO-56, table 22): forests as its conifers, 0.70 (it lists no broadleaved forest); meadow as its grazed pasture, 0.60; wetland as meadow, chosen
 export const ECO_TWI_MIN_SLOPE = 0.001;          // m/m; tan b floor in the wetness index; chosen
 export const ECO_TWI_RANGE = [4, 11];            // wetness index mapped to 0..1 over this range; chosen (on 10 m DEMs about 4 on ridges and open slopes, 6 at the median, 10-11 at the 95th-97th percentile in valley floors; measured on Doyles River)
 export const ECO_BUCKET_WEIGHT = 0.3;            // share of wetness from the soil-moisture bucket (the rest from the wetness index); chosen

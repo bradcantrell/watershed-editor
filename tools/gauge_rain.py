@@ -20,7 +20,7 @@ dev/analysis/subsurface-gauges.mjs takes them. Reads rain and temperature only, 
 
 Usage: .venv/Scripts/python tools/gauge_rain.py fetch YYYYMM...              (the grid's months, resumable)
        .venv/Scripts/python tools/gauge_rain.py seasons SITE FIRST LAST     (seasons by the year they end in)
-       .venv/Scripts/python tools/gauge_rain.py build SITE SEASON           (writes out/gauge-rain/SITE-SEASON.json)
+       .venv/Scripts/python tools/gauge_rain.py build SITE SEASON [year]    (writes out/gauge-rain/SITE-SEASON.json; with `year` to 31 October, SITE-SEASON-year.json)
 """
 import calendar
 import csv
@@ -204,17 +204,19 @@ def rank(site, first, last):
     return cl, med, sorted(total.items(), key=lambda v: (abs(v[1] - med), v[0]))
 
 
-def build(site, year):
+def build(site, year, whole=False):
     cl = Climate(site)
     cl.season(year)
     first = dt.date(year - 1, 11, 1) - dt.timedelta(SPIN_DAYS)
-    days = span(first, dt.date(year, 4, 30))
-    cl.month(year, 5)   # the last evening's rain is in the next morning's day
+    end = dt.date(year, 10, 31) if whole else dt.date(year, 4, 30)
+    days, after = span(first, end), end + dt.timedelta(1)
+    for m in range(5, after.month + 1):   # the last evening's rain is in the next morning's day
+        cl.month(year, m)
     lat = float(cl.lat.mean())
-    sid, name, km, cover, hours, seen = hourly_station(cl, [first - dt.timedelta(1)] + days + [dt.date(year, 5, 1)])
+    sid, name, km, cover, hours, seen = hourly_station(cl, [first - dt.timedelta(1)] + days + [after])
     mm = {}
     even = [0, 0.0]
-    for d in days + [dt.date(year, 5, 1)]:
+    for d in days + [after]:
         total = cl.days[d][0]
         at = [(d - dt.timedelta(1), h) for h in range(DAY_STARTS_H, 24)] + [(d, h) for h in range(DAY_STARTS_H)]
         w = [hours.get(a, [None] * 24)[h] or 0 for a, h in at]
@@ -236,7 +238,7 @@ def build(site, year):
            "petByMonth": {f"{y}-{m:02d}": round(v, 2) for (y, m), v in pet.items()},
            "mm": [round(mm.get((d, h), 0), 4) for d in days for h in range(24)],
            "petMmPerDay": [round(pet[d.year, d.month], 4) for d in days]}
-    f = ROOT / "out" / "gauge-rain" / f"{site}-{year}.json"
+    f = ROOT / "out" / "gauge-rain" / f"{site}-{year}{'-year' if whole else ''}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(out), encoding="utf-8")
     scored = out["mm"][24 * SPIN_DAYS:]
@@ -254,7 +256,7 @@ if __name__ == "__main__":
     elif len(a) == 4 and a[0] == "seasons":
         _, med, order = rank(a[1], int(a[2]), int(a[3]))
         print(f"{a[1]}: {len(order)} seasons, median {med:.1f} mm; nearest first: " + ", ".join(f"{y} {v:.1f}" for y, v in order))
-    elif len(a) == 3 and a[0] == "build":
-        build(a[1], int(a[2]))
+    elif len(a) in (3, 4) and a[0] == "build" and a[3:] in ([], ["year"]):
+        build(a[1], int(a[2]), len(a) == 4)
     else:
         raise SystemExit(__doc__)

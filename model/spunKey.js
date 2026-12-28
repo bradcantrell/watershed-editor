@@ -13,9 +13,13 @@ export const SPUN_KEY_ALSO = ['GRAVITY_M_PER_S2', 'LT_MFD_EXPONENT', 'LT_FILL_EP
 // and the water's kernels but used by the erosion alone; ECO_LT_KSED_MULT, the soil's erodibility under each plant,
 // by the long-term mode's erosion alone. The spin runs with both off.
 export const SPUN_KEY_LEFT_OUT = ['ECO_TAUC_PA', 'ECO_LT_KSED_MULT'];
+// Left out only while they do nothing: interception and the soil's law (decision 150) with both switches off.
+// With either on they are in, so states made without them go stale, as they must.
+export const SPUN_KEY_WATER_USE = ['ECO_INTERCEPTION', 'ECO_SOIL_LAW', 'ECO_CANOPY_MM', 'ECO_LITTER_MM', 'ECO_LITTER_FILL_MM', 'ECO_LITTER_DRY_DAYS', 'ECO_WET_SHARE_POWER', 'ECO_FREE_SHARE'];
+const waterUseOff = (C) => !C.ECO_INTERCEPTION && C.ECO_SOIL_LAW === 'bucket';
 export const SPUN_FORMAT = 2;   // the file's layout, in the key too: 2 adds the channel field (open item 45); a file of another layout is stale
 
-export const spunKeyNames = (C) => Object.keys(C).filter((k) => (SPUN_KEY_PREFIXES.some((p) => k.startsWith(p)) || SPUN_KEY_ALSO.includes(k)) && !SPUN_KEY_LEFT_OUT.includes(k)).sort();
+export const spunKeyNames = (C) => Object.keys(C).filter((k) => (SPUN_KEY_PREFIXES.some((p) => k.startsWith(p)) || SPUN_KEY_ALSO.includes(k)) && !SPUN_KEY_LEFT_OUT.includes(k) && !(waterUseOff(C) && SPUN_KEY_WATER_USE.includes(k))).sort();
 export const keyOf = (names, C) => {
   const text = JSON.stringify([['SPUN_FORMAT', SPUN_FORMAT], ...names.map((k) => [k, C[k]])]);
   let h = 0x811c9dc5;
