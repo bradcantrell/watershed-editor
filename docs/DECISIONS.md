@@ -3044,6 +3044,22 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 7. **Nothing is fitted.** No published value above is changed after a run. A failure is reported as it is.
 8. **Known when this was written:** all flows of the three gauges, decision 136's runs on White Oak Run, and the table above. Real-rain runs on NF Moormans and Rush River have not been made. The soil law was looked at because the daily copy fell short of Hamon, and rain less flow at two basins was already known to match Hamon. So its success over whole years is expected, and is weak evidence.
 
+**Results of stage A (2026-12-29).** 36 runs at 512. The size check held for every arm. No dry level was read.
+
+| | start | interception | interception and soil law |
+|---|---|---|---|
+| NF Moormans, winter flow against the gauge, mm | +69 | +57 | +44 |
+| Rush River | +130 | +118 | +100 |
+| White Oak Run (does not decide) | +108 | +91 | +51 |
+| NF Moormans, year's evaporation against rain less flow, mm | -205 | -155 | -22 |
+| Rush River | -231 | -184 | -46 |
+
+- **By point 4 both arms are better on both deciding basins.** Neither moves k or b away from the gauge by more than the tolerance. The rule does not say which of two better arms to take, so that is still to be decided.
+- **White Oak Run, point 5.** Interception closes 17 mm of the gap, within its 20. The soil law's arm closes 57, over its 40, and was traced in the runs' own books: 38.7 mm is evaporation and 19.0 mm is soil that started drier and filled up, nearly all of it in winter 1992 (50 mm at the start against 112). It is not a fault, and only the 39 may be claimed.
+- **k at NF Moormans is too low in every arm,** by 0.026 to 0.028 with a tolerance of 0.015, and b at Rush River too high by 0.29 to 0.32 with 0.26. The arms change neither.
+- **What evaporation cannot close.** Winter rain less the gauge's flow, less all the plants could take: Rush River 82 mm, White Oak Run 86, NF Moormans 26. That water is in the rain data, passes the gauge unseen or goes into storage. These runs cannot tell which.
+- **Rush River's open water** loses 18 mm a winter against 5 and 7. A map of the first 42 days of one winter in each basin shows why: forest loses the same as at NF Moormans, and all of the difference is on pasture, lawns and ponds, a fifth of the basin and hardly any at the other two. The sky is more open over water there. The size of the loss is too large in winter in every basin, since open water takes 5 mm a day all year (open item 72). It is alike in all three arms, so it does not change which is better.
+
 ### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
 
 - **Decision:** the zone stays off and no new store is built. After decision 150's runs the model without the zone is compared again with White Oak Run, NF Moormans and Rush River, with real rain and decision 136's scoring. If the dry level is clearly too low, a power-law store is worth trying and goes to Brad. If not, the idea is dropped.
