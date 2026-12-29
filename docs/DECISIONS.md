@@ -3046,10 +3046,11 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 
 ### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
 
-- **Decision:** the zone stays off and no new store is built. After decision 150's runs the model without the zone is compared again with White Oak Run, NF Moormans and Rush River, with real rain and decision 136's scoring. If the dry level is clearly too low on at least two of the three, a power-law store is worth trying and goes to Brad. If not, the idea is dropped.
-- **Held back:** whether the second look below should decide instead is with Brad. Until he has answered, no dry level of the new runs is printed, read or reported, and the scorer refuses to give one.
-- **Which run:** the arm decision 150 accepts, three winters pooled. If it accepts none, the *start* arm.
-- **"Clearly too low"** is below the gauge by more than decision 136's tolerance for that basin:
+- **Decision:** the zone stays off and no new store is built. After decision 150's runs the model without the zone is compared again with White Oak Run, NF Moormans and Rush River, with real rain and decision 136's scoring. If the dry level is clearly too low, a power-law store is worth trying and goes to Brad. If not, the idea is dropped.
+- **The rule (Brad's choice, 2026-12-29):** the dry level is clearly too low if the mean over the three basins of model over gauge, with the zone off, is under 0.71. This replaces the first rule, clearly too low on at least two of the three. When Brad chose it, no dry level of decision 150's runs had been printed, read or reported. The older dry levels quoted below were known.
+- **When it is read:** after the last size check and the comparison of flows, and not before. Until then the scorer refuses to give one.
+- **Which run:** the arm decision 150 accepts, three winters pooled. If it accepts none, the work stops and is reported before any dry level is read (changed 2026-12-29, it was the *start* arm).
+- **The first rule,** kept for the record: too low on a basin meant below the gauge by more than decision 136's tolerance for that basin:
 
   | | gauge, mm/day | tolerance | too low if under | as a share of the gauge |
   |---|---|---|---|---|
@@ -3057,6 +3058,6 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | NF Moormans | 0.844 | 0.444 | 0.400 | 47 % |
   | Rush River | 0.906 | 0.519 | 0.387 | 43 % |
 
-- **This test can hardly say yes.** The model would have to run at under half the gauge on NF Moormans and Rush River. With design storms and no zone it gave 0.62 and 0.75 there (decision 133), well above the lines, and 0.654 on White Oak Run with real rain. White Oak Run's gauge also misses the water under it, most of all at low flow, so there the model could be too low and not show it. **A "no" means the gauges cannot tell, not that the store is absent.**
-- **A second look, reported and not deciding:** the mean over the three basins of model over gauge. Its tolerance is the root of the sum of the squared shares over 3, about 0.29, so a mean under 0.71 is too low. It uses all three together and can tell more than any one.
+- **That first test could hardly say yes.** The model would have to run at under half the gauge on NF Moormans and Rush River. With design storms and no zone it gave 0.62 and 0.75 there (decision 133), well above the lines, and 0.654 on White Oak Run with real rain. White Oak Run's gauge also misses the water under it, most of all at low flow, so there the model could be too low and not show it. **A "no" means the gauges cannot tell, not that the store is absent.**
+- **Where 0.71 comes from:** the tolerance of the mean of the three ratios is the root of the sum of the squared shares over 3, about 0.29, so a mean under 0.71 is too low. The mean uses all three together and can tell more than any one.
 - **Revisit:** `GROUNDWATER_ON`; `tools/gauge_fit.py`; open items 13, 48.
