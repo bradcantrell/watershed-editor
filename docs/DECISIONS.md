@@ -3054,11 +3054,27 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 | NF Moormans, year's evaporation against rain less flow, mm | -205 | -155 | -22 |
 | Rush River | -231 | -184 | -46 |
 
-- **By point 4 both arms are better on both deciding basins.** Neither moves k or b away from the gauge by more than the tolerance. The rule does not say which of two better arms to take, so that is still to be decided.
+- **By point 4 both arms are better on both deciding basins.** Neither moves k or b away from the gauge by more than the tolerance. The rule does not say which of two better arms to take. **Interception with the soil law is taken for now, and this was chosen after the results were known:** it is nearer the gauges on winter flow and on the year's evaporation in all three basins. It is final only if the page test below shows no harm to plants or floods and Brad has seen the results.
 - **White Oak Run, point 5.** Interception closes 17 mm of the gap, within its 20. The soil law's arm closes 57, over its 40, and was traced in the runs' own books: 38.7 mm is evaporation and 19.0 mm is soil that started drier and filled up, nearly all of it in winter 1992 (50 mm at the start against 112). It is not a fault, and only the 39 may be claimed.
 - **k at NF Moormans is too low in every arm,** by 0.026 to 0.028 with a tolerance of 0.015, and b at Rush River too high by 0.29 to 0.32 with 0.26. The arms change neither.
-- **What evaporation cannot close.** Winter rain less the gauge's flow, less all the plants could take: Rush River 82 mm, White Oak Run 86, NF Moormans 26. That water is in the rain data, passes the gauge unseen or goes into storage. These runs cannot tell which.
+- **What evaporation cannot close.** Winter rain less the gauge's flow, less all the plants could take: Rush River 82 mm, White Oak Run 86, NF Moormans 26. That water is in the rain data, passes the gauge unseen or goes into storage. These runs cannot tell which. The model is left alone there and nothing is fitted to it.
 - **Rush River's open water** loses 18 mm a winter against 5 and 7. A map of the first 42 days of one winter in each basin shows why: forest loses the same as at NF Moormans, and all of the difference is on pasture, lawns and ponds, a fifth of the basin and hardly any at the other two. The sky is more open over water there. The size of the loss is too large in winter in every basin, since open water takes 5 mm a day all year (open item 72). It is alike in all three arms, so it does not change which is better.
+
+**What would count as harm on the page (written 2026-12-29, before any of these runs).** All three arms on Doyles River from its spun-up opening. The page's own setting is used throughout: plants ask for 4 mm a day all year and the leaves hold summer's amounts. One more test uses real rain, May to July 1983, once at 4 mm a day and once at that year's own demand. Each arm is set against *start*.
+
+| | measured | harm if |
+|---|---|---|
+| Plants | the cover after a default storm (180 mm in 6 h, 32.7 plant years) at the opening, after three such storms a week apart, and after one that follows 30 dry days; and the cover the long-term mode would grow in 100 years from the soil left by 30 dry days | over 5 % of the cover differs (check 101's margin), or the leading community changes on over 5 % of the cells (chosen) |
+| Plants against NLCD | check 44's score on natural land after 100 years from bare ground, begun on the soil left by 30 dry days | it falls by more than 2 points (chosen) |
+| Soil moisture | the bucket's water after 7, 14 and 30 dry days from the opening | after 14 days over 5 % of the natural cells hold under 42 mm, where FAO-56 has a forest short of water |
+| Floods | the peak off the map in three storms: 36 mm in 1 h (the 2-year hour), 90 mm in 3 h, and the default storm. Each at the opening and after 7 dry days, the default storm after 30 as well | any peak moves by more than 10 % |
+| Erosion | the sediment that leaves in storms of 77, 108 and 187 mm in 6 h at ground speed 1, and the default storm's cuts | Doyles River's 8.9 m/Myr, times the change in what leaves, is outside the measured 3.0-16; or a default storm wears over 0.27 % of the soil cells to rock (decision 143's limit) or cuts its streams over 27 % deeper than *start*, mean over the stream cells (the room decision 143 had: 75 mm against a limit of 95) |
+| Spun-up states | a day of the spin that made them, from the saved state, in each arm | the water differs. A new key alone is not harm |
+| Step cost | check 59 with the arm switched on | it fails |
+
+- **Floods have no accepted range on record at Doyles River.** 10 % is used because accepted choices moved its peaks by 8 and 10 % (decisions 17 and 135). Lower floods after a long drought may be right in nature. They are still marked here, so that Brad sees them.
+- **Also reported, not judged:** flood volumes, the flow off the map in dry weather against the opening's, and the soil after 30 dry days.
+- **Expected beforehand, by hand:** thirty days without rain at 4 mm a day leave about 77 mm in the soil today and about 24 with the soil law. So harm is likeliest after a long dry spell, and least likely at the opening.
 
 ### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
 
