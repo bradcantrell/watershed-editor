@@ -3074,6 +3074,10 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 
 - **Floods have no accepted range on record at Doyles River.** 10 % is used because accepted choices moved its peaks by 8 and 10 % (decisions 17 and 135). Lower floods after a long drought may be right in nature. They are still marked here, so that Brad sees them.
 - **Also reported, not judged:** flood volumes, the flow off the map in dry weather against the opening's, and the soil after 30 dry days.
+- **The 14-day soil limit can hardly fail.** From field capacity, 14 dry days at 4 mm take 56 of 140 mm and leave 84. With the soil law 42 is reached only after about 24.5 days. It can fail only where the soil starts drier. It is kept, and a second test is added.
+- **Second soil test (added 2026-12-29, after the first runs had started).** With the soil law, May to July 1983 with real rain: the share of natural cells under 42 mm, averaged over all 92 days, at the page's 4 mm a day and at that year's own demand. If the page's share is higher by more than 5 points, the soil law does not go on the page before the water follows the season (open item 72). No soil result of these runs had been read, apart from a trial of the script six hours after the opening (139 mm).
+- **The 30-day dry spell** is given for all three arms as a plain result. A forest short of water after 30 days without rain is not wrong by itself.
+- **Floods after a dry spell:** drier soil should lower the peak. If only the storms after 7 or 30 dry days pass 10 %, that is reported as over the limit, with the reason, and it goes to Brad.
 - **Expected beforehand, by hand:** thirty days without rain at 4 mm a day leave about 77 mm in the soil today and about 24 with the soil law. So harm is likeliest after a long dry spell, and least likely at the opening.
 
 ### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
