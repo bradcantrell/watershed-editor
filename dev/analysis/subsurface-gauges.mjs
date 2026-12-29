@@ -59,14 +59,26 @@ export async function run(page) {
     await w.newLandscape({ kind: 'scene', scene: url });
     w.state.gridCap = cap0;
     const meta = w.state.landscape.meta, N = w.terrain.size, dx = w.terrain.cellSize;
-    let mask = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer());
+    const own = new Uint8Array(await (await fetch(new URL(meta.gauge.mask, new URL(url, location.href)))).arrayBuffer()); let mask = own;
     if (P.grid && P.grid !== N) throw new Error(`asked for a grid of ${P.grid}, drawn at ${N}`);
     const f = Math.round(Math.sqrt(mask.length)) / N;   // the basin's outline is on the scene's own grid
     if (f > 1) { const { downsampleClasses } = await import('/model/resample.js'); mask = downsampleClasses(mask, N * f, f); }
     if (mask.length !== N * N) throw new Error(`the basin's outline has ${mask.length} cells for a grid of ${N}`);
-    const g = Math.floor(meta.gauge.cell[1] / f) * N + Math.floor(meta.gauge.cell[0] / f);
+    let g = Math.floor(meta.gauge.cell[1] / f) * N + Math.floor(meta.gauge.cell[0] / f);
     let basinCells = 0; for (const v of mask) basinCells += v;
     const areaM2 = basinCells * dx * dx;
+    // On a coarser grid than the scene's own, the gauge's cell can fall outside a basin whose outline has a corner
+    // there: a coarse cell is what most of its fine cells are. Then the basin's cell that touches it (one of eight)
+    // and lies nearest the gauge's own fine cell stands for it. With none, or on the scene's own grid, the guard
+    // below stops the run. The flow over the basin's edge does not use this cell.
+    const xy = (k) => [k % N, Math.floor(k / N)], gaugeCell = { onGrid: xy(g), used: xy(g), moved: false, basinKm2: areaM2 / 1e6, basinKm2OwnGrid: own.reduce((a, v) => a + v, 0) * (dx / f) ** 2 / 1e6, ownGrid: N * f };
+    if (f > 1 && !mask[g]) {
+      const [x, y] = xy(g), gx = (meta.gauge.cell[0] + 0.5) / f, gy = (meta.gauge.cell[1] + 0.5) / f; let best = Infinity;
+      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, N - 1); j++) for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, N - 1); i++) {
+        const far = Math.hypot(i + 0.5 - gx, j + 0.5 - gy); if (mask[j * N + i] && far < best) { best = far; g = j * N + i; }
+      }
+      gaugeCell.used = xy(g); gaugeCell.moved = best < Infinity;
+    }
     const water = w.water, eco = w.ecology, sub = w.subsurface;
     W.quiet(water); eco.setFeedbacks(true);
     water.setInfiltration(C.INFILTRATION_DEFAULT_MM_PER_H); water.setEvaporation(C.EVAPORATION_DEFAULT_MM_PER_DAY);
@@ -176,7 +188,7 @@ export async function run(page) {
     eco.setWaterUse(); W.restore(w);
     w.setGroundwater(C.GROUNDWATER_ON);
     await w.newLandscape({ kind: 'generated', seed: C.DEFAULT_SEED });
-    return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources, books, use, cellM: dx, kcMean };
+    return { zoneBuilt, hourly, hourlyCell, wetted, areaM2, basinCells, wallS: (performance.now() - t0) / 1000, under: u, N, chanCells, sources, books, use, cellM: dx, kcMean, gaugeCell };
   }, { ...plan, real, leafOn: real ? real.petMmPerDay.map((_, d) => { const m = new Date(Date.parse(`${real.firstDay}T00:00Z`) + d * 864e5).getUTCMonth() + 1; return m >= 5 && m <= 10; }) : null, STORM_MM, STORM_EVERY_DAYS, STORM_MM_PER_H, WET_DEPTH_M, WET_EVERY_H, BATCH: batch, SAMPLES });
 
   // Daily means, as the gauges report, in m^3/s and mm/day over the basin.
@@ -184,7 +196,7 @@ export async function run(page) {
   for (let d = 0; d * 24 < r.hourly.length; d++) { const h = r.hourly.slice(d * 24, d * 24 + 24); days.push(h.reduce((a, b) => a + b, 0) / h.length); }
   const mmDay = (q) => q * 86400 / r.areaM2 * 1000;
   if (real) {   // the days and the hours only: tools/gauge_score.py scores them as it scores the gauge
-    const result = { plan, rain: { file: plan.rain, firstDay: real.firstDay, totalMm: +real.mm.slice(24 * real.spinDays).reduce((a, v) => a + v, 0).toFixed(1) }, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, cellM: r.cellM, waterUse: r.use, kcMean: r.kcMean, hamonMm: +real.petMmPerDay.slice(real.spinDays).reduce((a, v) => a + v, 0).toFixed(1), books: r.books, wallMinutes: +(r.wallS / 60).toFixed(1), dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(5)) };
+    const result = { plan, rain: { file: plan.rain, firstDay: real.firstDay, totalMm: +real.mm.slice(24 * real.spinDays).reduce((a, v) => a + v, 0).toFixed(1) }, groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, cellM: r.cellM, gaugeCell: r.gaugeCell, waterUse: r.use, kcMean: r.kcMean, hamonMm: +real.petMmPerDay.slice(real.spinDays).reduce((a, v) => a + v, 0).toFixed(1), books: r.books, wallMinutes: +(r.wallS / 60).toFixed(1), dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(5)) };
     const out = path.join(ROOT, 'out', 'gauge-runs'); fs.mkdirSync(out, { recursive: true });
     fs.writeFileSync(path.join(out, `${plan.site}-${plan.label}.json`), JSON.stringify({ ...result, hourly: r.hourly }, null, 1));
     return { file: `${plan.site}-${plan.label}.json`, wallMinutes: result.wallMinutes };   // no score and no flow in the log
@@ -209,7 +221,7 @@ export async function run(page) {
   const beta = wd.length > 2 && wq.every((q) => q > 0) ? lsq(wq.map(Math.log), wd.map((x) => Math.log(x.cells))) : NaN;
   const total = (v) => v.slice(plan.spinDays * 24).reduce((a, c) => a + c, 0);
   const result = {
-    plan, gaugeCellShare: +(total(r.hourlyCell) / total(r.hourly)).toFixed(4),   // of the basin's flow after the spin-up, what the gauge's cell alone carries
+    plan, gaugeCell: r.gaugeCell, gaugeCellShare: +(total(r.hourlyCell) / total(r.hourly)).toFixed(4),   // of the basin's flow after the spin-up, what the gauge's cell alone carries
     groundwaterZone: r.zoneBuilt, basinKm2: +(r.areaM2 / 1e6).toFixed(3), grid: r.N, wallMinutes: +(r.wallS / 60).toFixed(1),
     dailyMmPerDay: days.map((q) => +mmDay(q).toFixed(3)),
     meanMmPerDaySequence: +mmDay(an.slice(0, plan.seqDays).reduce((a, c) => a + c, 0) / plan.seqDays).toFixed(3),
