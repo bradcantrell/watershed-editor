@@ -3080,6 +3080,47 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Floods after a dry spell:** drier soil should lower the peak. If only the storms after 7 or 30 dry days pass 10 %, that is reported as over the limit, with the reason, and it goes to Brad.
 - **Expected beforehand, by hand:** thirty days without rain at 4 mm a day leave about 77 mm in the soil today and about 24 with the soil law. So harm is likeliest after a long dry spell, and least likely at the opening.
 
+**What the page test gave (39 runs, 2026-12-29 and 30).** No limit was changed after a result was seen.
+
+| against *start*, today's page | limit | interception | interception and the soil law |
+|---|---|---|---|
+| Plants after one default storm: cover that differs / cells whose leading community changes, % | 5 / 5 | 0.6 / 0.7 | 0.6 / 0.8 |
+| after three, a week apart | 5 / 5 | 0.5 / 0.7 | 5.0 / **10.0** |
+| after one that follows 30 dry days | 5 / 5 | 0.6 / 0.7 | **19.5 / 13.7** |
+| after May to July 1983, at 4 mm a day | 5 / 5 | 2.3 / 2.4 | **8.5 / 9.0** |
+| after May to July 1983, at that year's own demand | 5 / 5 | 2.0 / 2.3 | **7.4 / 8.1** |
+| 100 years of growth on the soil of 30 dry days | 5 / 5 | 0 / 0 | 3.1 / 3.1 |
+| Score against NLCD, % (*start* 96.6) | 94.6 | 96.6 | 96.7 |
+| Natural cells under 42 mm after 14 dry days, % | 5 | 0 | 0 |
+| The same over 92 days of 1983: page's 4 mm / own demand, % (*start* 0.6 / 0.2) | 5 points more | 0.6 / 0.2 | **14.0 / 1.5** |
+| Flood peak at the opening: 36, 90, 180 mm, % | 10 | -0.8, -2.6, +0.7 | -0.8, -2.6, +0.8 |
+| after 7 dry days | 10 | -0.6, -2.1, -0.5 | -2.5, **-10.3**, -0.3 |
+| 180 mm after 30 dry days | 10 | **-10.8** | **-66.5** |
+| Yearly wear, m/Myr, by the 77, 108 and 187 mm storms (*start* 8.9) | 3.0-16 | 7.8, 7.6, 8.7 | 7.8, 7.6, 8.7 |
+| Default storm: soil cells worn to rock, % (*start* 0.341) | 0.27 | **0.337** | **0.337** |
+| Default storm: streams cut, mm (*start* 93.8) | 119 | 92.0 | 92.0 |
+| A day of the spin that makes the spun-up states | the same water | the same, bit for bit | the same, bit for bit |
+| Step cost | check 59 passes | not measured yet | not measured yet |
+
+- **The soil law stays off.** It does harm to the plants, the floods and the soil. It may go on only after open item 72 is built and it has passed this same test again. Item 72 may not be enough, since the plants pass their limit at 1983's own demand too. Dry oak-pine gains there and cove hardwoods lose.
+- **Interception alone is the arm for now,** until Brad has seen its two flags. It costs nearness to the gauges: NF Moormans' winter flow stays 57 mm too high in place of 44, and the year's evaporation 155 mm short in place of 22.
+- **Flag 1, the default storm after 30 dry days: 329 m3/s in place of 368.** The soil before the storm is the same in both, 78 mm. The runs' 5-minute flows are within 2.3 % of each other up to hour 5.5. From there the flow more than doubles within an hour, and the arm with interception runs behind by up to about 10 minutes. The rain stops at hour 6, so its flow has less time to rise. The volume falls 2.8 %, about 1.6 mm over the map. That the rise comes when the soil fills up is likely but not shown: the soil was not read during the storm.
+- **Flag 2, the wear to rock: the limit could not tell the arms apart.** *Start* passes it too. The limit was written down without first checking today's page against it. Both arms wear slightly less than *start*.
+- **Why today's page wears more than decisions 143 and 147 say.** They give 0.10 % to rock and streams cut 74-75 mm for one default storm, and the page now gives 0.341 % and 93.8 mm. Those runs held the plants still. On the page a default storm is 32.7 plant years (decision 144). Four runs of today's code on Doyles River at 1024 from the spun-up opening:
+
+  | | to rock, % | streams cut / filled, mm | sediment out, micrometres | bare ground after, % of the map |
+  |---|---|---|---|---|
+  | the page | 0.341 | 93.8 / 69.7 | 460 | 19.0 |
+  | plants held, creep on the ground's clock, as in those runs | 0.099 | 74.7 / 27.9 | 340 | 1.4 |
+  | plants held only | 0.101 | 74.1 / 28.2 | 340 | 1.4 |
+  | creep on the ground's clock only | 0.341 | 94.3 / 69.2 | 456 | 19.0 |
+
+  So it is the plants' clock alone. No later change to the code did it, and the wet opening did not either: the old runs had the same one. During one storm the plants thin out as if its wet hours were years, and bare ground wears faster. **Decision 143's yearly rate for Doyles River, 8.9 m/Myr, was also measured with the plants held.** On the page large storms wear more than it says. By how much a year has not been measured (open item 73).
+- **All three arms, as plain results** (*start*, interception, both): soil after 30 dry days 78, 78 and 27 mm, with 0, 0 and 97 % of the natural cells under 42 mm. Flow off the map on the 30th dry day 0.063, 0.063 and 0.052 m3/s, and 0.477, 0.477 and 0.470 on the first.
+- **Spun-up states** need no new spin in any arm, only a new key (`dev/analysis/rekey-spun.mjs`). The spin has no rain and no demand, so neither rule acts in it.
+- **Step cost is still open.** Check 59 needs the graphics card to itself and would not run, because another program held 42 GB of it. Interception is not final before this is measured.
+- **Stage B waits.** The dry level is read from the accepted arm, and that may change after item 72. All dry levels stay closed.
+
 ### 151. No new groundwater store now; one more look at the dry level (Brad, 2026-12-28)
 
 - **Decision:** the zone stays off and no new store is built. After decision 150's runs the model without the zone is compared again with White Oak Run, NF Moormans and Rush River, with real rain and decision 136's scoring. If the dry level is clearly too low, a power-law store is worth trying and goes to Brad. If not, the idea is dropped.
