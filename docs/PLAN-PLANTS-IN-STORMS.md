@@ -44,7 +44,7 @@ Bare ground added by each cause, beyond what 32.7 years of growth give without a
 - **By community:** oak-pine loses 47.9 points of the map, 40.5 of them on slopes. Streamside trees gain
   30.6. Cove hardwoods, meadow and wetland change by under half a point each.
 - **The 3.3 % without any cause** is where the opening's map has plants and the model's own rules allow
-  fewer, on steep or thin-soiled ground. It is not storm damage.
+  fewer, most likely on steep or thin-soiled ground. It is not storm damage, but it adds to the wear (below).
 
 ## Does it come back?
 
@@ -73,8 +73,38 @@ By decision 143's method, Doyles River at 1024. The measured range is 3.0-16 m/M
 | the page, but plants do not see the storm's wet ground | 11.4 |
 
 The rate stays inside the range, so it is not the reason to change this. Mending the plants does not
-lower it either: 0.30 % of the soil cells still wear to rock in a default storm, against 0.34 % now and
-0.10 % with plants held. That part comes from plants torn out where streams cut and bury.
+lower it either.
+
+## The wear to rock that is left, 0.30 %
+
+With A one default storm still wears 0.30 % of the soil cells to rock, against 0.34 % now and 0.10 % with
+the plants held still. (An earlier version of this plan put it down to plants torn out by streams. That
+was wrong. It is the smaller part.)
+
+| | to rock, % | added |
+|---|---|---|
+| plants held still | 0.10 | |
+| 32.7 years of growth, no damage by the storm | 0.23 | **0.13, follows the plant years** |
+| and plants torn out where the ground is cut or buried over 5 cm | 0.29 | 0.06, follows the storm |
+| and deep water, on the plants' clock as today | 0.30 | 0.01, follows the plant years |
+
+- **The larger part is the opening's map meeting the model's rules.** The page opens with the plants of
+  the land cover map. Where the model allows fewer, most likely on steep or thin-soiled ground, they thin out over the
+  storm's 32.7 years. About 16,000 cells off the streams, 1.5 % of the map, go more than half bare with no
+  storm damage at all. Bare ground there wears faster. **This is not right behaviour for a storm:** those
+  plants would not die in six hours.
+- **The part from torn-out plants is right in kind.** A bank that loses its plants does wear faster.
+- **But the plants' clock makes that part too small.** Torn ground gets decades of regrowth while it
+  still rains. With the clock 200 times slower, 54 % of the channel cells' area is bare after the storm in
+  place of 38, and 0.35 % of the soil cells wear to rock. That run also had the wet-ground fault and the
+  flood rule, so the tearing's own share in it is not known.
+- **So the two errors pull against each other,** and 0.30 % cannot be called right or wrong yet. Two short
+  runs would settle it: a storm on plants that have first settled for 33 years, and the same with no
+  regrowth while it rains.
+
+**The limit is to be measured again, not met by tuning.** The 0.27 % was measured with the plants held
+still, on the page before decision 143. It says nothing about a page whose plants are alive. Once A is
+built, the wear is measured with the plants on their clock and written down as the new reference.
 
 ## Three ways to mend it
 
@@ -92,6 +122,24 @@ A dam, a dug channel or a wet month still change it. The flood rule counts hours
   which can be hours of water time. With hours counted as hours that would be too slow. Water standing
   behind a dam would keep today's rule. The beaver checks (75 and 116) must still pass.
 - **Cost:** one more number for each cell. The step cost has to be measured.
+
+**How the slow mean starts**
+
+| when | the mean starts as |
+|---|---|
+| a shipped scene opens on its spun-up state | that state's own wetness, set once the state is loaded. It stands for the year's average flow, which is what a lasting wetness should be. The states do not change |
+| a landscape without a spun-up state | the wetness at the end of its relaxed start |
+| a saved scene opens | the mean saved in the file, a new grid beside the plants' others |
+| a scene saved before this | the wetness at the end of the relaxed start. The groundwater is not in the file today, so a saved scene already opens on that |
+| a visitor digs, fills or builds a wall | nothing is reset. The mean moves as the groundwater does |
+| a beaver dam holds a pond | under the pond the plants read the moment, as today, and the mean is set to it. When the dam falls the mean dries from there |
+| the long-term mode | the mean as it was on entering, since the water stands still there. Today it is the last storm's wet ground |
+
+**What digging means for a visitor.** Ten to 30 days of water time is 1 to 3 hours of watching at the page's
+usual speed, and 10 to 30 seconds at a day a second. The plants also need rain for their clock. So after
+digging a channel, the plants answer only after a while at a faster speed, and then rain. Plants cut or
+buried by the digging still go at once. The guide would need a sentence on this. Trees behind a wall the
+visitor built drown over weeks of water time, not at once as behind a beaver dam.
 
 ### B. The storm's plant years are given after the ground has drained
 
@@ -133,9 +181,10 @@ Limits are written before the runs, and today's page is checked against each one
 | one, three and week-apart default storms, and May to July 1983 | 1.2 |
 | the length of the mean, three values | 0.5 |
 | the yearly rate at 1024 | 0.4 |
+| the wear to rock: plants settled first, and no regrowth in the rain | 0.1 |
 | all the checks once, with a new one: a storm leaves the plants on dry slopes alone, and ground kept wet for a season changes them | 0.6 |
 | step cost, on the exclusive lease | 0.2 |
-| **total** | **about 2.9** |
+| **total** | **about 3.0** |
 | afterwards, decision 150's page test again, three arms | 7.3 |
 
 ## For Brad to decide
