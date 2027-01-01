@@ -219,7 +219,10 @@ control's, points of the map.
 | three default storms a week apart | 5 / 5, +6 | 54.6 / 58.1, +10.9 | **13.5 / 13.1**, +1.3 | **8.7 / 8.6**, +0.9 | **6.4 / 6.4**, +0.8 |
 | May to July 1983 | 5 / 5, +2 | 6.5 / 7.9, +2.6 | **5.8 / 7.4**, +1.0 | 4.2 / **5.7**, +0.5 | 3.3 / 4.5, +0.2 |
 
-Bold is over the limit. **30 days meets all of these but the three storms. By the rule above the work stops here,** and the switch stays off.
+Bold is over the limit. **30 days meets all of these but the three storms. By the rule above the work stopped here.**
+
+**Brad then chose 30 days (2027-01-01), after seeing these results,** with the miss on three storms written down (decision
+152). The limit was not changed. It is still 5 / 5, the result is 6.4 / 6.4, and that line fails.
 
 - **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
   the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
