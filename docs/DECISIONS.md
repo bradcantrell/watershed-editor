@@ -3141,9 +3141,9 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
 - **Where 0.71 comes from:** the tolerance of the mean of the three ratios is the root of the sum of the squared shares over 3, about 0.29, so a mean under 0.71 is too low. The mean uses all three together and can tell more than any one.
 - **Revisit:** `GROUNDWATER_ON`; `tools/gauge_fit.py`; open items 13, 48.
 
-### 152. Plants read each place's lasting wetness, a 30-day mean (Brad, 2027-01-01)
+### 152. Plants read each place's lasting wetness, a 20-day mean (Brad, 2027-01-01)
 
-- **Decision:** the plants read a slow mean of the ground's wetness over 30 days of water time, and hours under deep water count as hours (way A of `docs/PLAN-PLANTS-IN-STORMS.md`, open item 73). Brad chose way A on 2027-01-01, knowing that plants will answer digging and walls more slowly.
+- **Decision:** the plants read a slow mean of the ground's wetness over 20 days of water time, and hours under deep water count as hours (way A of `docs/PLAN-PLANTS-IN-STORMS.md`, open item 73). Brad chose way A on 2027-01-01, knowing that plants will answer digging and walls more slowly.
 - **Why:** a default storm is 32.7 plant years (decision 144), and the plants took its six wet hours for wet decades. One storm turned oak-pine from 65 to 17 % of Doyles River's map.
 - **The limits were written and committed before the runs. No length meets all of them.** The rule was to take the shortest of 10, 20 and 30 days that did, and to stop if none did. Cover / leading community that differ from a run with no storm, %, limit 5 / 5:
 
@@ -3153,8 +3153,8 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | May to July 1983 | 6.5 / 7.9 | **5.8 / 7.4** | 4.2 / **5.7** | 3.3 / 4.5 |
   | three default storms a week apart | 54.6 / 58.1 | **13.5 / 13.1** | **8.7 / 8.6** | **6.4 / 6.4** |
 
-- **The length is Brad's choice, made after the results.** 30 days misses the limit on three storms, 6.4 / 6.4 against 5 / 5. **The limit was not changed, and this line counts as failed.** About 45 days might pass it (estimate, not run), but then 90 days of full ground would move the mean 86 % of the way where 95 is asked.
-- **Open again: a second limit fails at 30 days, found after the choice.** The wet season had been run at 10 days only. After 90 days of full ground and 100 years of growth the plants must be within 5 / 5 % of those that read the moment. They are at 16.1 / 3.3 % with 30 days, 3.4 / 0.0 with 20 and 0.0 / 0.0 with 10. After 120 days of full ground it is 5.7 %, after 150 it is 2.0. The beaver checks 75 and 116 pass at 30 days. **The switch stays off until Brad has chosen again.**
-- **What the miss on three storms looks like:** some oak-pine turns into cove hardwoods, which like moister ground, after two weeks of wet ground. Bare ground is 0.8 points over the run with no storm, where the limit is 6.
-- **It goes on by default together with interception (decision 150),** if the remaining tests hold at 30 days.
+- **The length is Brad's choice, made after the results. 20 days misses two limits, and they are accepted as misses:** three storms, 8.7 / 8.6 against 5 / 5, and May to July 1983 by its leading communities, 5.7 against 5. **The limits were not changed, and both lines count as failed.** A longer mean does better on both, but fails the wet season. About 45 days might pass the three storms (estimate, not run), but then 90 days of full ground would move the mean 86 % of the way where 95 is asked.
+- **This replaces a first choice of 30 days, made earlier the same day.** When Brad chose 30 it was known to miss only the three storms (6.4 / 6.4). The wet season had been run at 10 days only, and check 138 then failed at 30. After 90 days of full ground and 100 years of growth the plants must be within 5 / 5 % of those that read the moment. They are at 16.1 / 3.3 % with 30 days, 3.4 / 0.0 with 20 and 0.0 / 0.0 with 10. After 120 days of full ground it is 5.7 %, after 150 it is 2.0. The beaver checks 75 and 116 pass at 30 days. Brad then chose 20, knowing all four results.
+- **What the miss on three storms looks like:** some oak-pine turns into cove hardwoods, which like moister ground, after two weeks of wet ground. Bare ground is 0.9 points over the run with no storm, where the limit is 6.
+- **It goes on by default together with interception (decision 150),** if the remaining tests hold at 20 days.
 - **Revisit:** `ECO_LASTING`, `ECO_LASTING_DAYS`, `Ecology.setLasting`; check 138; open items 72, 73.
