@@ -258,6 +258,31 @@ Leaves and litter keep 29 mm of the season's 420 from the ground, 7 %. The groun
 trees and cove hardwoods give way. Set straight against each other, the two runs differ by 1.3 / 1.4 %, within decision 150's 5 / 5.
 So interception does not turn the forest over. It adds to a drift that was already near the limit.
 
+**Which way the plants moved in May to July 1983** (kinds ordered dry to wet: oak-pine, cove, streamside, wetland; % of cover / % of
+cells by leading kind, where bare ground counts as a kind, so the totals can be 0.1 higher than above):
+
+| | to a drier kind | to a wetter kind |
+|---|---|---|
+| today's page | 6.1 / 7.3 | 0.2 / 0.2 |
+| 20-day mean | 4.0 / 5.4 | 0.1 / 0.1 |
+| 20-day mean and interception | 5.1 / 6.6 | 0.1 / 0.1 |
+
+The old fault takes wet storm hours for wet decades, so it moves plants to wetter kinds. Almost nothing of that is left here. The soil really is
+drier than at the opening: 99 to 128 mm of water at four moments, against 140. The deeper ground is much as at the opening, 80 to 93 mm short of full
+against 85. But the opening stands for a year's average, and the plants live 46 years in this one drying season.
+
+**One more run asks how much of the drier shift is one summer taken for decades (written before the run; it does not decide the
+choice).** With interception at 20 days, each cell's wetness is averaged over the 92 days and saved. Plants from the opening
+then grow the same 46 years on that average, with no storms. The two are compared by cover and by leading kind, with the
+distance between the run and its control (5.3 / 6.9) as the measure. The shares are **chosen**.
+
+- **Within a quarter of that distance on both** (1.3 / 1.7): the plants took that one summer for decades. That is a limit of their fast
+  clock (decision 144) and becomes an open item. No length of the mean mends it.
+- **Over half of it on either:** the season's average does not explain the shift, and what the rest is has to be found. The first place to look is the
+  rain. The plants' years pass only while it rains, so they live by the wetness of rainy spells and not of the whole season. The same
+  growth on the wetness averaged over the plants' own years shows that part.
+- **In between:** it explains part of it, and the numbers are given as they are.
+
 - **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
   the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
   The ground stays wet for two weeks, the mean moves part of the way, and the plants live 65 of their 98 years
