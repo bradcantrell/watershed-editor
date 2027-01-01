@@ -244,6 +244,20 @@ allows about 20 days, and at 20 the season in 1983 misses by its leading communi
 written down: three storms, 8.7 / 8.6, and May to July 1983 by its leading communities, 5.7. No limit was changed,
 so both lines fail. Check 138 stays as written.
 
+**With interception on, at 20 days (2027-01-01), May to July 1983 misses by more than was accepted.** The work stopped there, by a rule set
+before the run: no more than 0.5 points worse than the accepted misses, and no new line over its limit. Checks 75, 116 and 138 pass at 20 days.
+
+| 20 days | limit | without interception | with it |
+|---|---|---|---|
+| one default storm | 5 / 5, +2 | 0.5 / 0.4, +0.5 | 0.5 / 0.3, +0.5 |
+| three default storms a week apart | 5 / 5, +6 | **8.7 / 8.6**, +0.9 (accepted) | **8.7 / 8.6**, +0.9 |
+| May to July 1983 | 5 / 5, +2 | 4.2 / **5.7**, +0.5 (accepted) | **5.3 / 6.9**, +0.9 |
+| the same before way A | | 6.5 / 7.9, +2.6 | 8.1 / 9.9, +2.2 |
+
+Leaves and litter keep 29 mm of the season's 420 from the ground, 7 %. The ground is a little drier by the end, and more streamside
+trees and cove hardwoods give way. Set straight against each other, the two runs differ by 1.3 / 1.4 %, within decision 150's 5 / 5.
+So interception does not turn the forest over. It adds to a drift that was already near the limit.
+
 - **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
   the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
   The ground stays wet for two weeks, the mean moves part of the way, and the plants live 65 of their 98 years
