@@ -52,6 +52,7 @@ export class Beaver {
     // and their counts for the readout (pond cells, meadow cells).
     this.pondAge = instancedArray(n, 'vec2');
     this.ageCount = instancedArray(2, 'uint').toAtomic();
+    ecology.setPonds(this.pondAge);   // under a beaver pond the plants read the moment's water, and drown on their own clock (open item 73)
     this.u = { op: uniform(0), id: uniform(0), sx: uniform(0), sz: uniform(0), fx: uniform(1), fz: uniform(0), crest: uniform(0), half: uniform(0), share: uniform(0),
       probe: uniform(0), seconds: uniform(0), floods: uniform(0), erosionOn: uniform(0), morph: uniform(C.MORPH_FACTOR_DEFAULT), cutYears: uniform(0), overlayMode: uniform(0), dilate: uniform(0) };
     this.dams = [];            // { id, x, y, height, crest, half, dir, slope, omega2, standing, breached, kind, colony, abandoned }

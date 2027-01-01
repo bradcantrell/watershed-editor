@@ -21,6 +21,10 @@
 //    Lotka-Volterra form with shared space, so the fastest grower arrives first and the most suited
 //    community takes over (succession); seed comes from neighbours and a little from afar;
 //    disturbance (the ground moving, or deep flooding) removes cover.
+// 6. Lasting wetness (open item 73, ECO_LASTING): the plants' years run far faster than the water's, so
+//    a storm's wet hours must not pass for wet decades. Each cell keeps a slow mean of 2's wetness over
+//    water time, which 4 reads, and the time it stood under deep water, in the water's own years.
+//    Under a beaver pond the plants read the moment and drown on their own clock, as before.
 
 import { storage } from 'three/tsl';
 import { Fn, If, instancedArray, uniform, instanceIndex, int, float, vec2, vec4, max, min, select, clamp, exp, log, sqrt, abs, cos, sin, atan, smoothstep, mix, pow } from 'three/tsl';
@@ -43,15 +47,19 @@ export class Ecology {
     // One undo step for the plant brush: cover, wetland, and (x) land use, (y) years since disturbance.
     this.undoCover = instancedArray(n, 'vec4'); this.undoW = instancedArray(n, 'float'); this.undoLand = instancedArray(n, 'vec2');
     this.hasUndo = false;
-    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), td: uniform(C.SUB_TD_S_PER_M), leafOn: uniform(1), rainM: uniform(0), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), setA: uniform(new Vector4()), setW: uniform(0) };
+    this.u = { years: uniform(0), seconds: uniform(0), pet: uniform(C.ECO_PET_MM_PER_DAY * 1e-3 / 86400), runoff: uniform(1), act: uniform(1), td: uniform(C.SUB_TD_S_PER_M), leafOn: uniform(1), rainM: uniform(0), brushMode: uniform(0), brushQ: uniform(0), brushAmount: uniform(0), follow: uniform(0), deepWaterYr: uniform(0), deepPlantYr: uniform(0), stillWater: uniform(1), setA: uniform(new Vector4()), setW: uniform(0) };
     this.side = 0;     // which cover buffer is current
     // What plants do to the water follows the deficit under the ground: refreshed after each of its
     // steps (every SUB_STEP_S of water) and after growth, not after every batch (it costs 0.28 ms a
     // frame at 2048; decision 81).
     subsurface.afterStep = () => this.renderer.compute(this.k.effects);
+    // The ground's water set anew (a start, a spun-up state): the lasting wetness starts from it. Only a
+    // saved scene's own mean outlives the end of the relaxed start it opens on.
+    subsurface.afterStart = (why) => { if (why === 'relaxed' && this._meanFromFile) this._meanFromFile = false; else this.settleWetness(); };
     this.years = 0;
     this._build();
     this.setWaterUse();
+    this.setLasting();
     this.reset();
   }
 
@@ -68,6 +76,18 @@ export class Ecology {
     if (interception && !this.caught) { const n = this.terrain.cellCount; this.caught = instancedArray(n, 'vec4'); this.dried = instancedArray(n, 'vec2'); this._makeCatch(); }
     if (interception) this.renderer.compute(this.k.clearCaught);
   }
+  // Whether the plants read the lasting wetness, and the days of water time it follows over (open item 73).
+  // The kernels are built for the choice, as above. Switched on, the mean starts as the wetness now.
+  setLasting({ on = C.ECO_LASTING, days = C.ECO_LASTING_DAYS } = {}) {
+    if (!(days > 0)) throw new Error(`Ecology: the lasting wetness needs days above 0, not ${days}`);
+    const was = this.lasting; this.lasting = { on: !!on, days };
+    if (was?.on === this.lasting.on) return;
+    if (this.lasting.on && !this.mean) { this.mean = instancedArray(this.terrain.cellCount, 'vec2'); this._makeMean(); }   // x: the slow mean of the wetness (0..1), y: years under deep water not yet counted by grow()
+    this._makeGrowth(this.lasting.on);
+    this.settleWetness();
+  }
+  setPonds(pondAge) { this.ponds = pondAge; if (this.mean) this._makeMean(); }   // per cell: x years under a beaver pond, y years since it drained (model/beaver.js)
+  settleWetness() { this._meanFromFile = false; this._meanS = this._meanYr = 0; if (this.lasting?.on) this.renderer.compute(this.k.settle); }
   setLeafOn(on) { this.u.leafOn.value = on ? 1 : 0; }
 
   _build() {
@@ -196,16 +216,34 @@ export class Ecology {
         .sub(sin(S1).mul(0.262 * Math.sin(lat))).add(sin(folded).mul(sin(S1)).mul(0.607)));
       return { slope, heat: clamp(hli.sub(C.ECO_HLI_RANGE[0]).div(C.ECO_HLI_RANGE[1] - C.ECO_HLI_RANGE[0]), 0, 1) };
     };
+    // Wetness now: from the water under the ground (decision 82), the wetness index the cell's deficit
+    // implies, ln(a / tan b) = ln(T(d) / R) with R the steady start's recharge; at the steady start
+    // it is the topographic index (capped where the ground is saturated), and it follows the
+    // deficit as the water runs (seepage, recharge from the buckets, the layer's own routing).
+    const wetNow = (i) => {
+      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.indexAt(i, DF.element(i).x));
+      return clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
+    };
+    // The lasting wetness: the mean moves the share u.follow of the way to the wetness now. Time under
+    // water deeper than ECO_FLOOD_M adds up in the water's years, or the plants' under a beaver pond.
+    this._makeMean = () => {
+      const M = this.mean, P = this.ponds;
+      this.k.mean = perCell((i) => {
+        const m = M.element(i).toVar(), now = wetNow(i).toVar(), deep = D.element(i).greaterThan(C.ECO_FLOOD_M);
+        const a = P ? P.element(i).toVar() : null, pond = P ? a.x.greaterThan(0).and(a.y.lessThanEqual(0)) : null;
+        const slow = m.x.add(now.sub(m.x).mul(u.follow));
+        M.element(i).assign(vec2(P ? select(pond, now, slow) : slow, m.y.add(select(deep, P ? select(pond, u.deepPlantYr, u.deepWaterYr) : u.deepWaterYr, float(0)))));
+      });
+      this.k.settle = perCell((i) => { M.element(i).assign(vec2(wetNow(i), 0)); });
+      this.k.touchMean = Fn(() => { M.element(0).assign(M.element(0)); })().compute(1);
+    };
+    const FLOOD_CODE = 1000;   // env() hands grow() a flood of f years as -(2 + FLOOD_CODE f) in the record's sign: single precision keeps a minute of it to 1 in 10,000
+    this._makeGrowth = (lasting) => {
     this.k.env = perCell((i, x, y) => {
       const g = ground(i);
       const { slope, heat } = slopeHeat(x, y);
       const e = E.element(i).toVar();
-      // Wetness from the water under the ground (decision 82): the wetness index the cell's deficit
-      // implies, ln(a / tan b) = ln(T(d) / R) with R the steady start's recharge; at the steady start
-      // it is the topographic index (capped where the ground is saturated), and it follows the
-      // deficit as the water runs (seepage, recharge from the buckets, the layer's own routing).
-      const twiN = smoothstep(C.ECO_TWI_RANGE[0], C.ECO_TWI_RANGE[1], this.subsurface.indexAt(i, DF.element(i).x));
-      const wet = clamp(twiN.mul(1 - C.ECO_BUCKET_WEIGHT).add(B.element(i).x.div(C.ECO_BUCKET_M).mul(C.ECO_BUCKET_WEIGHT)), 0, 1);
+      const mean = lasting ? this.mean.element(i).toVar() : null, wet = lasting ? mean.x : wetNow(i);
       const soil = T.element(i);
       const steep = float(1).sub(smoothstep(C.ECO_STEEP_SLOPE[0], C.ECO_STEEP_SLOPE[1], slope));
       const rise = (r, v) => smoothstep(r[0], r[1], v), fall = (r, v) => float(1).sub(smoothstep(r[0], r[1], v));
@@ -223,6 +261,15 @@ export class Ecology {
       // water, else counting up. grow() turns -1 back to 0.
       const moved = abs(g.sub(e.y)).greaterThan(C.ECO_DISTURB_M);
       const flooded = D.element(i).greaterThan(C.ECO_FLOOD_M);
+      if (lasting) {
+        // Years under deep water: what the mean's kernel has added up, or this whole step where the water
+        // stands still (grow() called by itself: the long-term mode). Moved ground first; its flood waits.
+        const f = select(u.stillWater.greaterThan(0.5), select(flooded, u.years, float(0)), select(u.years.greaterThan(0), mean.y, float(0))).toVar();
+        const since = select(moved, float(-1), select(f.greaterThan(0), f.mul(-FLOOD_CODE).sub(2), select(e.x.lessThan(0), e.x, e.x.add(u.years))));
+        this.mean.element(i).y.assign(select(u.years.greaterThan(0).and(moved.not()), float(0), mean.y));
+        E.element(i).assign(vec4(since, select(moved, g, e.y), wetland, e.w));
+        return;
+      }
       const since = select(moved, float(-1), select(flooded, float(0), e.x.add(u.years)));
       E.element(i).assign(vec4(since, select(moved, g, e.y), wetland, e.w));
     });
@@ -281,12 +328,13 @@ export class Ecology {
       // each community loses its ECO_LOSS share once. Under deep water: cover is lost at
       // ECO_FLOOD_LOSS_PER_YR for as long as it lasts.
       const since = E.element(i).x.toVar();   // read now: TSL emits expressions where they are used, after the reset below
-      const moved = since.lessThan(0), flooded = since.equal(0);
+      const moved = lasting ? since.equal(-1) : since.lessThan(0), flooded = lasting ? since.lessThan(-1.5) : since.equal(0);
+      const under = lasting ? since.negate().sub(2).div(FLOOD_CODE) : dt;   // years under deep water in this step
       const L = C.ECO_LOSS, F = C.ECO_FLOOD_LOSS_PER_YR;
       na = select(moved, na.mul(vec4(1 - L[0], 1 - L[1], 1 - L[2], 1 - L[3])), na);
       nw = select(moved, nw.mul(1 - L[4]), nw);
-      na = select(flooded, na.mul(exp(vec4(F[0], F[1], F[2], F[3]).mul(dt.negate()))), na);
-      nw = select(flooded, nw.mul(exp(dt.mul(-F[4]))), nw);
+      na = select(flooded, na.mul(exp(vec4(F[0], F[1], F[2], F[3]).mul(under.negate()))), na);
+      nw = select(flooded, nw.mul(exp(under.mul(-F[4]))), nw);
 
       // Managed land is kept as meadow at its share (grazed, mown or tilled): no succession.
       const lu = this.landuse.element(i).toVar(), managed = lu.greaterThan(0.5);
@@ -298,6 +346,7 @@ export class Ecology {
       this.coverW[1 - s].element(i).assign(nw);
       E.element(i).x.assign(max(since, 0));
     }));
+    };
 
     // Start from suitability: each cell's most suited community at its suitability (generated and
     // bare-free starts; part 4 starts real scenes from NLCD).
@@ -461,7 +510,7 @@ export class Ecology {
     this.years = 0;
   }
 
-  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); if (this.waterUse.interception) this.renderer.compute(this.k.clearCaught); this.years = 0; this.hasUndo = false; }
+  reset() { this.renderer.compute([this.k.reset, this.k.clearLanduse]); if (this.waterUse.interception) this.renderer.compute(this.k.clearCaught); this.settleWetness(); this.years = 0; this.hasUndo = false; }
 
   // Land use from NLCD class codes (ECO_MANAGED_MEADOW): managed where listed, natural elsewhere.
   setLanduseFromLandcover(codes) {
@@ -489,11 +538,11 @@ export class Ecology {
   undoLast() { if (!this.hasUndo) return false; this.renderer.compute([this.k.undoLoad, this.k.effects, this.k.rooted]); this.hasUndo = false; return true; }
   // The whole plant state, for scene files: cover (4 per cell), wetland, land use, soil bucket (2 per
   // cell), and env (years since disturbance, ground at the last disturbance, wetland suitability,
-  // wetness index; 4 per cell).
+  // wetness index; 4 per cell); with the lasting wetness on, it and the time under deep water (2 per cell).
   async readState() {
     if (this.side !== 0) throw new Error('Ecology.readState: cover is not in buffer 0');
     const [cover, wetland, landuse, bucket, env] = await Promise.all([this._read(this.cover[0]), this._read(this.coverW[0]), this._read(this.landuse), this._read(this.bucket), this._read(this.env)]);
-    return { cover, wetland, landuse, bucket, env };
+    return { cover, wetland, landuse, bucket, env, ...(this.lasting.on ? { lasting: await this._read(this.mean) } : {}) };
   }
   // After the water is set at a start (a spun-up state): no plants on streams' beds or in pools (decision 111).
   keepOffChannels() { if (this.side !== 0) throw new Error('Ecology.keepOffChannels: cover is not in buffer 0'); this.renderer.compute([this.k.offChannels, this.k.effects, this.k.rooted]); }
@@ -504,6 +553,7 @@ export class Ecology {
     const a = this.bucket.value.array; for (let k = 0; k < n; k++) { a[2 * k] = water[k]; a[2 * k + 1] = 0; }
     this.bucket.value.needsUpdate = true;
     this.renderer.compute([this.k.touchState, this.k.effects, this.k.rooted]);
+    this.settleWetness();
   }
   setState(s) {
     const n = this.terrain.cellCount;
@@ -512,6 +562,8 @@ export class Ecology {
     put(this.bucket, s.bucket, 2, 'bucket'); put(this.env, s.env, 4, 'env');
     this.side = 0;
     this.renderer.compute([this.k.touchState, this.k.effects, this.k.rooted]);
+    this.settleWetness();
+    if (this.lasting.on && s.lasting) { put(this.mean, s.lasting, 2, 'lasting wetness'); this.renderer.compute(this.k.touchMean); this._meanFromFile = !!this.subsurface.relaxing; }
   }
   // Refresh the plant overlays' data (once a frame while one is shown).
   updateOverlay() { this.renderer.compute(this.k.overlay); }
@@ -537,7 +589,15 @@ export class Ecology {
     if (this.waterUse.interception) this.u.rainM.value = this.water.u.rain.value * seconds;   // m of rain over the batch where it rains at full strength
     if (this.waterUse.interception) this.renderer.compute([this.k.catch[this.side], this.k.dry[this.side], this.k.bucket[this.side]]);
     else this.renderer.compute(this.k.bucket[this.side]);
-    if (years > 0) this.grow(years);
+    if (this.lasting.on) {   // as often as the ground's water steps: the mean takes days to move
+      this._meanS += seconds; this._meanYr += years;
+      if (this._meanS >= C.SUB_STEP_S) {
+        this.u.follow.value = 1 - Math.exp(-this._meanS / (this.lasting.days * 86400));
+        this.u.deepWaterYr.value = this._meanS / C.SECONDS_PER_YEAR; this.u.deepPlantYr.value = this._meanYr;
+        this.renderer.compute(this.k.mean); this._meanS = this._meanYr = 0;
+      }
+    }
+    if (years > 0) { this.u.stillWater.value = 0; this.grow(years); this.u.stillWater.value = 1; }
   }
   // Plant change over this many years, in steps of at most maxStep years.
   grow(years, maxStep = C.ECO_MAX_STEP_YR) {
@@ -554,10 +614,11 @@ export class Ecology {
   async _read(node) { return new Float32Array(await this.renderer.getArrayBufferAsync(node.value)); }
   async readCover() { const [a, w] = await Promise.all([this._read(this.coverNode), this._read(this.coverWNode)]); return { a, w }; }
   readSuitability() { return Promise.all([this._read(this.suit), this._read(this.env)]); }
+  readLasting() { return this.lasting.on ? this._read(this.mean) : null; }   // 2 a cell: the mean wetness, years under deep water not yet counted
   readBucket() { return this._read(this.bucket); }
   readLedger() { return this._read(this.ledger); }
   // m a cell: on the leaves, in the litter, nothing, all caught; and dried off each. Null when off.
   async readCaught() { return this.waterUse.interception ? { held: await this._read(this.caught), dried: await this._read(this.dried) } : null; }
 
-  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData, this.undoCover, this.undoW, this.undoLand, this.caught, this.dried].filter(Boolean)) b.value.dispose?.(); }
+  dispose() { for (const b of [...this.cover, ...this.coverW, this.suit, this.env, this.bucket, this.ledger, this.landuse, this.overlayData, this.undoCover, this.undoW, this.undoLand, this.caught, this.dried, this.mean].filter(Boolean)) b.value.dispose?.(); }
 }

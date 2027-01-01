@@ -390,10 +390,11 @@ export class Subsurface {
     this._settle();
   }
   // The start's bookkeeping: the ledgers cleared, the clocks at 0, a new start counted.
-  _settle() {
+  _settle(why = 'start') {
     this.renderer.compute(this.k.clearLedger);
     if (this.below) { this.renderer.compute([this.below.k.clearLedger, this.k.wet]); this.below.time = 0; this.below.waiting = 0; }
     this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0;
+    this.afterStart?.(why);   // the plants' lasting wetness starts again from the ground as it now is (model/ecology.js)
   }
   // A slice of a deferred relaxation: at most `maxSubSteps` sub-steps under the start's recharge,
   // as startSteady would have run them (the zone's last day measured, then its store set to let
@@ -416,7 +417,7 @@ export class Subsurface {
     if (Z) this.renderer.compute(Z.k.clearPend);
     this.relaxed = { ticks: r.ticks, subSteps: r.subSteps, days: r.days };
     this.relaxing = null;
-    this._settle();
+    this._settle('relaxed');
     return true;
   }
   // Small readout: m^3 held below saturation (the deficit summed), come out of the ground, left
@@ -449,7 +450,7 @@ export class Subsurface {
   // Leakage to deeper rock (mm/day).
   setLeak(mmPerDay = C.SUB_LEAK_MM_PER_DAY) { this.u.leak.value = Math.max(0, mmPerDay) * 1e-3 / 86400; }
   // Every cell's deficit set to `deficit` (m), the ledger cleared.
-  reset(deficit = C.SUB_START_DEFICIT_M) { this.relaxing = null; this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; if (this.below) { this.below.reset(deficit); this.renderer.compute(this.k.wet); } }
+  reset(deficit = C.SUB_START_DEFICIT_M) { this.relaxing = null; this.u.start.value = deficit; this.renderer.compute(this.k.reset); this.time = 0; this.waiting = 0; this.phase = 0; this.starts++; this.handed = 0; if (this.below) { this.below.reset(deficit); this.renderer.compute(this.k.wet); } this.afterStart?.('start'); }
   clearLedger() { this.renderer.compute(this.k.clearLedger); this.below?.clearLedger(); }
   setDeficit(array) {
     if (array.length !== this.terrain.cellCount) throw new Error('Subsurface.setDeficit: wrong length');
@@ -457,6 +458,7 @@ export class Subsurface {
     const a = this.deficit.value; for (let k = 0; k < array.length; k++) { a.array[2 * k] = array[k]; a.array[2 * k + 1] = 0; } a.needsUpdate = true;
     this.renderer.compute([this.k.touch, this.k.syncPend]);
     if (this.below) this.renderer.compute(this.k.wet);
+    this.afterStart?.('start');
   }
 
   // The deficit for other models' kernels (the plants' wetness, part 4) and the view's overlay:

@@ -11,8 +11,9 @@ export const SPUN_KEY_ALSO = ['GRAVITY_M_PER_S2', 'LT_MFD_EXPONENT', 'LT_FILL_EP
 // Left out by name, though a family takes them in: the spin's water never depends on them, and
 // erosion work may change them. ECO_TAUC_PA, the plants' critical shear, is handed on by the plants'
 // and the water's kernels but used by the erosion alone; ECO_LT_KSED_MULT, the soil's erodibility under each plant,
-// by the long-term mode's erosion alone. The spin runs with both off.
-export const SPUN_KEY_LEFT_OUT = ['ECO_TAUC_PA', 'ECO_LT_KSED_MULT'];
+// by the long-term mode's erosion alone. The spin runs with both off. ECO_LASTING and ECO_LASTING_DAYS: what the
+// plants grow by; no plant year passes in the spin, and at its start the mean is the moment's own wetness.
+export const SPUN_KEY_LEFT_OUT = ['ECO_TAUC_PA', 'ECO_LT_KSED_MULT', 'ECO_LASTING', 'ECO_LASTING_DAYS'];
 // Left out only while they do nothing: interception and the soil's law (decision 150) with both switches off.
 // With either on they are in, so states made without them go stale, as they must.
 export const SPUN_KEY_WATER_USE = ['ECO_INTERCEPTION', 'ECO_SOIL_LAW', 'ECO_CANOPY_MM', 'ECO_LITTER_MM', 'ECO_LITTER_FILL_MM', 'ECO_LITTER_DRY_DAYS', 'ECO_WET_SHARE_POWER', 'ECO_FREE_SHARE'];

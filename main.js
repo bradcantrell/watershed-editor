@@ -1180,7 +1180,7 @@ async function start() {
       // (0 natural, 1 + meadow share managed), soil bucket (water m, ledger m), and their record
       // (years since disturbance, ground at the last disturbance, wetland suitability, wetness index);
       // the land cover map (NLCD class codes) if the scene has one, for starting the plants again.
-      plants: { start: state.plantStart, season: state.seasonDay, cover: 'plant-cover.f32', wetland: 'plant-wetland.f32', landuse: 'landuse.f32', bucket: 'soil-water.f32', record: 'plant-record.f32', landcover: state.landcover ? 'landcover.u8' : null },
+      plants: { start: state.plantStart, season: state.seasonDay, cover: 'plant-cover.f32', wetland: 'plant-wetland.f32', landuse: 'landuse.f32', bucket: 'soil-water.f32', record: 'plant-record.f32', ...(plants.lasting ? { lasting: 'plant-wetness.f32' } : {}), landcover: state.landcover ? 'landcover.u8' : null },
       // The beavers (stage 3): their clocks and random stream, colonies, dams, and the cells the dams
       // hold (sparse: material, soil set aside, owner, ground before the dam, material washed out).
       beavers: await beaver.saveState(),
@@ -1195,6 +1195,7 @@ async function start() {
       { name: 'heights.f32', data: h }, { name: 'change.f32', data: z }, { name: 'soil.f32', data: soil }, { name: 'water.f32', data: depth }, { name: 'springs.f32', data: springs },
       { name: 'plant-cover.f32', data: plants.cover }, { name: 'plant-wetland.f32', data: plants.wetland }, { name: 'landuse.f32', data: plants.landuse },
       { name: 'soil-water.f32', data: plants.bucket }, { name: 'plant-record.f32', data: plants.env },
+      ...(plants.lasting ? [{ name: 'plant-wetness.f32', data: plants.lasting }] : []),   // the lasting wetness (0..1) and the years under deep water not yet counted
       ...(beds ? [{ name: 'beds.f32', data: beds }] : []),
       ...(state.landcover ? [{ name: 'landcover.u8', data: state.landcover }] : []),
       ...(state.names ? [{ name: 'names.u16', data: new Uint8Array(state.names.grid.buffer, state.names.grid.byteOffset, state.names.grid.byteLength) }] : [])];
@@ -1232,7 +1233,7 @@ async function start() {
     // The plants, if the file has them (scenes saved before stage 2 start their plants from suitability).
     if (scene.plants) {
       if (scene.plants.landcover) { const b = need(scene.plants.landcover).slice(); state.landcover = fct === 1 ? b : downsampleClasses(b, saved, fct); }
-      ecology.setState({ cover: fk(scene.plants.cover, 4), wetland: fk(scene.plants.wetland, 1), landuse: fk(scene.plants.landuse, 1), bucket: fk(scene.plants.bucket, 2), env: fk(scene.plants.record, 4) });
+      ecology.setState({ cover: fk(scene.plants.cover, 4), wetland: fk(scene.plants.wetland, 1), landuse: fk(scene.plants.landuse, 1), bucket: fk(scene.plants.bucket, 2), env: fk(scene.plants.record, 4), lasting: scene.plants.lasting ? fk(scene.plants.lasting, 2) : undefined });
       state.plantStart = scene.plants.start ?? state.plantStart;
       sidebar.show('plantStart', state.plantStart);
       if (scene.plants.season !== undefined) setSeasonDay(scene.plants.season);
