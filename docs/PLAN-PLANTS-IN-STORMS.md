@@ -224,6 +224,23 @@ Bold is over the limit. **30 days meets all of these but the three storms. By th
 **Brad then chose 30 days (2027-01-01), after seeing these results,** with the miss on three storms written down (decision
 152). The limit was not changed. It is still 5 / 5, the result is 6.4 / 6.4, and that line fails.
 
+**A second limit fails at 30 days, found after Brad chose it (2027-01-01).** The wet season had been run at 10 days only
+when the table above went to him. Check 138's test valley, 90 days of full ground:
+
+| mean | the mean after 90 days of full ground, % of the way | plants 100 years later against those that read the moment, limit 5 / 5 |
+|---|---|---|
+| 10 days | 100.0 | 0.03 / 0.00 |
+| 15 days | 99.8 | 0.7 / 0.0 |
+| 20 days | 98.9 | 3.4 / 0.0 |
+| 25 days | 97.3 | **8.7** / 0.0 |
+| 30 days | 95.0 | **16.1** / 3.3 |
+
+The mean itself just makes its 95 %, but the plants do not follow closely enough. Streamside trees hold 61 % of the
+ground in place of 75, and cove and oak-pine more. With 30 days of mean the plants are at 5.7 % after 120 days of full ground and
+2.0 % after 150. So they get there, one or two months later. **No length meets both this limit and May to July 1983's:** this one
+allows about 20 days, and at 20 the season in 1983 misses by its leading communities, 5.7 %. Nothing was changed to pass. The
+choice goes back to Brad.
+
 - **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
   the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
   The ground stays wet for two weeks, the mean moves part of the way, and the plants live 65 of their 98 years

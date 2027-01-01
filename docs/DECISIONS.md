@@ -3154,6 +3154,7 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | three default storms a week apart | 54.6 / 58.1 | **13.5 / 13.1** | **8.7 / 8.6** | **6.4 / 6.4** |
 
 - **The length is Brad's choice, made after the results.** 30 days misses the limit on three storms, 6.4 / 6.4 against 5 / 5. **The limit was not changed, and this line counts as failed.** About 45 days might pass it (estimate, not run), but then 90 days of full ground would move the mean 86 % of the way where 95 is asked.
-- **What the miss looks like:** some oak-pine turns into cove hardwoods, which like moister ground, after two weeks of wet ground. Bare ground is 0.8 points over the run with no storm, where the limit is 6.
+- **Open again: a second limit fails at 30 days, found after the choice.** The wet season had been run at 10 days only. After 90 days of full ground and 100 years of growth the plants must be within 5 / 5 % of those that read the moment. They are at 16.1 / 3.3 % with 30 days, 3.4 / 0.0 with 20 and 0.0 / 0.0 with 10. After 120 days of full ground it is 5.7 %, after 150 it is 2.0. The beaver checks 75 and 116 pass at 30 days. **The switch stays off until Brad has chosen again.**
+- **What the miss on three storms looks like:** some oak-pine turns into cove hardwoods, which like moister ground, after two weeks of wet ground. Bare ground is 0.8 points over the run with no storm, where the limit is 6.
 - **It goes on by default together with interception (decision 150),** if the remaining tests hold at 30 days.
 - **Revisit:** `ECO_LASTING`, `ECO_LASTING_DAYS`, `Ecology.setLasting`; check 138; open items 72, 73.
