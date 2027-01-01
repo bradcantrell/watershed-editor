@@ -1,6 +1,7 @@
 # Plan: plants that outlive a storm (open item 73)
 
-Proposed 2026-12-30. The diagnosis is measured. Nothing of the proposal is built. Every number is from
+Proposed 2026-12-30. **Brad chose A on 2027-01-01,** before open item 72, knowing that plants will answer
+digging and walls more slowly. The diagnosis is measured. The limits below were written before A was built. Every number is from
 a source (named), measured in this model, or marked **chosen**, **estimate** or **expected**.
 
 ## What is wrong today
@@ -172,23 +173,50 @@ After 30 dry days and a storm, *start* has 28 % oak-pine and the soil law's arm 
 of that table should be measured again once this is mended. The soil and flood results do not rest on it
 in the same way, and the soil law stays off.
 
-## Tests and GPU hours for A
+## The limits for A (written 2027-01-01, before any of it was built or run)
 
-Limits are written before the runs, and today's page is checked against each one first.
+A is built behind a switch that is off until these pass. Each storm is set against its own control: the same
+opening and the same plant years, with no storm at all. So what is counted is what the storm did to the
+plants, and not the thinning that growth alone brings. Doyles River from its spun-up opening, 1024 cells
+unless said. Today's page is scored on every line first.
+
+| | limit | today's page | |
+|---|---|---|---|
+| One default storm: cover that differs from the control / cells whose leading community differs, % | 5 / 5 (decision 150's margins) | 44.6 / 45.8 | fails |
+| the same: bare ground over the control's, points of the map | 2 (chosen; the cut, buried and deeply flooded ground measured above adds 0.9) | 15.7 | fails |
+| Three default storms a week apart: cover / leading community | 5 / 5 | 54.6 / 58.1 | fails |
+| bare over the control's | 2 for each storm, so 6 | 10.9 | fails |
+| May to July 1983, real rain at 4 mm a day, 512 cells: cover / leading community | 5 / 5 | 6.5 / 7.9 | fails |
+| bare over the control's | 2 | 2.6 | fails |
+| Ground kept full for 90 days still changes the plants: how far the slow mean has come, and the plants that follow 100 years later against those that read the moment | 95 % of the way; 5 / 5 | all the way, by what it is | passes |
+| A forest under 1 m of water: lost after 6 hours / after 30 days | under 1 % / over half | all after 6 hours of storm | fails the first |
+| Beavers, checks 75 and 116 | pass | pass | passes |
+| Yearly erosion, decision 143's method, plants on their clock, m/Myr | 3.0-16 (measured) | 10.3 | passes |
+| Score against NLCD after 100 years from bare ground, % | no more than 2 points under today's | 96.6 | passes |
+| Work for a frame at 2048 with the steps the governor picks, check 59 | 16 ms | 12.6-12.7 in three runs, 19.9 in a fourth | not settled, see decision 150 |
+| With the switch off | every result bit for bit today's | | |
+
+- **Reported, not judged: a default storm after 30 dry days.** Today it is 27.0 / 12.2, with 35.0 points more bare. A month without rain
+  is as long as the mean itself, so a part of that change would be right.
+- **The length of the mean is the shortest of 10, 20 and 30 days that meets every limit.** A shorter one answers digging and walls sooner.
+  One default storm is run with all three. The long runs start with 10 days, and go on to 20 and then 30 only if it fails. If none
+  passes, the work stops and is reported.
+- **The wear to rock has no limit here.** Decision 143's 0.27 % was measured with the plants held still, and today's page fails it. It is measured again with the
+  plants on their clock and written down, whatever it is.
+
+**Two runs on the wear come first:** one default storm on plants that have first grown 32.7 years on the opening's ground, and the same with
+no regrowth while it rains. The first leaves out the thinning that is not the storm's. The second leaves out the decades of regrowth
+as well, so it is the storm's own wear on plants that fit their ground.
+
+## GPU hours for A
 
 | | hours (estimate) |
 |---|---|
-| one, three and week-apart default storms, and May to July 1983 | 1.2 |
-| the length of the mean, three values | 0.5 |
-| the yearly rate at 1024 | 0.4 |
-| the wear to rock: plants settled first, and no regrowth in the rain | 0.1 |
-| all the checks once, with a new one: a storm leaves the plants on dry slopes alone, and ground kept wet for a season changes them | 0.6 |
-| step cost, on the exclusive lease | 0.2 |
-| **total** | **about 3.0** |
-| afterwards, decision 150's page test again, three arms | 7.3 |
-
-## For Brad to decide
-
-1. A, B or C.
-2. Whether this goes before open item 72 (water that follows the season). Proposed: yes. It is live now,
-   and every later test of plants rests on it.
+| the two runs on the wear, and the new reference | 0.2 |
+| one default storm at 10, 20 and 30 days | 0.2 |
+| three storms, and May to July 1983, at 10 days | 0.7 (2.1 if all three lengths are needed) |
+| the yearly rate at 1024, plants on their clock | 0.3 |
+| decision 150's page test again, *start* and *interception*; the runs above are *start*'s own and count here | 4.2 |
+| all the checks, with the new one | 0.7 |
+| stills before and after, step cost | 0.2 |
+| **total** | **about 6.5, or 8 if all three lengths are needed** |
