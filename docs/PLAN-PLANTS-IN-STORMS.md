@@ -208,6 +208,45 @@ unless said. Today's page is scored on every line first.
 no regrowth while it rains. The first leaves out the thinning that is not the storm's. The second leaves out the decades of regrowth
 as well, so it is the storm's own wear on plants that fit their ground.
 
+## What the runs gave (2027-01-01): no length meets every limit
+
+Arm *start*, each run against its own control. Cover / leading community that differ, %, and bare ground over the
+control's, points of the map.
+
+| | limit | today's page | 10 days | 20 days | 30 days |
+|---|---|---|---|---|---|
+| one default storm | 5 / 5, +2 | 44.6 / 45.8, +15.7 | 0.6 / 0.5, +0.5 | 0.5 / 0.4, +0.5 | 0.4 / 0.3, +0.5 |
+| three default storms a week apart | 5 / 5, +6 | 54.6 / 58.1, +10.9 | **13.5 / 13.1**, +1.3 | **8.7 / 8.6**, +0.9 | **6.4 / 6.4**, +0.8 |
+| May to July 1983 | 5 / 5, +2 | 6.5 / 7.9, +2.6 | **5.8 / 7.4**, +1.0 | 4.2 / **5.7**, +0.5 | 3.3 / 4.5, +0.2 |
+
+Bold is over the limit. **30 days meets all of these but the three storms. By the rule above the work stops here,** and the switch stays off.
+
+- **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
+  the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
+  The ground stays wet for two weeks, the mean moves part of the way, and the plants live 65 of their 98 years
+  in the second and third storm.
+- **A longer mean would break another limit.** The difference falls roughly as one over the length, so about 45 days would
+  be needed (estimate, not run). But ground kept full for 90 days has to bring the mean 95 % of the way, and that
+  allows 30 days at most. At 45 it comes 86 % of the way. So these two limits ask for different lengths.
+- **Three such storms in 15 days are 540 mm of rain.** One alone lies between the 25-year and the 1,000-year
+  storm of the list at the top. A visitor can still make three with three clicks.
+- **Met, with the switch on at 10 days:** checks 75 and 116 (the beavers), 32, 38, 39, 45, 69, 73 and 101, and the new check 138 (the
+  90 days of full ground and the forest under 1 m). **Met with it off:** 38 buffers bit for bit the old code's.
+- **Not run yet:** checks 75, 116 and 138 at 30 days, the yearly rate, the NLCD score, the step cost, decision
+  150's page test, and any of this with *interception* on.
+
+**The wear to rock, measured again with the plants running** (one default storm, 10 days; the limit is not tuned to it):
+
+| | to rock, % | streams cut, mm |
+|---|---|---|
+| as the page opens | 0.310 | 88.5 |
+| plants grown 32.7 years first | 0.307 | 86.2 |
+| the same, no regrowth while it rains | 0.454 | 167.4 |
+| the same, no growth or loss at all | 0.227 | 73.6 |
+
+So the thinning of the opening's plants is not what makes the 0.31 %, as this plan supposed above. Regrowth while it
+rains hides wear, so the page shows too little of it if anything. Three storms give 0.512 %.
+
 ## GPU hours for A
 
 | | hours (estimate) |
