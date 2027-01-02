@@ -308,8 +308,7 @@ so over the plants' own years, which pass only while it rains (0.41).
   storm of the list at the top. A visitor can still make three with three clicks.
 - **Met, with the switch on at 10 days:** checks 75 and 116 (the beavers), 32, 38, 39, 45, 69, 73 and 101, and the new check 138 (the
   90 days of full ground and the forest under 1 m). **Met with it off:** 38 buffers bit for bit the old code's.
-- **Not run yet:** checks 75, 116 and 138 at 30 days, the yearly rate, the NLCD score, the step cost, decision
-  150's page test, and any of this with *interception* on.
+- **The rest, at 20 days and with *interception* too,** is in the whole table below.
 
 **The clock check fails at 20 days in both settings (2027-01-01, unexplained).** At 1 day/s the page must pass midnight, 18 hours of
 water, in 66 s. The mean alone came to 17.3 hours and the mean with interception to 17.8. Today's page took 60.7 s, but in a suite that
@@ -339,6 +338,66 @@ The mean alone gave both the fastest and the slowest run. Today's page is itself
 itself. **The measure above was not a clean one:** the hours the check prints include the water that ran before the 1 day/s stretch
 began, so they do not give hours per second. In the repeat each run goes on until midnight, and its seconds are compared, along with the
 water from the stretch's own start. The card's temperature, power and clock speed are logged, with the same rest before each run.
+
+**The same six with the card to itself (2027-01-01): still unresolved.** 90 s of rest before each. 2.6 to 3.1 hours of water had run when the
+stretch began.
+
+| run | page | midnight after |
+|---|---|---|
+| 1 | today's page | 63.8 s |
+| 2 | mean and interception | 63.6 s |
+| 3 | mean alone | 67.9 s |
+| 4 | mean alone | 62.7 s |
+| 5 | mean and interception | 66.1 s |
+| 6 | today's page | never in 150 s |
+
+In run 6 the clock stood at 1.9 h after 150 s and the card was about 10 % busy from the first seconds, so the page kept running very few water steps a
+frame. That was the code of 5be0bd4, so the new code did not cause it (open item 74). The other five ran at 2,600 to 2,750 MHz and at most 70 C,
+with no sign of throttling. The mean alone is again both fastest and slowest of the five, 5.2 s apart. This check cannot show a difference of a few percent.
+
+**Step cost shows it, and the mean costs nothing measurable.** A frame's work at 16 water steps, middle of five in turn, in ms:
+
+| | 5be0bd4, before / after | switches off | mean | mean and interception | interception |
+|---|---|---|---|---|---|
+| 1024, dry | 4.35 / 4.39 | 4.37 | 4.37 (-0.1 %) | 4.43 (+1.4 %) | 4.41 (+1.0 %) |
+| 1024, raining | 4.78 / 4.81 | 4.79 | 4.80 (+0.2 %) | 4.88 (+1.8 %) | 4.88 (+1.7 %) |
+| 2048, dry | 21.32 / 21.35 | 21.36 | 21.38 (+0.1 %) | 21.98 (+2.9 %) | 22.00 (+3.0 %) |
+| 2048, raining | 23.21 / 23.21 | 23.24 | 23.23 (-0.1 %) | 23.85 (+2.6 %) | 23.84 (+2.6 %) |
+
+So the mean does not explain a slower clock. Interception could make the clock about 1 to 2 % slower at 1024, about a second of the 66 (estimate).
+
+**Frame time, both settings, card to itself:** checks 07, 42 and 60 pass. Check 59 fails in both at 2048 with 9 steps: 15.4 ms and 54 frames/s with the mean,
+16.1 ms and 55 (under 55 before rounding, or the 16 ms) with both, where it asks for at most 16 ms and at least 55. Today's page was not run beside
+them. On 28 December it passed with 15.4 ms and 56, and a run two hours before had failed with 15.4 ms and 55. So that check is at its edge without the new
+code, and interception's 2.6 to 2.9 % at 2048 takes from the little room there is.
+
+**The whole table at 20 days (2027-01-01).** Plants: cover / leading communities / points more bare ground, each against its own run with no storm. Bold is
+over the limit.
+
+| | limit | today's page | mean | mean and interception |
+|---|---|---|---|---|
+| one default storm | 5 / 5 / +2 | **44.6 / 45.8 / +15.7** | 0.5 / 0.4 / +0.5 | 0.5 / 0.3 / +0.5 |
+| three a week apart | 5 / 5 / +6 | **54.6 / 58.1 / +10.9** | **8.7 / 8.6** / +0.9 (accepted) | **8.7 / 8.6** / +0.9 (accepted) |
+| May to July 1983, 4 mm a day | 5 / 5 / +2 | **6.5 / 7.9 / +2.6** | 4.2 / **5.7** / +0.5 (accepted) | **5.3 / 6.9** / +0.9 |
+| the same, that year's own demand | 5 / 5 / +2 | **6.2 / 6.4 / +4.9** | 2.7 / 3.4 / +0.6 | 2.7 / 3.4 / +0.6 |
+| one storm after 30 dry days | not judged | 27.0 / 12.2 / +35.0 | 10.7 / 12.1 / +0.1 | 10.7 / 12.1 / +0.1 |
+| 90 wet days, check 138 | 5 / 5 | | 3.4 / 0.0 | passes |
+| yearly erosion, m/Myr | 3.0-16 | 10.3 | 9.3 | 8.4 |
+| NLCD on natural land, % | 2 points lower | 96.6 | 96.4 | 96.4 |
+| soil under 42 mm after 14 dry days, % | 5 | 0 | 0 | 0 |
+| flood peaks, six storms, % | 10 | | -1.8 to +1.2 | -4.2 to +1.0 |
+| flood peak after 30 dry days, % | 10 | | -7.0 | **-18.1** |
+| worn to rock, % | 0.27 | **0.341** | **0.310** | **0.304** |
+| streams cut, mm | 119 | 93.8 | 88.5 | 86.8 |
+| 100 years on the soil of 30 dry days, from today's page | 5 / 5 | | **5.7 / 5.9** | **5.7 / 5.9** |
+| a day of the spin | the same water | | the same, bit for bit | the same, bit for bit |
+
+- **The flood after 30 dry days:** interception alone lowers it by 11.9 % from the mean's, and by 10.8 % from today's page (decision 150's flag 1, accepted).
+- **The 100 years** compare with today's page, which has the fault. Oak-pine is 72 % with the mean, 77 on today's page and 65 at the opening. Interception
+  changes nothing there.
+- **The full suite** with each: checks 40 (open item 69, before this work) and 87 (above) fail. Check 130 failed by an omission and is mended. With interception
+  checks 36 and 68 fail because they do not count the water on leaves and litter. Copies that count it close, to 9e-8 of the intake and 7e-7 of the rain. The
+  term goes into both checks if interception goes on.
 
 **The wear to rock, measured again with the plants running** (one default storm, 10 days; the limit is not tuned to it):
 
