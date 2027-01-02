@@ -283,6 +283,20 @@ distance between the run and its control (5.3 / 6.9) as the measure. The shares 
   growth on the wetness averaged over the plants' own years shows that part.
 - **In between:** it explains part of it, and the numbers are given as they are.
 
+**What it gave (2027-01-01): in between, so the season's average explains part of it.** The run repeated the earlier one exactly, and the
+opening's wetness grew the control exactly, so the method holds.
+
+| plants after 46.4 years | from the run | from the control |
+|---|---|---|
+| the run itself | 0 | 5.3 / 6.9 |
+| grown on the season's average wetness | 2.1 / 2.2 | 7.1 / 8.8 |
+| grown on the average over the plants' own years | 1.5 / 2.5 | 4.0 / 4.4 |
+
+2.1 / 2.2 is over a quarter of the distance (1.3 / 1.7) and under half of it (2.6 / 3.4). Seen after the result, so not part of the rule:
+plants that lived by the whole season's average would have moved further than the run did, and the same way. Of the cells whose leading
+kind changed in the run, 97 % get the same new kind. The season was drier than the opening in the mean (0.38 against 0.45), and somewhat less
+so over the plants' own years, which pass only while it rains (0.41).
+
 - **What is left is not the old fault.** Nothing much goes bare. Three storms turn oak-pine into cove hardwoods,
   the community of moister ground (5.4 of the 6.7 % of cells whose leading community changes at 30 days).
   The ground stays wet for two weeks, the mean moves part of the way, and the plants live 65 of their 98 years
