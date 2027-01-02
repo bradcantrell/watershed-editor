@@ -324,6 +324,22 @@ they start:**
 - **Anything else,** or differences within the spread of the repeats: unresolved. The six are repeated with the card to itself.
 - The 66 s stays as it is in every case.
 
+**The six on the shared card (2027-01-01): unresolved.**
+
+| run | page | midnight after | else the clock stood at |
+|---|---|---|---|
+| 1 | today's page | 65.3 s | |
+| 2 | mean and interception | over 66 s | 17.5 h |
+| 3 | mean alone | over 66 s | 16.1 h |
+| 4 | mean alone | 63.7 s | |
+| 5 | mean and interception | over 66 s | 18.0 h (rounded) |
+| 6 | today's page | 65.6 s | |
+
+The mean alone gave both the fastest and the slowest run. Today's page is itself 5 s slower than on 28 December. So the six are repeated with the card to
+itself. **The measure above was not a clean one:** the hours the check prints include the water that ran before the 1 day/s stretch
+began, so they do not give hours per second. In the repeat each run goes on until midnight, and its seconds are compared, along with the
+water from the stretch's own start. The card's temperature, power and clock speed are logged, with the same rest before each run.
+
 **The wear to rock, measured again with the plants running** (one default storm, 10 days; the limit is not tuned to it):
 
 | | to rock, % | streams cut, mm |
