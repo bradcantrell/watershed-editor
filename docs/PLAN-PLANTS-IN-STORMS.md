@@ -297,6 +297,19 @@ distance between the run and its control (5.3 / 6.9) as the measure. The shares 
 - **Not run yet:** checks 75, 116 and 138 at 30 days, the yearly rate, the NLCD score, the step cost, decision
   150's page test, and any of this with *interception* on.
 
+**The clock check fails at 20 days in both settings (2027-01-01, unexplained).** At 1 day/s the page must pass midnight, 18 hours of
+water, in 66 s. The mean alone came to 17.3 hours and the mean with interception to 17.8. Today's page took 60.7 s, but in a suite that
+had the graphics card to itself. These two suites shared it with about 19.5 GB held by another program, so the two are no fair
+comparison. Six runs of that check back to back on the shared card decide: today's page, both, mean, mean, both, today's page. What is
+compared is the hours of water per second on screen, so a run that misses counts too. **How they will be read, written before
+they start:**
+
+- **Today's page misses 66 s in both its runs:** the sharing is a likely cause. The six are repeated with the card to itself.
+- **Today's page passes twice and a new setting misses twice,** by more than the spread of the repeats: it is the new code, and where the
+  time goes has to be found.
+- **Anything else,** or differences within the spread of the repeats: unresolved. The six are repeated with the card to itself.
+- The 66 s stays as it is in every case.
+
 **The wear to rock, measured again with the plants running** (one default storm, 10 days; the limit is not tuned to it):
 
 | | to rock, % | streams cut, mm |
