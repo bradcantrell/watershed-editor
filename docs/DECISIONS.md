@@ -3166,9 +3166,10 @@ PLAN-SUBGRID-CHANNEL.md's part 6. All the words passed Claude (hub)'s prose chec
   | 100 years' growth on the soil of 30 dry days, against the page before | 5 / 5 | | 5.7 / 5.9 |
   | soil cells worn to rock in one default storm, % | 0.27 | 0.341 | 0.310 |
   | check 59, a 2048 grid at full power, frames/s | 55 | 56 and 55 (failed) in two runs on 28 December | 54 |
+  | check 42, the page's own frame rate with full tree cover, frames/s | 55 | 56 in three runs of three | just under 55 in the full suite, then 56 in three runs of three |
   | check 87, 1 day/s past midnight, s | 66 | 63.8, and one run that stalled | 67.9 and 62.7: unresolved (open item 74) |
 
-  A frame's work at fixed steps is the same as before to 0.2 %, so the mean itself does not slow the page.
+  A frame's work at fixed steps is the same as before to 0.2 %, so the mean itself does not slow the page. The full suite on the release's commit gave 134 passes and 4 failures: 40, 42, 59 and 87. For 42, 59 and 87 the test machine's own frame rate sits at the limit, before and after this release alike (open item 74).
 - **Interception was to go on with it (decision 150) and does not.** With it May to July 1983 misses by 5.3 / 6.9 %, more than was accepted, the flood after 30 dry days falls 18.1 % below the page before (limit 10), and a frame takes 1.4 to 2.9 % more work. It is built and off. It is to be tested again with open item 72. Checks 36 and 68 then need the water on leaves and litter in their sums; copies that count it close.
 - **The spun-up states keep their key, 34750cc6.** The mean is left out of it: no plant year passes in the spin, and a day of it gives the same water bit for bit with the mean on.
 - **Revisit:** `ECO_LASTING`, `ECO_LASTING_DAYS`, `Ecology.setLasting`; check 138; open items 72, 73.
