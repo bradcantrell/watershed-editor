@@ -72,7 +72,8 @@ export const GUIDE_STEPS = [
     id: 'plants', target: ['[data-value="suits"]', '[data-value="moisture"]', '[data-value="heat"]', '[data-value="under"]'], title: 'where plants grow',
     text: `<p>Five kinds of plant cover grow here. Cove hardwoods are the tulip poplar, basswood, sugar maple and buckeye of cool, moist hollows. Oak and pine hold the drier, sunnier slopes. Meadow is grasses and wildflowers, streamside woods are sycamore, alder and willow, and wetland is sedges and cattail on soaked ground.</p>
 <p>Each place suits some of them better than others. Water gathers in hollows and on valley floors, and slopes that face south and west get the hot afternoon sun and dry out. <b>suits best</b> shows which kind each place suits, and <b>soil water</b> and <b>sun</b> show why.</p>
-<p>The <b>water below</b> view shows how near the surface the water under the ground stands. It lies deep under ridges and rises in hollows and along streams. Where it reaches the surface, shown dark blue, the ground is full, so rain can't soak in and water seeps up. Plants feel it too, so wetland and streamside woods grow where it stands high.</p>`,
+<p>The <b>water below</b> view shows how near the surface the water under the ground stands. It lies deep under ridges and rises in hollows and along streams. Where it reaches the surface, shown dark blue, the ground is full, so rain can't soak in and water seeps up. Plants feel it too, so wetland and streamside woods grow where it stands high.</p>
+<p>Plants go by how wet a place has been over the last few weeks, so a few wet hours in one storm don't turn one kind of forest into another. Moving water can still tear plants out. If you dig a channel or build a wall, the plants follow slowly. To see it sooner, use the speed buttons to let a few weeks pass, then make it rain.</p>`,
   },
   {
     id: 'succession', target: '[data-group="plantStart"]', title: 'plants come back',

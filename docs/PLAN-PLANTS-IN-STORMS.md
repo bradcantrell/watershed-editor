@@ -1,5 +1,7 @@
 # Plan: plants that outlive a storm (open item 73)
 
+**Done: on by default at 20 days since release 2027-01-01-a, without interception (decision 152).** What follows is the record.
+
 Proposed 2026-12-30. **Brad chose A on 2027-01-01,** before open item 72, knowing that plants will answer
 digging and walls more slowly. The diagnosis is measured. The limits below were written before A was built. Every number is from
 a source (named), measured in this model, or marked **chosen**, **estimate** or **expected**.
